@@ -112,14 +112,6 @@ export const TvSidebar = memo(function TvSidebar({
       {/* ── LISTE DES ÉLÉMENTS DE NAVIGATION VERTICALE ── */}
       <View style={styles.navGroup}>
         <SidebarItem
-          icon="film-outline"
-          iconActive="film"
-          label="Films & Séries"
-          isActive={activeTab === 'home' && !isSearchOpen}
-          onPress={() => onSelectTab('home')}
-        />
-
-        <SidebarItem
           icon="tv-outline"
           iconActive="tv"
           label="Direct TV"
@@ -133,6 +125,14 @@ export const TvSidebar = memo(function TvSidebar({
           label="Sports"
           isActive={activeTab === 'sport' && !isSearchOpen}
           onPress={() => onSelectTab('sport')}
+        />
+
+        <SidebarItem
+          icon="film-outline"
+          iconActive="film"
+          label="Films & Séries"
+          isActive={activeTab === 'home' && !isSearchOpen}
+          onPress={() => onSelectTab('home')}
         />
 
         <SidebarItem

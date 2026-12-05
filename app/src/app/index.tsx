@@ -201,8 +201,8 @@ export default function NativeBokkApp() {
   const [activeChannel, setActiveChannel] = useState<Channel | null>(null);
   const [isPlayerFullscreen, setIsPlayerFullscreen] = useState<boolean>(false);
 
-  // Vue active de navigation (accueil, tv, sports, favoris)
-  const [activeNavTab, setActiveNavTab] = useState<'home' | 'tv' | 'sport' | 'favoris'>('home');
+  // Vue active de navigation (tv, sport, home=VOD, favoris)
+  const [activeNavTab, setActiveNavTab] = useState<'home' | 'tv' | 'sport' | 'favoris'>('tv');
 
   // Affichage : Grille moderne ou Liste compacte
   const [viewMode, setViewMode] = useState<'grid' | 'list'>('grid');
@@ -494,8 +494,8 @@ export default function NativeBokkApp() {
         setSearchQuery('');
         return true;
       }
-      if (activeNavTab !== 'home') {
-        setActiveNavTab('home');
+      if (activeNavTab !== 'tv') {
+        setActiveNavTab('tv');
         setSelectedCategory('tous');
         return true;
       }
@@ -595,7 +595,7 @@ export default function NativeBokkApp() {
   // Navigation via la barre flottante du bas
   const handleNavTabPress = (tab: 'home' | 'tv' | 'sport' | 'favoris') => {
     setActiveNavTab(tab);
-    if (tab === 'home') {
+    if (tab === 'home' || tab === 'tv') {
       setSelectedCategory('tous');
     } else if (tab === 'sport') {
       setSelectedCategory('sport');
@@ -806,7 +806,7 @@ export default function NativeBokkApp() {
 
   const showRecentWatched =
     lastWatched.length > 0 &&
-    activeNavTab === 'home' &&
+    activeNavTab === 'tv' &&
     selectedCategory === 'tous' &&
     !searchQuery &&
     recentWatchedChannels.length > 0;
@@ -1177,22 +1177,6 @@ export default function NativeBokkApp() {
           <View style={styles.bottomNavPill}>
             <TouchableOpacity
               accessible={true}
-              style={[styles.bottomNavItem, activeNavTab === 'home' && styles.bottomNavItemActive]}
-              onPress={() => handleNavTabPress('home')}
-              activeOpacity={0.8}
-            >
-              <Ionicons
-                name={activeNavTab === 'home' ? 'film' : 'film-outline'}
-                size={19}
-                color={activeNavTab === 'home' ? '#ffffff' : '#64748b'}
-              />
-              <Text style={[styles.bottomNavLabel, activeNavTab === 'home' && styles.bottomNavLabelActive]}>
-                Films & Séries
-              </Text>
-            </TouchableOpacity>
-
-            <TouchableOpacity
-              accessible={true}
               style={[styles.bottomNavItem, activeNavTab === 'tv' && styles.bottomNavItemActive]}
               onPress={() => handleNavTabPress('tv')}
               activeOpacity={0.8}
@@ -1220,6 +1204,22 @@ export default function NativeBokkApp() {
               />
               <Text style={[styles.bottomNavLabel, activeNavTab === 'sport' && styles.bottomNavLabelActive]}>
                 Sports
+              </Text>
+            </TouchableOpacity>
+
+            <TouchableOpacity
+              accessible={true}
+              style={[styles.bottomNavItem, activeNavTab === 'home' && styles.bottomNavItemActive]}
+              onPress={() => handleNavTabPress('home')}
+              activeOpacity={0.8}
+            >
+              <Ionicons
+                name={activeNavTab === 'home' ? 'film' : 'film-outline'}
+                size={19}
+                color={activeNavTab === 'home' ? '#ffffff' : '#64748b'}
+              />
+              <Text style={[styles.bottomNavLabel, activeNavTab === 'home' && styles.bottomNavLabelActive]}>
+                Films & Séries
               </Text>
             </TouchableOpacity>
 

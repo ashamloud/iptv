@@ -245,7 +245,7 @@ export function NativePlayer({
     }
   }
 
-  // Source initiale stabilisée (évite double connexion et race condition replaceAsync au montage)
+  // Source initiale stabilisée (évite double connexion, race condition et accès mauvais thread)
   const player = useVideoPlayer(
     initialSourceRef.current as any,
     (p) => {
@@ -258,9 +258,6 @@ export function NativePlayer({
           p.play();
         }
       } catch { }
-    },
-    {
-      videoChangeFrameRateStrategy: 'off',
     }
   );
 
