@@ -6,10 +6,17 @@
     "api/proxy.js": {
       "maxDuration": 30,
       "memory": 512
+    },
+    "api/auth.js": {
+      "maxDuration": 15,
+      "memory": 256
     }
   },
   "rewrites": [
     { "source": "/proxy", "destination": "/api/proxy" },
+    { "source": "/api/auth/(.*)", "destination": "/api/auth?route=$1" },
+    { "source": "/activate", "destination": "/activate/index.html" },
+    { "source": "/activate/", "destination": "/activate/index.html" },
     { "source": "/tv", "destination": "/tv/index.html" },
     { "source": "/tv/", "destination": "/tv/index.html" },
     { "source": "/adminee", "destination": "/adminee/index.html" },
@@ -20,7 +27,7 @@
       "source": "/(.*)",
       "headers": [
         { "key": "Access-Control-Allow-Origin", "value": "*" },
-        { "key": "Access-Control-Allow-Methods", "value": "GET, HEAD, OPTIONS" },
+        { "key": "Access-Control-Allow-Methods", "value": "GET, POST, HEAD, OPTIONS" },
         { "key": "Access-Control-Allow-Headers", "value": "*" }
       ]
     }

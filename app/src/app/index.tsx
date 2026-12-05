@@ -42,6 +42,7 @@ import { VodItem } from '../data/vod';
 import { MatchesService, MatchItem } from '../services/matches';
 import { StorageService } from '../services/storage';
 import { FirebaseService, Subscriber, AdminMessage } from '../services/firebase';
+import { AuthService, AuthSessionState, getChannelTier } from '../services/auth';
 import { NUVIO_TOKENS, useNuvioTheme } from '../constants/nuvioTheme';
 import { NuvioCardDepth, NuvioFloatingNavBar } from '../components/NuvioEffects';
 
@@ -301,6 +302,7 @@ export default function NativeBokkApp() {
   // Données utilisateur, favoris, synchronisation admin & matchs
   const [favorites, setFavorites] = useState<string[]>([]);
   const [subscriber, setSubscriber] = useState<Subscriber | null>(null);
+  const [authSession, setAuthSession] = useState<AuthSessionState | null>(null);
   const [disabledIds, setDisabledIds] = useState<string[]>([]);
   const [disabledNames, setDisabledNames] = useState<string[]>([]);
   const [m3uChannels, setM3uChannels] = useState<Channel[]>([]);
@@ -431,9 +433,10 @@ export default function NativeBokkApp() {
         // Essayer d'abord le cache des chaînes désactivées (< 5 min)
         const cachedDisabled = await StorageService.getCachedDisabledIds();
 
-        const [favs, sub, lastWatchedIds, cloudM3u, liveMatches] = await Promise.all([
+        const [favs, sub, storedAuth, lastWatchedIds, cloudM3u, liveMatches] = await Promise.all([
           StorageService.getFavorites(),
           StorageService.getSubscriber(),
+          AuthService.getStoredSession(),
           StorageService.getLastWatched(),
           FirebaseService.getM3uChannels(),
           MatchesService.getLiveAndUpcomingMatches()
@@ -450,12 +453,19 @@ export default function NativeBokkApp() {
         if (isMounted) {
           setFavorites(favs);
           setSubscriber(sub);
+          setAuthSession(storedAuth);
           setLastWatched(lastWatchedIds);
           setDisabledIds(disabledData.ids);
           setDisabledNames(disabledData.names);
           setM3uChannels(cloudM3u);
           if (liveMatches && liveMatches.length > 0) setMatches(liveMatches);
           setIsInitLoaded(true);
+        }
+
+        if (storedAuth) {
+          AuthService.refreshProfile(storedAuth.sessionToken).then((fresh) => {
+            if (isMounted) setAuthSession(fresh);
+          });
         }
 
         // Alerte d'expiration proactive (une fois par jour)
@@ -590,40 +600,110 @@ export default function NativeBokkApp() {
     setFavorites(nextFavs);
   }, []);
 
+  // Contrôle d'accès serveur (Free vs Premium + lectures simultanées) avant ouverture du lecteur
+  const startAuthorizedPlayback = useCallback(
+    async (channel: Channel, forceFullscreen: boolean) => {
+      if (authSession) {
+        const check = await AuthService.authorizeStream(channel, false);
+        if (!check.allowed) {
+          if (check.code === 'PREMIUM_REQUIRED') {
+            Alert.alert(
+              'Contenu Réservé Premium',
+              check.message ||
+                'Votre compte Gratuit donne accès aux chaînes gratuites. Passez en Premium pour débloquer cette chaîne.',
+              [
+                { text: 'Passer en Premium', onPress: () => setIsAccountModalOpen(true) },
+                { text: 'Fermer', style: 'cancel' },
+              ]
+            );
+            return;
+          }
+          if (check.code === 'CONCURRENCY_LIMIT') {
+            Alert.alert(
+              'Lecture déjà en cours',
+              check.message || `Votre compte est actif sur ${check.otherDeviceName || 'un autre écran'}.`,
+              [
+                {
+                  text: 'Regarder ici (Prendre la main)',
+                  onPress: async () => {
+                    const forced = await AuthService.authorizeStream(channel, true);
+                    if (forced.allowed) {
+                      setActiveChannel(channel);
+                      if (forceFullscreen) setIsPlayerFullscreen(true);
+                    }
+                  },
+                },
+                { text: 'Annuler', style: 'cancel' },
+              ]
+            );
+            return;
+          }
+          if (check.code === 'UNAUTHORIZED') {
+            setAuthSession(null);
+            setIsAccountModalOpen(true);
+            return;
+          }
+        }
+      } else if (getChannelTier(channel) === 'premium') {
+        // Vérifier discrètement si le système Google/Supabase est activé côté serveur
+        const cfg = await AuthService.getConfig();
+        if (cfg?.configured && !subscriber) {
+          Alert.alert(
+            'Compte requis pour cette chaîne',
+            'Scannez le QR Code avec votre téléphone pour vous connecter gratuitement avec Google et profiter de BOKK TV.',
+            [
+              { text: 'Se connecter (QR / Google)', onPress: () => setIsAccountModalOpen(true) },
+              { text: 'Annuler', style: 'cancel' },
+            ]
+          );
+          return;
+        }
+      }
+
+      setActiveChannel(channel);
+      if (forceFullscreen) {
+        setIsPlayerFullscreen(true);
+      }
+      StorageService.addLastWatched(String(channel.id)).then(() => {
+        StorageService.getLastWatched().then((ids) => setLastWatched(ids));
+      });
+    },
+    [authSession, subscriber]
+  );
+
   // Sélection d'une chaîne
-  const handleSelectChannel = useCallback((channel: Channel) => {
-    setActiveChannel(channel);
-    if (isTvMode) {
-      setIsPlayerFullscreen(true);
-    }
-    // Enregistrer dans l'historique des dernières chaînes regardées
-    StorageService.addLastWatched(String(channel.id)).then(() => {
-      StorageService.getLastWatched().then(ids => setLastWatched(ids));
-    });
-  }, [isTvMode]);
+  const handleSelectChannel = useCallback(
+    (channel: Channel) => {
+      startAuthorizedPlayback(channel, isTvMode);
+    },
+    [startAuthorizedPlayback, isTvMode]
+  );
 
   // Lecture d'un film ou série VOD
-  const handlePlayVod = useCallback((vod: VodItem) => {
-    const vodChannel: Channel = {
-      id: vod.id,
-      name: vod.title,
-      url: vod.url,
-      fallbackUrl: vod.url,
-      type: 'auto',
-      category: 'cinema',
-      group: vod.categoryLabel,
-      badge: vod.quality || '4K',
-      desc: `${vod.categoryLabel} • ${vod.year} • ★ ${vod.rating}`,
-      logo: vod.poster,
-    };
-    setActiveChannel(vodChannel);
-    setIsPlayerFullscreen(true);
-  }, []);
+  const handlePlayVod = useCallback(
+    (vod: VodItem) => {
+      const vodChannel: Channel = {
+        id: vod.id,
+        name: vod.title,
+        url: vod.url,
+        fallbackUrl: vod.url,
+        type: 'auto',
+        category: 'cinema',
+        group: vod.categoryLabel,
+        badge: vod.quality || '4K',
+        desc: `${vod.categoryLabel} • ${vod.year} • ★ ${vod.rating}`,
+        logo: vod.poster,
+      };
+      startAuthorizedPlayback(vodChannel, true);
+    },
+    [startAuthorizedPlayback]
+  );
 
   // Fermeture du lecteur
   const handleClosePlayer = useCallback(() => {
     setActiveChannel(null);
     setIsPlayerFullscreen(false);
+    AuthService.releaseStream();
     setTimeout(() => {
       syncAdminData();
     }, 500);
@@ -796,7 +876,10 @@ export default function NativeBokkApp() {
   }, [isTvMode, activeChannel, filteredChannels, handleSelectChannel]);
 
   // Utilisateur enregistré et actif ?
-  const isRegisteredUser = Boolean(subscriber && subscriber.status === 'active');
+  const isRegisteredUser = Boolean(
+    (authSession && authSession.user?.status === 'active') ||
+      (subscriber && subscriber.status === 'active')
+  );
 
   // Clic sur un choc sportif du Header Ticker -> Lancement direct et précis de la chaîne sportive ciblée
   const handleSelectMatch = useCallback(
@@ -1069,7 +1152,11 @@ export default function NativeBokkApp() {
                     focusedHeaderBtn === 'account' && { color: NUVIO_TOKENS.textPrimary },
                   ]}
                 >
-                  {subscriber ? subscriber.prenom || subscriber.id : 'Pass VIP'}
+                  {authSession
+                    ? authSession.user.fullName
+                    : subscriber
+                    ? subscriber.prenom || subscriber.id
+                    : 'Connexion'}
                 </Text>
               </Pressable>
             </View>
@@ -1398,8 +1485,10 @@ export default function NativeBokkApp() {
       <AccountModal
         visible={isAccountModalOpen}
         subscriber={subscriber}
+        authSession={authSession}
         onClose={() => setIsAccountModalOpen(false)}
         onSubscriberUpdated={(sub) => setSubscriber(sub)}
+        onAuthSessionUpdated={(sess) => setAuthSession(sess)}
       />
 
       {/* ── POPUP MESSAGE ADMIN (DIALOG NUVIO 28DP) ── */}

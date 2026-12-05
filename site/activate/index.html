@@ -1,0 +1,584 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0" />
+  <title>BOKK TV — Activation & Connexion Google</title>
+  <link rel="icon" type="image/png" href="/favicon.png" />
+  <script src="https://accounts.google.com/gsi/client" async defer></script>
+  <style>
+    :root {
+      --bg: #0D0D0D;
+      --surface: #1A1A1A;
+      --card: #222222;
+      --border: #252A2A;
+      --border-strong: #3A4040;
+      --text: #F5F7F8;
+      --text-sec: #B8BEC5;
+      --text-muted: #969CA3;
+      --accent: #F5F5F5;
+      --on-accent: #111111;
+      --success: #66BB6A;
+      --warning: #FFC857;
+      --danger: #E36A8A;
+      --info: #42A5F5;
+    }
+
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, sans-serif;
+      background: radial-gradient(circle at top left, rgba(33, 17, 59, 0.55), transparent 55%), var(--bg);
+      color: var(--text);
+      min-height: 100vh;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 20px 16px;
+    }
+
+    .shell {
+      width: 100%;
+      max-width: 460px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 28px;
+      padding: 24px 20px;
+      position: relative;
+      overflow: hidden;
+    }
+
+    .shell::before {
+      content: "";
+      position: absolute;
+      top: 0; left: 0; right: 0;
+      height: 80px;
+      background: linear-gradient(180deg, rgba(255,255,255,0.06), transparent);
+      pointer-events: none;
+    }
+
+    .brand-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      margin-bottom: 18px;
+    }
+
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      font-weight: 700;
+      font-size: 18px;
+      letter-spacing: -0.4px;
+    }
+
+    .brand-badge {
+      background: var(--accent);
+      color: var(--on-accent);
+      font-size: 11px;
+      font-weight: 700;
+      padding: 4px 10px;
+      border-radius: 999px;
+      letter-spacing: 0.4px;
+    }
+
+    .secure-pill {
+      font-size: 11px;
+      color: var(--success);
+      background: rgba(102, 187, 106, 0.12);
+      border: 1px solid rgba(102, 187, 106, 0.3);
+      padding: 4px 10px;
+      border-radius: 999px;
+      font-weight: 600;
+    }
+
+    h1 {
+      font-size: 24px;
+      line-height: 29px;
+      font-weight: 700;
+      letter-spacing: -0.6px;
+      margin-bottom: 6px;
+    }
+
+    .subtitle {
+      font-size: 14px;
+      line-height: 20px;
+      color: var(--text-sec);
+      margin-bottom: 18px;
+    }
+
+    .code-box {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 20px;
+      padding: 16px;
+      margin-bottom: 16px;
+    }
+
+    .code-label {
+      font-size: 11px;
+      font-weight: 600;
+      letter-spacing: 0.8px;
+      color: var(--text-muted);
+      text-transform: uppercase;
+      margin-bottom: 8px;
+    }
+
+    .code-input {
+      width: 100%;
+      background: var(--bg);
+      border: 1px solid var(--border-strong);
+      border-radius: 14px;
+      color: var(--text);
+      font-size: 24px;
+      font-weight: 700;
+      letter-spacing: 3px;
+      text-align: center;
+      padding: 12px 10px;
+      text-transform: uppercase;
+      outline: none;
+    }
+
+    .code-input:focus {
+      border-color: var(--accent);
+    }
+
+    .code-hint {
+      font-size: 12px;
+      color: var(--text-muted);
+      margin-top: 8px;
+      text-align: center;
+    }
+
+    .google-wrap {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      padding: 14px 10px;
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 20px;
+      margin-bottom: 14px;
+      min-height: 82px;
+      gap: 10px;
+    }
+
+    .alert {
+      border-radius: 16px;
+      padding: 13px 14px;
+      font-size: 13px;
+      line-height: 19px;
+      margin-bottom: 14px;
+      display: none;
+    }
+    .alert.show { display: block; }
+    .alert.success {
+      background: rgba(102, 187, 106, 0.14);
+      border: 1px solid rgba(102, 187, 106, 0.35);
+      color: #DDF5DE;
+    }
+    .alert.error {
+      background: rgba(227, 106, 138, 0.14);
+      border: 1px solid rgba(227, 106, 138, 0.35);
+      color: #FCE5EC;
+    }
+    .alert.warning {
+      background: rgba(255, 200, 87, 0.12);
+      border: 1px solid rgba(255, 200, 87, 0.35);
+      color: #FFF0CC;
+    }
+
+    .account-card {
+      display: none;
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 20px;
+      padding: 16px;
+      margin-bottom: 14px;
+    }
+    .account-card.show { display: block; }
+
+    .user-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      margin-bottom: 14px;
+    }
+    .user-meta { display: flex; align-items: center; gap: 10px; min-width: 0; }
+    .avatar {
+      width: 42px; height: 42px; border-radius: 999px;
+      background: var(--accent); color: var(--on-accent);
+      display: flex; align-items: center; justify-content: center;
+      font-weight: 700; font-size: 17px; overflow: hidden; flex-shrink: 0;
+    }
+    .avatar img { width: 100%; height: 100%; object-fit: cover; }
+    .user-name { font-size: 15px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .user-email { font-size: 12px; color: var(--text-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+    .plan-pill {
+      font-size: 11px; font-weight: 700;
+      padding: 4px 10px; border-radius: 999px;
+      flex-shrink: 0;
+    }
+    .plan-free { background: rgba(255,255,255,0.12); color: var(--text); }
+    .plan-premium { background: rgba(255, 200, 87, 0.2); color: var(--warning); border: 1px solid rgba(255,200,87,0.4); }
+
+    .devices-title {
+      font-size: 11px; font-weight: 600; letter-spacing: 0.7px;
+      color: var(--text-muted); text-transform: uppercase;
+      margin-bottom: 8px;
+    }
+
+    .device-item {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 10px 12px;
+      margin-bottom: 8px;
+    }
+    .device-name { font-size: 13px; font-weight: 600; }
+    .device-sub { font-size: 11px; color: var(--text-muted); }
+
+    .btn-revoke {
+      background: rgba(227, 106, 138, 0.14);
+      color: var(--danger);
+      border: 1px solid rgba(227, 106, 138, 0.35);
+      border-radius: 999px;
+      padding: 6px 11px;
+      font-size: 11.5px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .btn-primary {
+      width: 100%;
+      height: 50px;
+      background: var(--accent);
+      color: var(--on-accent);
+      border: none;
+      border-radius: 16px;
+      font-size: 15px;
+      font-weight: 600;
+      cursor: pointer;
+      margin-top: 8px;
+    }
+    .btn-primary:disabled { opacity: 0.55; cursor: not-allowed; }
+
+    .hp-field {
+      position: absolute;
+      left: -9999px;
+      opacity: 0;
+      pointer-events: none;
+    }
+
+    .footer-note {
+      font-size: 11.5px;
+      color: var(--text-muted);
+      text-align: center;
+      line-height: 17px;
+      margin-top: 10px;
+    }
+  </style>
+</head>
+<body>
+  <main class="shell">
+    <div class="brand-row">
+      <div class="brand">
+        <span>BOKK TV</span>
+        <span class="brand-badge">ACTIVATION</span>
+      </div>
+      <span class="secure-pill">● Google Sécurisé</span>
+    </div>
+
+    <h1 id="page-title">Connecter votre télévision</h1>
+    <p class="subtitle" id="page-subtitle">
+      Connectez-vous avec votre compte Google pour créer ou retrouver votre compte BOKK TV et associer votre écran en quelques secondes.
+    </p>
+
+    <div id="alert-box" class="alert"></div>
+
+    <div class="code-box" id="code-section">
+      <div class="code-label">Code d'activation affiché sur votre TV</div>
+      <input
+        id="tv-code-input"
+        class="code-input"
+        type="text"
+        maxlength="9"
+        placeholder="XXXX-XXXX"
+        autocomplete="off"
+        autocapitalize="characters"
+      />
+      <div class="code-hint">Code temporaire valable 5 minutes • Laissez vide pour connecter ce téléphone</div>
+    </div>
+
+    <!-- Champ honeypot anti-bot invisible -->
+    <input type="text" id="hp-website" class="hp-field" tabindex="-1" autocomplete="off" />
+
+    <div class="google-wrap" id="google-section">
+      <div id="google-btn-container"></div>
+      <div id="google-status" class="code-hint">Chargement du bouton Google...</div>
+    </div>
+
+    <section class="account-card" id="account-card">
+      <div class="user-row">
+        <div class="user-meta">
+          <div class="avatar" id="user-avatar">B</div>
+          <div style="min-width:0">
+            <div class="user-name" id="user-name">Abonné BOKK</div>
+            <div class="user-email" id="user-email"></div>
+          </div>
+        </div>
+        <span class="plan-pill plan-free" id="plan-badge">GRATUIT</span>
+      </div>
+
+      <div class="devices-title">Appareils associés (<span id="dev-count">0</span>)</div>
+      <div id="devices-list"></div>
+
+      <button id="retry-activate-btn" class="btn-primary" style="display:none;" onclick="retryActivationWithToken()">
+        Associer ma TV maintenant
+      </button>
+    </section>
+
+    <p class="footer-note">
+      Un seul compte BOKK TV par adresse Google • Vos jetons sont vérifiés côté serveur et vous pouvez déconnecter vos TV à distance.
+    </p>
+  </main>
+
+  <script>
+    let googleClientId = '';
+    let lastGoogleIdToken = '';
+    let activeBearerToken = '';
+
+    const codeInput = document.getElementById('tv-code-input');
+    const alertBox = document.getElementById('alert-box');
+    const accountCard = document.getElementById('account-card');
+    const retryBtn = document.getElementById('retry-activate-btn');
+
+    // Lire ?code=XXXX-XXXX automatiquement après scan QR
+    const params = new URLSearchParams(window.location.search);
+    const initialCode = (params.get('code') || '').trim().toUpperCase();
+    if (initialCode) {
+      codeInput.value = formatCode(initialCode);
+    }
+
+    codeInput.addEventListener('input', () => {
+      codeInput.value = formatCode(codeInput.value);
+    });
+
+    function formatCode(val) {
+      const clean = String(val || '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 8);
+      return clean.length > 4 ? `${clean.slice(0, 4)}-${clean.slice(4)}` : clean;
+    }
+
+    function showAlert(type, html) {
+      alertBox.className = `alert show ${type}`;
+      alertBox.innerHTML = html;
+    }
+
+    function renderAccount(data, showRetry) {
+      if (!data || !data.user) return;
+      accountCard.classList.add('show');
+
+      const avatarEl = document.getElementById('user-avatar');
+      if (data.user.avatarUrl) {
+        avatarEl.innerHTML = `<img src="${data.user.avatarUrl}" alt="Avatar" />`;
+      } else {
+        avatarEl.textContent = (data.user.fullName || data.user.email || 'B').charAt(0).toUpperCase();
+      }
+      document.getElementById('user-name').textContent = data.user.fullName || 'Abonné BOKK';
+      document.getElementById('user-email').textContent = data.user.email || '';
+
+      const planBadge = document.getElementById('plan-badge');
+      const isPrem = data.subscription && data.subscription.isPremium;
+      planBadge.textContent = isPrem ? 'PREMIUM' : 'GRATUIT';
+      planBadge.className = `plan-pill ${isPrem ? 'plan-premium' : 'plan-free'}`;
+
+      const list = document.getElementById('devices-list');
+      const devices = Array.isArray(data.devices) ? data.devices : [];
+      document.getElementById('dev-count').textContent = String(devices.length);
+
+      list.innerHTML = devices.length === 0
+        ? '<div class="code-hint">Aucun appareil associé pour le moment.</div>'
+        : devices.map((d) => `
+          <div class="device-item">
+            <div>
+              <div class="device-name">${escapeHtml(d.deviceName || 'Appareil')}</div>
+              <div class="device-sub">${escapeHtml((d.deviceType || 'tv').toUpperCase())} • ${escapeHtml(d.platform || '')}</div>
+            </div>
+            <button class="btn-revoke" onclick="revokeDevice('${escapeHtml(d.id)}')">Déconnecter</button>
+          </div>
+        `).join('');
+
+      retryBtn.style.display = showRetry ? 'block' : 'none';
+    }
+
+    function escapeHtml(str) {
+      return String(str || '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;');
+    }
+
+    async function handleGoogleCredential(response) {
+      if (!response || !response.credential) {
+        showAlert('error', 'Connexion Google annulée ou invalide.');
+        return;
+      }
+      lastGoogleIdToken = response.credential;
+      await submitActivation(lastGoogleIdToken);
+    }
+
+    async function retryActivationWithToken() {
+      if (!lastGoogleIdToken) return;
+      await submitActivation(lastGoogleIdToken);
+    }
+
+    async function submitActivation(idToken) {
+      const tvCode = codeInput.value.trim();
+      showAlert('warning', 'Vérification sécurisée de votre compte Google en cours...');
+
+      try {
+        const res = await fetch('/api/auth/google/verify', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            idToken,
+            code: tvCode || undefined,
+            deviceUid: !tvCode ? getOrCreateBrowserUid() : undefined,
+            deviceName: !tvCode ? 'Navigateur Mobile' : undefined,
+            deviceType: !tvCode ? 'web' : undefined,
+            platform: 'web',
+            website: document.getElementById('hp-website').value || '',
+          }),
+        });
+        const data = await res.json();
+
+        if (!res.ok) {
+          if (data.error === 'DEVICE_LIMIT_REACHED') {
+            if (data.helperToken) activeBearerToken = data.helperToken;
+            renderAccount(data, Boolean(tvCode));
+            showAlert('warning', `<strong>Limite d'appareils atteinte :</strong> ${escapeHtml(data.message)}`);
+            return;
+          }
+          showAlert('error', escapeHtml(data.message || 'Impossible de finaliser la connexion.'));
+          return;
+        }
+
+        if (data.sessionToken) {
+          activeBearerToken = data.sessionToken;
+        }
+        renderAccount(data, false);
+
+        if (data.mode === 'tv_activated') {
+          document.getElementById('page-title').textContent = 'Télévision connectée !';
+          document.getElementById('google-section').style.display = 'none';
+          showAlert(
+            'success',
+            `<strong>Parfait !</strong> Votre écran <b>${escapeHtml(data.activatedDevice?.deviceName || 'Smart TV')}</b> est maintenant associé à votre compte BOKK TV. Regardez votre télévision, elle se connecte automatiquement.`
+          );
+        } else {
+          showAlert(
+            'success',
+            `<strong>Connecté avec succès !</strong> Bienvenue sur BOKK TV (${data.subscription?.isPremium ? 'Compte Premium' : 'Compte Gratuit'}).`
+          );
+        }
+      } catch (err) {
+        showAlert('error', 'Erreur réseau. Vérifiez votre connexion et réessayez.');
+      }
+    }
+
+    async function revokeDevice(deviceId) {
+      if (!activeBearerToken) {
+        showAlert('warning', 'Reconnectez-vous avec Google pour gérer vos appareils.');
+        return;
+      }
+      try {
+        const res = await fetch('/api/auth/devices/revoke', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${activeBearerToken}`,
+          },
+          body: JSON.stringify({ deviceId }),
+        });
+        const data = await res.json();
+        if (!res.ok) {
+          showAlert('error', escapeHtml(data.message || 'Impossible de révoquer cet appareil.'));
+          return;
+        }
+        const devicesEl = document.getElementById('devices-list');
+        document.getElementById('dev-count').textContent = String((data.devices || []).length);
+        renderAccount(
+          {
+            user: {
+              fullName: document.getElementById('user-name').textContent,
+              email: document.getElementById('user-email').textContent,
+            },
+            subscription: { isPremium: document.getElementById('plan-badge').textContent === 'PREMIUM' },
+            devices: data.devices || [],
+          },
+          Boolean(codeInput.value.trim()) && Boolean(lastGoogleIdToken)
+        );
+        showAlert('success', 'Appareil déconnecté à distance. Vous pouvez maintenant associer votre nouvelle télévision.');
+      } catch {
+        showAlert('error', 'Erreur réseau lors de la déconnexion de l’appareil.');
+      }
+    }
+
+    function getOrCreateBrowserUid() {
+      let uid = localStorage.getItem('bokk_web_device_uid');
+      if (!uid) {
+        uid = `web_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
+        localStorage.setItem('bokk_web_device_uid', uid);
+      }
+      return uid;
+    }
+
+    async function initActivatePage() {
+      try {
+        const res = await fetch('/api/auth/config');
+        const cfg = await res.json();
+        if (!cfg.configured || !cfg.googleClientId) {
+          document.getElementById('google-status').textContent = '';
+          showAlert(
+            'warning',
+            'L’authentification Google + Supabase attend encore les variables <code>GOOGLE_CLIENT_ID</code>, <code>SUPABASE_URL</code> et <code>SUPABASE_SERVICE_ROLE_KEY</code> sur Vercel.'
+          );
+          return;
+        }
+        googleClientId = cfg.googleClientId;
+
+        const waitForGsi = setInterval(() => {
+          if (window.google && window.google.accounts && window.google.accounts.id) {
+            clearInterval(waitForGsi);
+            window.google.accounts.id.initialize({
+              client_id: googleClientId,
+              callback: handleGoogleCredential,
+            });
+            window.google.accounts.id.renderButton(document.getElementById('google-btn-container'), {
+              theme: 'filled_black',
+              size: 'large',
+              shape: 'pill',
+              text: 'continue_with',
+              width: 300,
+              locale: 'fr',
+            });
+            document.getElementById('google-status').textContent = 'Connexion 1-clic sécurisée avec Google';
+          }
+        }, 120);
+      } catch {
+        document.getElementById('google-status').textContent = 'Impossible de joindre le serveur BOKK TV.';
+      }
+    }
+
+    initActivatePage();
+  </script>
+</body>
+</html>
+

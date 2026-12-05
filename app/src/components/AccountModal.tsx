@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import {
   Modal,
   StyleSheet,
@@ -18,6 +18,12 @@ import {
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { Subscriber, FirebaseService, validatePhone } from '../services/firebase';
+import {
+  AuthService,
+  AuthSessionState,
+  AuthConfigResponse,
+  PairingCodeResponse,
+} from '../services/auth';
 import { StorageService } from '../services/storage';
 import {
   NUVIO_TOKENS,
@@ -30,30 +36,145 @@ import { NuvioCardDepth } from './NuvioEffects';
 interface AccountModalProps {
   visible: boolean;
   subscriber: Subscriber | null;
+  authSession?: AuthSessionState | null;
   onClose: () => void;
   onSubscriberUpdated: (sub: Subscriber | null) => void;
+  onAuthSessionUpdated?: (session: AuthSessionState | null) => void;
 }
 
 export function AccountModal({
   visible,
   subscriber,
+  authSession = null,
   onClose,
-  onSubscriberUpdated
+  onSubscriberUpdated,
+  onAuthSessionUpdated,
 }: AccountModalProps) {
   const [phone, setPhone] = useState('');
   const [prenom, setPrenom] = useState('');
   const [isLoading, setIsLoading] = useState(false);
-  const [showProlongInfo, setShowProlongInfo] = useState(false);
+  const [showLegacyPhoneAuth, setShowLegacyPhoneAuth] = useState(false);
   const [tvQrPlan, setTvQrPlan] = useState<null | { url: string; label: string }>(null);
   const [focusedPlan, setFocusedPlan] = useState<string | null>(null);
   const [focusedActionBtn, setFocusedActionBtn] = useState<string | null>(null);
   const { theme, themeKey, amoledMode, setThemeKey, setAmoledMode } = useNuvioTheme();
+
+  // État Connexion QR Code + Google
+  const [authConfig, setAuthConfig] = useState<AuthConfigResponse | null>(null);
+  const [pairingData, setPairingData] = useState<PairingCodeResponse | null>(null);
+  const [pairingError, setPairingError] = useState<string | null>(null);
+  const [isPairingLoading, setIsPairingLoading] = useState(false);
+  const [remainingSeconds, setRemainingSeconds] = useState<number>(300);
 
   // Détection Smart TV & TV Box (Android TV ou grand écran paysage)
   const { width, height } = useWindowDimensions();
   const isTvDevice = Platform.isTV || (width >= 850 && width > height);
 
   const deviceName = StorageService.getDeviceName();
+
+  const loadQrPairing = useCallback(async () => {
+    setIsPairingLoading(true);
+    setPairingError(null);
+    const cfg = await AuthService.getConfig();
+    setAuthConfig(cfg);
+
+    if (cfg && !cfg.supabaseReady) {
+      setIsPairingLoading(false);
+      setPairingData(null);
+      setPairingError(
+        'En attente de configuration Supabase / Google Identity sur le serveur Vercel.'
+      );
+      return;
+    }
+
+    const res = await AuthService.requestPairingCode(isTvDevice);
+    setIsPairingLoading(false);
+    if (res.error || !res.data) {
+      setPairingError(res.error || 'Impossible de générer le code QR.');
+      return;
+    }
+    setPairingData(res.data);
+    setRemainingSeconds(res.data.expiresInSeconds || 300);
+  }, [isTvDevice]);
+
+  // Générer automatiquement le QR Code quand on ouvre la modale sans compte Google actif
+  useEffect(() => {
+    if (!visible) return;
+    if (authSession) {
+      AuthService.refreshProfile().then((updated) => {
+        if (updated && onAuthSessionUpdated) onAuthSessionUpdated(updated);
+      });
+      return;
+    }
+    if (!subscriber) {
+      loadQrPairing();
+    }
+  }, [visible, authSession, subscriber, loadQrPairing, onAuthSessionUpdated]);
+
+  // Compte à rebours 5 minutes + Polling automatique toutes les 3 secondes
+  useEffect(() => {
+    if (!visible || !pairingData || authSession) return;
+
+    const countdownTimer = setInterval(() => {
+      setRemainingSeconds((prev) => (prev > 0 ? prev - 1 : 0));
+    }, 1000);
+
+    const pollTimer = setInterval(async () => {
+      const res = await AuthService.pollPairingCode(pairingData.code, pairingData.pollSecret);
+      if (res.status === 'completed' && res.session) {
+        clearInterval(pollTimer);
+        clearInterval(countdownTimer);
+        setPairingData(null);
+        if (onAuthSessionUpdated) onAuthSessionUpdated(res.session);
+        Alert.alert(
+          'Connexion BOKK TV réussie !',
+          `Bienvenue ${res.session.user.fullName} !\nStatut : ${
+            res.session.subscription.isPremium ? 'Compte Premium' : 'Compte Gratuit (Free)'
+          }`
+        );
+        onClose();
+      } else if (res.status === 'expired' || res.status === 'locked') {
+        clearInterval(pollTimer);
+        setPairingError(res.message || 'Code expiré. Générez un nouveau code.');
+        setRemainingSeconds(0);
+      }
+    }, 3000);
+
+    return () => {
+      clearInterval(countdownTimer);
+      clearInterval(pollTimer);
+    };
+  }, [visible, pairingData, authSession, onAuthSessionUpdated, onClose]);
+
+  const handleRevokeDevice = async (deviceId: string, name: string) => {
+    Alert.alert(
+      'Déconnecter cet appareil ?',
+      `L'écran « ${name} » sera déconnecté immédiatement à distance.`,
+      [
+        { text: 'Annuler', style: 'cancel' },
+        {
+          text: 'Déconnecter',
+          style: 'destructive',
+          onPress: async () => {
+            const res = await AuthService.revokeDevice(deviceId);
+            if (!res.success) {
+              Alert.alert('Erreur', res.error || 'Impossible de déconnecter cet appareil.');
+              return;
+            }
+            if (authSession?.currentDevice?.id === deviceId) {
+              if (onAuthSessionUpdated) onAuthSessionUpdated(null);
+              onClose();
+            } else if (authSession && onAuthSessionUpdated) {
+              onAuthSessionUpdated({
+                ...authSession,
+                devices: res.devices || [],
+              });
+            }
+          },
+        },
+      ]
+    );
+  };
 
   const handleAuth = async () => {
     const val = validatePhone(phone);
@@ -86,13 +207,20 @@ export function AccountModal({
   };
 
   const handleSelectWavePlan = (planKey: '1m' | '3m' | '12m', amount: number, days: number) => {
-    const subId = subscriber?.id || (subscriber?.phone ? `BK-${subscriber.phone}` : (phone ? `BK-${phone.replace(/\D/g, '')}` : ''));
-    const subName = subscriber?.prenom || prenom || 'Abonné';
-    const payerPhone = subscriber?.phone || phone || '';
+    const subId =
+      subscriber?.id ||
+      authSession?.user?.id ||
+      (subscriber?.phone ? `BK-${subscriber.phone}` : (phone ? `BK-${phone.replace(/\D/g, '')}` : ''));
+    const subName = subscriber?.prenom || authSession?.user?.fullName || prenom || 'Abonné';
+    const payerPhone = subscriber?.phone || authSession?.user?.email || phone || '';
 
     if (!subId || !payerPhone) {
-      Alert.alert('Numéro Requis', 'Veuillez saisir votre numéro de téléphone pour associer votre règlement à votre compte.');
+      Alert.alert('Compte Requis', 'Connectez-vous d’abord pour associer votre renouvellement à votre compte.');
       return;
+    }
+
+    if (authSession) {
+      AuthService.submitWaveClaim(planKey, amount, payerPhone).catch(() => {});
     }
 
     // 1. Notification automatique à l'administrateur dans Firestore
@@ -134,6 +262,8 @@ export function AccountModal({
   };
 
   const handleLogout = async () => {
+    await AuthService.logout();
+    if (onAuthSessionUpdated) onAuthSessionUpdated(null);
     await StorageService.removeSubscriber();
     onSubscriberUpdated(null);
     onClose();
@@ -327,87 +457,232 @@ export function AccountModal({
             </Pressable>
           </View>
 
-          {subscriber ? (
-            /* Profil Connecté avec Carte Membre 1 Écran & Profil Enrichi */
+          {authSession || subscriber ? (
+            /* Profil Connecté (Google + Supabase ou Pass classique) */
             <ScrollView style={styles.modalScroll} showsVerticalScrollIndicator={false}>
               <View style={styles.body}>
-                <View
-                  style={[
-                    styles.passCard,
-                    {
-                      backgroundColor: theme.surfaceCard,
-                      borderColor: NUVIO_TOKENS.borderDefault,
-                    },
-                  ]}
-                >
-                  <NuvioCardDepth radius={NUVIO_TOKENS.radius.card} />
-                  <View style={styles.passHeader}>
-                    <View style={styles.passChip}>
-                      <Ionicons name="hardware-chip-outline" size={15} color={theme.accent} />
-                      <Text style={[styles.passLabel, { color: theme.accent }]}>BOKK TV • 1 ÉCRAN</Text>
-                    </View>
+                {authSession ? (
+                  <>
                     <View
                       style={[
-                        styles.statusBadge,
-                        (subscriber.status === 'suspended' || isExpired) && styles.statusSuspended,
+                        styles.passCard,
+                        {
+                          backgroundColor: theme.surfaceCard,
+                          borderColor: NUVIO_TOKENS.borderDefault,
+                        },
                       ]}
                     >
-                      <Text
-                        style={[
-                          styles.statusText,
-                          (subscriber.status === 'suspended' || isExpired) && styles.statusTextSuspended,
-                        ]}
-                      >
-                        {subscriber.status === 'suspended'
-                          ? '● SUSPENDU'
-                          : isExpired
-                          ? '● EXPIRÉ'
-                          : `● ACTIF (${daysRemaining}J)`}
-                      </Text>
-                    </View>
-                  </View>
+                      <NuvioCardDepth radius={NUVIO_TOKENS.radius.card} />
+                      <View style={styles.passHeader}>
+                        <View style={styles.passChip}>
+                          <Ionicons name="logo-google" size={14} color={theme.accent} />
+                          <Text style={[styles.passLabel, { color: theme.accent }]}>
+                            BOKK TV • COMPTE GOOGLE
+                          </Text>
+                        </View>
+                        <View
+                          style={[
+                            styles.statusBadge,
+                            authSession.subscription.isPremium && {
+                              backgroundColor: 'rgba(255, 200, 87, 0.16)',
+                              borderColor: 'rgba(255, 200, 87, 0.45)',
+                            },
+                          ]}
+                        >
+                          <Text
+                            style={[
+                              styles.statusText,
+                              authSession.subscription.isPremium && { color: NUVIO_TOKENS.warning },
+                            ]}
+                          >
+                            {authSession.subscription.isPremium ? '★ PREMIUM' : '● GRATUIT (FREE)'}
+                          </Text>
+                        </View>
+                      </View>
 
-                  {/* Avatar circulaire + Nom + Compte à rebours dynamique */}
-                  <View style={styles.profileRow}>
-                    <View style={[styles.avatarCircle, { backgroundColor: theme.accent }]}>
-                      <Text style={[styles.avatarText, { color: theme.onAccent }]}>{initial}</Text>
-                    </View>
-                    <View style={styles.profileInfo}>
-                      <Text style={styles.passName}>{subscriber.prenom || 'Abonné'}</Text>
-                      <Text
-                        style={[
-                          styles.countdownText,
-                          { color: isExpired ? NUVIO_TOKENS.danger : theme.accent },
-                        ]}
-                      >
-                        {countdownText}
-                      </Text>
-                    </View>
-                  </View>
+                      <View style={styles.profileRow}>
+                        <View style={[styles.avatarCircle, { backgroundColor: theme.accent }]}>
+                          <Text style={[styles.avatarText, { color: theme.onAccent }]}>
+                            {(authSession.user.fullName || authSession.user.email || 'B')
+                              .charAt(0)
+                              .toUpperCase()}
+                          </Text>
+                        </View>
+                        <View style={styles.profileInfo}>
+                          <Text style={styles.passName}>{authSession.user.fullName}</Text>
+                          <Text style={styles.deviceText} numberOfLines={1}>
+                            {authSession.user.email}
+                          </Text>
+                          <Text
+                            style={[
+                              styles.countdownText,
+                              {
+                                color: authSession.subscription.isPremium
+                                  ? NUVIO_TOKENS.warning
+                                  : NUVIO_TOKENS.success,
+                              },
+                            ]}
+                          >
+                            {authSession.subscription.isPremium
+                              ? 'Accès illimité chaînes Free + Premium'
+                              : 'Accès chaînes gratuites (passez Premium ci-dessous)'}
+                          </Text>
+                        </View>
+                      </View>
 
-                  <View style={styles.passFooter}>
-                    <View>
-                      <Text style={styles.idLabel}>NUMÉRO LIÉ AU COMPTE</Text>
-                      <Text style={styles.idValue}>{subscriber.phone || subscriber.id}</Text>
+                      <View style={[styles.deviceRow, { borderTopColor: NUVIO_TOKENS.borderSubtle }]}>
+                        <Ionicons name="tv-outline" size={13} color={NUVIO_TOKENS.textMuted} />
+                        <Text style={styles.deviceText}>
+                          Appareil actuel : {authSession.currentDevice?.deviceName || deviceName}
+                        </Text>
+                      </View>
                     </View>
-                    <TouchableOpacity
+
+                    {/* Gestion des appareils TV associés & révocation à distance */}
+                    <View
                       style={[
-                        styles.copyPill,
-                        { backgroundColor: theme.surface, borderColor: NUVIO_TOKENS.borderStrong },
+                        styles.devicesBox,
+                        {
+                          backgroundColor: theme.surfaceCard,
+                          borderColor: NUVIO_TOKENS.borderDefault,
+                        },
                       ]}
-                      onPress={handleCopyId}
-                      activeOpacity={0.8}
                     >
-                      <Ionicons name="copy-outline" size={13} color={NUVIO_TOKENS.textPrimary} />
-                      <Text style={styles.copyPillText}>Copier</Text>
-                    </TouchableOpacity>
-                  </View>
+                      <NuvioCardDepth radius={NUVIO_TOKENS.radius.card} />
+                      <View style={styles.appearanceHeader}>
+                        <View style={styles.appearanceTitleWrap}>
+                          <Ionicons name="hardware-chip-outline" size={15} color={NUVIO_TOKENS.info} />
+                          <Text style={styles.appearanceTitle}>
+                            APPAREILS ASSOCIÉS ({(authSession.devices || []).length}/
+                            {authSession.subscription.maxDevices})
+                          </Text>
+                        </View>
+                        <Pressable
+                          onPress={() => Linking.openURL('https://bokktv.vercel.app/activate').catch(() => {})}
+                          style={({ pressed }) => [
+                            styles.amoledPill,
+                            { backgroundColor: theme.surface, borderColor: NUVIO_TOKENS.borderStrong },
+                            pressed && { opacity: 0.8 },
+                          ]}
+                        >
+                          <Ionicons name="qr-code-outline" size={12} color={theme.accent} />
+                          <Text style={[styles.amoledPillText, { color: NUVIO_TOKENS.textPrimary }]}>
+                            Associer TV
+                          </Text>
+                        </Pressable>
+                      </View>
 
-                  <View style={[styles.deviceRow, { borderTopColor: NUVIO_TOKENS.borderSubtle }]}>
-                    <Ionicons name="phone-portrait-outline" size={12} color={NUVIO_TOKENS.textMuted} />
-                    <Text style={styles.deviceText}>Appareil actuel : {deviceName}</Text>
+                      {(authSession.devices || []).map((dev) => {
+                        const isCurrent = authSession.currentDevice?.id === dev.id;
+                        return (
+                          <View
+                            key={dev.id}
+                            style={[
+                              styles.connectedDeviceRow,
+                              { backgroundColor: theme.surface, borderColor: NUVIO_TOKENS.borderDefault },
+                            ]}
+                          >
+                            <View style={{ flex: 1 }}>
+                              <Text style={styles.connectedDeviceName}>
+                                {dev.deviceName} {isCurrent ? '(Cet écran)' : ''}
+                              </Text>
+                              <Text style={styles.connectedDeviceMeta}>
+                                {dev.deviceType.toUpperCase()} • {dev.platform}
+                              </Text>
+                            </View>
+                            <Pressable
+                              onPress={() => handleRevokeDevice(dev.id, dev.deviceName)}
+                              style={({ pressed }) => [
+                                styles.revokePill,
+                                pressed && { opacity: 0.8 },
+                              ]}
+                            >
+                              <Text style={styles.revokePillText}>Déconnecter</Text>
+                            </Pressable>
+                          </View>
+                        );
+                      })}
+                    </View>
+                  </>
+                ) : subscriber ? (
+                  <View
+                    style={[
+                      styles.passCard,
+                      {
+                        backgroundColor: theme.surfaceCard,
+                        borderColor: NUVIO_TOKENS.borderDefault,
+                      },
+                    ]}
+                  >
+                    <NuvioCardDepth radius={NUVIO_TOKENS.radius.card} />
+                    <View style={styles.passHeader}>
+                      <View style={styles.passChip}>
+                        <Ionicons name="hardware-chip-outline" size={15} color={theme.accent} />
+                        <Text style={[styles.passLabel, { color: theme.accent }]}>BOKK TV • 1 ÉCRAN</Text>
+                      </View>
+                      <View
+                        style={[
+                          styles.statusBadge,
+                          (subscriber.status === 'suspended' || isExpired) && styles.statusSuspended,
+                        ]}
+                      >
+                        <Text
+                          style={[
+                            styles.statusText,
+                            (subscriber.status === 'suspended' || isExpired) && styles.statusTextSuspended,
+                          ]}
+                        >
+                          {subscriber.status === 'suspended'
+                            ? '● SUSPENDU'
+                            : isExpired
+                            ? '● EXPIRÉ'
+                            : `● ACTIF (${daysRemaining}J)`}
+                        </Text>
+                      </View>
+                    </View>
+
+                    {/* Avatar circulaire + Nom + Compte à rebours dynamique */}
+                    <View style={styles.profileRow}>
+                      <View style={[styles.avatarCircle, { backgroundColor: theme.accent }]}>
+                        <Text style={[styles.avatarText, { color: theme.onAccent }]}>{initial}</Text>
+                      </View>
+                      <View style={styles.profileInfo}>
+                        <Text style={styles.passName}>{subscriber.prenom || 'Abonné'}</Text>
+                        <Text
+                          style={[
+                            styles.countdownText,
+                            { color: isExpired ? NUVIO_TOKENS.danger : theme.accent },
+                          ]}
+                        >
+                          {countdownText}
+                        </Text>
+                      </View>
+                    </View>
+
+                    <View style={styles.passFooter}>
+                      <View>
+                        <Text style={styles.idLabel}>NUMÉRO LIÉ AU COMPTE</Text>
+                        <Text style={styles.idValue}>{subscriber.phone || subscriber.id}</Text>
+                      </View>
+                      <TouchableOpacity
+                        style={[
+                          styles.copyPill,
+                          { backgroundColor: theme.surface, borderColor: NUVIO_TOKENS.borderStrong },
+                        ]}
+                        onPress={handleCopyId}
+                        activeOpacity={0.8}
+                      >
+                        <Ionicons name="copy-outline" size={13} color={NUVIO_TOKENS.textPrimary} />
+                        <Text style={styles.copyPillText}>Copier</Text>
+                      </TouchableOpacity>
+                    </View>
+
+                    <View style={[styles.deviceRow, { borderTopColor: NUVIO_TOKENS.borderSubtle }]}>
+                      <Ionicons name="phone-portrait-outline" size={12} color={NUVIO_TOKENS.textMuted} />
+                      <Text style={styles.deviceText}>Appareil actuel : {deviceName}</Text>
+                    </View>
                   </View>
-                </View>
+                ) : null}
 
                 <View style={styles.ruleNotice}>
                   <Ionicons name="shield-checkmark-outline" size={16} color={NUVIO_TOKENS.success} />
@@ -593,108 +868,214 @@ export function AccountModal({
               </View>
             </ScrollView>
           ) : (
-            /* Formulaire Authentification Numéro Unique (100% Gratuit) */
+            /* Inscription / Connexion QR Code + Google Identity (adapté TV & Mobile) */
             <ScrollView style={styles.modalScroll} showsVerticalScrollIndicator={false}>
               <View style={styles.body}>
                 <View
                   style={[
-                    styles.noticeBox,
+                    styles.qrHeroCard,
                     {
-                      backgroundColor: theme.accentSoft,
-                      borderColor: theme.accentBorder,
+                      backgroundColor: theme.surfaceCard,
+                      borderColor: NUVIO_TOKENS.borderDefault,
                     },
                   ]}
                 >
-                  <Text style={[styles.noticeTitle, { color: theme.accent }]}>
-                    🎁 1 Mois d'accès Offert !
-                  </Text>
-                  <Text style={styles.noticeText}>
-                    L'inscription est gratuite et réservée à 1 seul écran à la fois. Entrez votre numéro pour activer votre compte.
-                  </Text>
-                </View>
-
-                <View style={styles.formGroup}>
-                  <Text style={styles.label}>Numéro de Téléphone (WhatsApp / Mobile)</Text>
-                  <View
-                    style={[
-                      styles.inputWrap,
-                      { backgroundColor: theme.surfaceCard, borderColor: NUVIO_TOKENS.borderDefault },
-                    ]}
-                  >
-                    <Ionicons
-                      name="call-outline"
-                      size={18}
-                      color={NUVIO_TOKENS.textMuted}
-                      style={styles.inputIcon}
-                    />
-                    <TextInput
-                      style={styles.input}
-                      placeholder="Ex: 77 123 45 67 ou +221..."
-                      placeholderTextColor={NUVIO_TOKENS.textMuted}
-                      keyboardType="phone-pad"
-                      value={phone}
-                      onChangeText={setPhone}
-                      autoFocus
-                    />
+                  <NuvioCardDepth radius={NUVIO_TOKENS.radius.card} />
+                  <View style={styles.passHeader}>
+                    <View style={styles.passChip}>
+                      <Ionicons name="qr-code-outline" size={16} color={theme.accent} />
+                      <Text style={[styles.passLabel, { color: theme.accent }]}>
+                        CONNEXION GOOGLE PAR QR CODE
+                      </Text>
+                    </View>
+                    <View style={styles.statusBadge}>
+                      <Text style={styles.statusText}>100% GRATUIT</Text>
+                    </View>
                   </View>
 
-                  <Text style={styles.label}>Votre Prénom</Text>
-                  <View
-                    style={[
-                      styles.inputWrap,
-                      { backgroundColor: theme.surfaceCard, borderColor: NUVIO_TOKENS.borderDefault },
-                    ]}
-                  >
-                    <Ionicons
-                      name="person-outline"
-                      size={18}
-                      color={NUVIO_TOKENS.textMuted}
-                      style={styles.inputIcon}
-                    />
-                    <TextInput
-                      style={styles.input}
-                      placeholder="Ex: Moussa, Fatou, Ibrahima..."
-                      placeholderTextColor={NUVIO_TOKENS.textMuted}
-                      value={prenom}
-                      onChangeText={setPrenom}
-                    />
-                  </View>
+                  <Text style={styles.qrExplainText}>
+                    {isTvDevice
+                      ? 'Scannez ce QR Code avec votre téléphone pour vous connecter avec Google sans rien taper à la télécommande.'
+                      : 'Connectez-vous en 1 clic avec Google ou scannez depuis un autre téléphone.'}
+                  </Text>
 
-                  <Pressable
-                    focusable={true}
-                    accessible={true}
-                    onFocus={() => setFocusedActionBtn('submit')}
-                    onBlur={() => setFocusedActionBtn((p) => (p === 'submit' ? null : p))}
-                    style={({ pressed }) => [
-                      styles.primaryBtn,
-                      { backgroundColor: theme.accent },
-                      isLoading && styles.btnDisabled,
-                      focusedActionBtn === 'submit' && {
-                        borderWidth: 2,
-                        borderColor: theme.focusRing,
-                      },
-                      pressed && { opacity: 0.85 },
-                    ]}
-                    onPress={handleAuth}
-                    disabled={isLoading}
-                  >
-                    {isLoading ? (
-                      <ActivityIndicator color={theme.onAccent} size="small" />
-                    ) : (
-                      <>
-                        <Ionicons name="checkmark-circle-outline" size={18} color={theme.onAccent} />
-                        <Text style={[styles.primaryBtnText, { color: theme.onAccent }]}>
-                          Activer mon Accès Gratuit
+                  {isPairingLoading ? (
+                    <View style={styles.qrLoadingBox}>
+                      <ActivityIndicator size="large" color={theme.accent} />
+                      <Text style={styles.deviceText}>Génération du code sécurisé...</Text>
+                    </View>
+                  ) : pairingData && remainingSeconds > 0 ? (
+                    <View style={styles.qrContentWrap}>
+                      <View style={styles.tvQrImageWrap}>
+                        <Image
+                          source={{
+                            uri: `https://api.qrserver.com/v1/create-qr-code/?size=220x220&data=${encodeURIComponent(
+                              pairingData.activationUrl
+                            )}&bgcolor=ffffff&color=000000&margin=8`,
+                          }}
+                          style={styles.pairQrImage}
+                        />
+                      </View>
+                      <Text style={styles.pairCodeLabel}>CODE TEMPORAIRE (5 MIN)</Text>
+                      <Text style={[styles.pairCodeText, { color: theme.accent }]}>
+                        {pairingData.code}
+                      </Text>
+                      <Text style={styles.pairTimerText}>
+                        Expire dans {Math.floor(remainingSeconds / 60)}:
+                        {String(remainingSeconds % 60).padStart(2, '0')} • Attente de validation Google...
+                      </Text>
+
+                      {!isTvDevice && (
+                        <Pressable
+                          focusable={true}
+                          accessible={true}
+                          onFocus={() => setFocusedActionBtn('openGoogleBrowser')}
+                          onBlur={() =>
+                            setFocusedActionBtn((p) => (p === 'openGoogleBrowser' ? null : p))
+                          }
+                          style={({ pressed }) => [
+                            styles.primaryBtn,
+                            { backgroundColor: theme.accent, width: '100%', marginTop: 12 },
+                            focusedActionBtn === 'openGoogleBrowser' && {
+                              borderWidth: 2,
+                              borderColor: theme.focusRing,
+                            },
+                            pressed && { opacity: 0.85 },
+                          ]}
+                          onPress={() => {
+                            Linking.openURL(pairingData.activationUrl).catch(() => {
+                              Alert.alert('Erreur', "Impossible d'ouvrir le navigateur.");
+                            });
+                          }}
+                        >
+                          <Ionicons name="logo-google" size={18} color={theme.onAccent} />
+                          <Text style={[styles.primaryBtnText, { color: theme.onAccent }]}>
+                            Continuer avec Google
+                          </Text>
+                        </Pressable>
+                      )}
+                    </View>
+                  ) : (
+                    <View style={styles.qrLoadingBox}>
+                      <Ionicons name="time-outline" size={28} color={NUVIO_TOKENS.warning} />
+                      <Text style={[styles.deviceText, { textAlign: 'center' }]}>
+                        {pairingError || 'Code expiré. Générez un nouveau QR Code.'}
+                      </Text>
+                      <Pressable
+                        focusable={true}
+                        hasTVPreferredFocus={isTvDevice}
+                        onPress={loadQrPairing}
+                        style={({ pressed }) => [
+                          styles.refreshQrBtn,
+                          { backgroundColor: theme.accent },
+                          pressed && { opacity: 0.85 },
+                        ]}
+                      >
+                        <Ionicons name="refresh" size={15} color={theme.onAccent} />
+                        <Text style={[styles.primaryBtnText, { color: theme.onAccent, fontSize: 13 }]}>
+                          Nouveau QR Code
                         </Text>
-                      </>
-                    )}
-                  </Pressable>
+                      </Pressable>
+                    </View>
+                  )}
                 </View>
+
+                {/* Option repli téléphone classique (repliable) */}
+                <Pressable
+                  focusable={true}
+                  onPress={() => setShowLegacyPhoneAuth((v) => !v)}
+                  style={styles.legacyToggleBtn}
+                >
+                  <Text style={styles.legacyToggleText}>
+                    {showLegacyPhoneAuth
+                      ? '▲ Masquer la connexion par numéro'
+                      : '▼ Ou utiliser mon numéro BOKK TV'}
+                  </Text>
+                </Pressable>
+
+                {showLegacyPhoneAuth && (
+                  <View style={styles.formGroup}>
+                    <Text style={styles.label}>Numéro de Téléphone (WhatsApp / Mobile)</Text>
+                    <View
+                      style={[
+                        styles.inputWrap,
+                        { backgroundColor: theme.surfaceCard, borderColor: NUVIO_TOKENS.borderDefault },
+                      ]}
+                    >
+                      <Ionicons
+                        name="call-outline"
+                        size={18}
+                        color={NUVIO_TOKENS.textMuted}
+                        style={styles.inputIcon}
+                      />
+                      <TextInput
+                        style={styles.input}
+                        placeholder="Ex: 77 123 45 67 ou +221..."
+                        placeholderTextColor={NUVIO_TOKENS.textMuted}
+                        keyboardType="phone-pad"
+                        value={phone}
+                        onChangeText={setPhone}
+                      />
+                    </View>
+
+                    <Text style={styles.label}>Votre Prénom</Text>
+                    <View
+                      style={[
+                        styles.inputWrap,
+                        { backgroundColor: theme.surfaceCard, borderColor: NUVIO_TOKENS.borderDefault },
+                      ]}
+                    >
+                      <Ionicons
+                        name="person-outline"
+                        size={18}
+                        color={NUVIO_TOKENS.textMuted}
+                        style={styles.inputIcon}
+                      />
+                      <TextInput
+                        style={styles.input}
+                        placeholder="Ex: Moussa, Fatou, Ibrahima..."
+                        placeholderTextColor={NUVIO_TOKENS.textMuted}
+                        value={prenom}
+                        onChangeText={setPrenom}
+                      />
+                    </View>
+
+                    <Pressable
+                      focusable={true}
+                      accessible={true}
+                      onFocus={() => setFocusedActionBtn('submit')}
+                      onBlur={() => setFocusedActionBtn((p) => (p === 'submit' ? null : p))}
+                      style={({ pressed }) => [
+                        styles.primaryBtn,
+                        { backgroundColor: theme.accent },
+                        isLoading && styles.btnDisabled,
+                        focusedActionBtn === 'submit' && {
+                          borderWidth: 2,
+                          borderColor: theme.focusRing,
+                        },
+                        pressed && { opacity: 0.85 },
+                      ]}
+                      onPress={handleAuth}
+                      disabled={isLoading}
+                    >
+                      {isLoading ? (
+                        <ActivityIndicator color={theme.onAccent} size="small" />
+                      ) : (
+                        <>
+                          <Ionicons name="checkmark-circle-outline" size={18} color={theme.onAccent} />
+                          <Text style={[styles.primaryBtnText, { color: theme.onAccent }]}>
+                            Activer par Numéro
+                          </Text>
+                        </>
+                      )}
+                    </Pressable>
+                  </View>
+                )}
 
                 {renderNuvioAppearance()}
 
                 <Text style={styles.helperFooter}>
-                  Si vous avez déjà un compte avec ce numéro, votre abonnement sera automatiquement restauré sur cet appareil.
+                  1 seul compte BOKK TV par adresse Google • Vos appareils restent gérables à distance.
                 </Text>
               </View>
             </ScrollView>
@@ -1263,6 +1644,114 @@ const styles = StyleSheet.create({
   tvQrCloseBtnText: {
     color: NUVIO_TOKENS.textPrimary,
     fontSize: 13,
+    fontWeight: '600',
+  },
+  // ─── QR Pairing + Appareils ───
+  qrHeroCard: {
+    borderWidth: 1,
+    borderRadius: NUVIO_TOKENS.radius.card,
+    padding: 16,
+    marginBottom: 12,
+    overflow: 'hidden',
+  },
+  qrExplainText: {
+    color: NUVIO_TOKENS.textSecondary,
+    fontSize: 12.5,
+    lineHeight: 18,
+    marginBottom: 12,
+  },
+  qrLoadingBox: {
+    paddingVertical: 22,
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 10,
+  },
+  qrContentWrap: {
+    alignItems: 'center',
+  },
+  pairQrImage: {
+    width: 175,
+    height: 175,
+    borderRadius: 8,
+    backgroundColor: '#FFFFFF',
+  },
+  pairCodeLabel: {
+    color: NUVIO_TOKENS.textMuted,
+    fontSize: 10,
+    fontWeight: '600',
+    letterSpacing: 0.8,
+    marginTop: 2,
+  },
+  pairCodeText: {
+    fontSize: 26,
+    fontWeight: '700',
+    letterSpacing: 3,
+    marginTop: 2,
+  },
+  pairTimerText: {
+    color: NUVIO_TOKENS.textMuted,
+    fontSize: 11.5,
+    marginTop: 4,
+    textAlign: 'center',
+  },
+  refreshQrBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingHorizontal: 16,
+    paddingVertical: 10,
+    borderRadius: NUVIO_TOKENS.radius.pill,
+    marginTop: 4,
+  },
+  legacyToggleBtn: {
+    alignItems: 'center',
+    paddingVertical: 8,
+    marginBottom: 8,
+  },
+  legacyToggleText: {
+    color: NUVIO_TOKENS.textMuted,
+    fontSize: 12,
+    fontWeight: '600',
+  },
+  devicesBox: {
+    borderWidth: 1,
+    borderRadius: NUVIO_TOKENS.radius.card,
+    padding: 14,
+    marginBottom: 12,
+    overflow: 'hidden',
+  },
+  connectedDeviceRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 10,
+    borderWidth: 1,
+    borderRadius: NUVIO_TOKENS.radius.button,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    marginTop: 8,
+  },
+  connectedDeviceName: {
+    color: NUVIO_TOKENS.textPrimary,
+    fontSize: 13,
+    fontWeight: '600',
+  },
+  connectedDeviceMeta: {
+    color: NUVIO_TOKENS.textMuted,
+    fontSize: 11,
+    marginTop: 2,
+  },
+  revokePill: {
+    backgroundColor: 'rgba(227, 106, 138, 0.14)',
+    borderWidth: 1,
+    borderColor: 'rgba(227, 106, 138, 0.35)',
+    borderRadius: NUVIO_TOKENS.radius.pill,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+  },
+  revokePillText: {
+    color: NUVIO_TOKENS.danger,
+    fontSize: 11,
     fontWeight: '600',
   },
 });
