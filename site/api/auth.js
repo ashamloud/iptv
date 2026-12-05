@@ -1,6 +1,7 @@
 // ═══════════════════════════════════════════════════════════════════
-// BOKK TV — API Backend Sécurisée (Vercel Serverless + Supabase + Google)
-// Routes (via vercel.json rewrite /api/auth/:route* -> /api/auth?route=:route*)
+// BOKK TV — API Backend Sécurisée (100% Firebase + Vercel Serverless)
+// Firebase Authentication (Google) + Cloud Firestore (Service Account)
+// Routes (via vercel.json /api/auth/:route* -> /api/auth?route=:route*)
 //   GET  /api/auth/config
 //   POST /api/auth/tv/code
 //   GET  /api/auth/tv/poll
@@ -17,24 +18,51 @@
 const crypto = require('crypto');
 const https = require('https');
 
+const FIREBASE_PROJECT_ID = (process.env.FIREBASE_PROJECT_ID || 'bokk-tv').trim();
+const FIRESTORE_DOC_ROOT = `projects/${FIREBASE_PROJECT_ID}/databases/(default)/documents`;
+const FIRESTORE_BASE = `https://firestore.googleapis.com/v1/${FIRESTORE_DOC_ROOT}`;
+
 const CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 const CODE_TTL_SECONDS = 300; // 5 minutes exactement
 const SESSION_TTL_DAYS = 30;
 const STREAM_HEARTBEAT_STALE_MS = 95 * 1000;
 const MAX_CODE_ATTEMPTS = 5;
 
-let jwksCache = { keys: [], expiresAt: 0 };
+let saTokenCache = { accessToken: '', expiresAt: 0 };
+let firebaseCertsCache = { certs: {}, expiresAt: 0 };
+let googleJwksCache = { keys: [], expiresAt: 0 };
 
 function getEnv(name, fallback = '') {
   return (process.env[name] || fallback).trim();
 }
 
-function getPepper() {
-  return getEnv('AUTH_PEPPER') || getEnv('SUPABASE_SERVICE_ROLE_KEY').slice(0, 32) || 'bokk-tv-default-dev-pepper';
+function parseServiceAccount() {
+  const raw = getEnv('FIREBASE_SERVICE_ACCOUNT_JSON');
+  if (!raw) return null;
+  try {
+    // Supporte JSON brut ou encodé en Base64
+    const jsonStr = raw.startsWith('{') ? raw : Buffer.from(raw, 'base64').toString('utf8');
+    const parsed = JSON.parse(jsonStr);
+    if (parsed.private_key) {
+      parsed.private_key = String(parsed.private_key).replace(/\\n/g, '\n');
+    }
+    return parsed && parsed.client_email && parsed.private_key ? parsed : null;
+  } catch {
+    return null;
+  }
 }
 
-function isSupabaseConfigured() {
-  return Boolean(getEnv('SUPABASE_URL') && getEnv('SUPABASE_SERVICE_ROLE_KEY'));
+function isFirebaseAdminConfigured() {
+  return Boolean(parseServiceAccount());
+}
+
+function getPepper() {
+  const sa = parseServiceAccount();
+  return (
+    getEnv('AUTH_PEPPER') ||
+    (sa && sa.private_key_id ? String(sa.private_key_id) : '') ||
+    'bokk-tv-default-pepper'
+  );
 }
 
 function getAllowedGoogleClientIds() {
@@ -118,9 +146,7 @@ async function readJsonBody(req) {
     let raw = '';
     req.on('data', (chunk) => {
       raw += chunk;
-      if (raw.length > 65536) {
-        resolve({});
-      }
+      if (raw.length > 65536) resolve({});
     });
     req.on('end', () => {
       try {
@@ -133,52 +159,12 @@ async function readJsonBody(req) {
   });
 }
 
-function httpsGetJson(url) {
-  return new Promise((resolve, reject) => {
-    const req = https.get(url, { timeout: 8000 }, (res) => {
-      let body = '';
-      res.on('data', (d) => (body += d));
-      res.on('end', () => {
-        try {
-          resolve({
-            status: res.statusCode,
-            headers: res.headers,
-            data: JSON.parse(body),
-          });
-        } catch (err) {
-          reject(err);
-        }
-      });
-    });
-    req.on('error', reject);
-    req.on('timeout', () => {
-      req.destroy(new Error('HTTP timeout'));
-    });
-  });
-}
-
-// ── Client REST Supabase (service_role uniquement côté serveur) ──
-async function supabaseRequest(method, path, body = null, extraHeaders = {}) {
-  const baseUrl = getEnv('SUPABASE_URL').replace(/\/$/, '');
-  const serviceKey = getEnv('SUPABASE_SERVICE_ROLE_KEY');
-  if (!baseUrl || !serviceKey) {
-    throw new Error('SUPABASE_NOT_CONFIGURED');
+function httpsRequest(urlStr, method = 'GET', bodyStr = null, headers = {}) {
+  const target = new URL(urlStr);
+  const reqHeaders = { ...headers };
+  if (bodyStr !== null) {
+    reqHeaders['Content-Length'] = Buffer.byteLength(bodyStr);
   }
-
-  const target = new URL(`${baseUrl}/rest/v1/${path.replace(/^\//, '')}`);
-  const payload = body !== null ? JSON.stringify(body) : null;
-
-  const headers = {
-    apikey: serviceKey,
-    Authorization: `Bearer ${serviceKey}`,
-    'Content-Type': 'application/json',
-    Accept: 'application/json',
-    ...extraHeaders,
-  };
-  if (payload !== null) {
-    headers['Content-Length'] = Buffer.byteLength(payload);
-  }
-
   return new Promise((resolve, reject) => {
     const req = https.request(
       {
@@ -186,12 +172,12 @@ async function supabaseRequest(method, path, body = null, extraHeaders = {}) {
         port: target.port || 443,
         path: target.pathname + target.search,
         method,
-        headers,
+        headers: reqHeaders,
         timeout: 10000,
       },
       (res) => {
         let raw = '';
-        res.on('data', (chunk) => (raw += chunk));
+        res.on('data', (d) => (raw += d));
         res.on('end', () => {
           let parsed = null;
           try {
@@ -199,55 +185,248 @@ async function supabaseRequest(method, path, body = null, extraHeaders = {}) {
           } catch {
             parsed = raw;
           }
-          if (res.statusCode >= 200 && res.statusCode < 300) {
-            resolve(parsed);
-          } else {
-            const err = new Error(
-              (parsed && (parsed.message || parsed.error_description || parsed.hint)) ||
-                `Supabase HTTP ${res.statusCode}`
-            );
-            err.status = res.statusCode;
-            err.details = parsed;
-            reject(err);
-          }
+          resolve({ status: res.statusCode, headers: res.headers, data: parsed });
         });
       }
     );
     req.on('error', reject);
-    req.on('timeout', () => req.destroy(new Error('Supabase timeout')));
-    if (payload !== null) req.write(payload);
+    req.on('timeout', () => req.destroy(new Error('HTTP timeout')));
+    if (bodyStr !== null) req.write(bodyStr);
     req.end();
   });
 }
 
-// ── Vérification cryptographique JWT Google Identity (RS256 + JWKS officiel) ──
+// ── Authentification Service Account Google OAuth2 (JWT RS256, zéro npm) ──
+async function getServiceAccessToken() {
+  const nowSec = Math.floor(Date.now() / 1000);
+  if (saTokenCache.accessToken && nowSec < saTokenCache.expiresAt - 120) {
+    return saTokenCache.accessToken;
+  }
+
+  const sa = parseServiceAccount();
+  if (!sa) {
+    throw new Error('FIREBASE_SERVICE_ACCOUNT_JSON_MISSING');
+  }
+
+  const header = Buffer.from(JSON.stringify({ alg: 'RS256', typ: 'JWT' })).toString('base64url');
+  const claim = Buffer.from(
+    JSON.stringify({
+      iss: sa.client_email,
+      scope: 'https://www.googleapis.com/auth/datastore https://www.googleapis.com/auth/identitytoolkit',
+      aud: 'https://oauth2.googleapis.com/token',
+      iat: nowSec,
+      exp: nowSec + 3600,
+    })
+  ).toString('base64url');
+
+  const signingInput = `${header}.${claim}`;
+  const signature = crypto.sign('RSA-SHA256', Buffer.from(signingInput, 'utf8'), sa.private_key).toString('base64url');
+  const assertion = `${signingInput}.${signature}`;
+
+  const formBody = `grant_type=${encodeURIComponent(
+    'urn:ietf:params:oauth:grant-type:jwt-bearer'
+  )}&assertion=${encodeURIComponent(assertion)}`;
+
+  const resp = await httpsRequest('https://oauth2.googleapis.com/token', 'POST', formBody, {
+    'Content-Type': 'application/x-www-form-urlencoded',
+  });
+
+  if (resp.status < 200 || resp.status >= 300 || !resp.data?.access_token) {
+    throw new Error(resp.data?.error_description || 'Impossible d’obtenir le jeton Firebase Admin.');
+  }
+
+  saTokenCache = {
+    accessToken: resp.data.access_token,
+    expiresAt: nowSec + Number(resp.data.expires_in || 3600),
+  };
+  return saTokenCache.accessToken;
+}
+
+// ── Encodeur / Décodeur Firestore REST ──
+function toFirestoreValue(val) {
+  if (val === null || val === undefined) return { nullValue: null };
+  if (val instanceof Date) return { timestampValue: val.toISOString() };
+  if (typeof val === 'boolean') return { booleanValue: val };
+  if (typeof val === 'number') {
+    return Number.isInteger(val) ? { integerValue: String(val) } : { doubleValue: val };
+  }
+  if (typeof val === 'string') return { stringValue: val };
+  if (Array.isArray(val)) {
+    return { arrayValue: { values: val.map((item) => toFirestoreValue(item)) } };
+  }
+  if (typeof val === 'object') {
+    const fields = {};
+    for (const [k, v] of Object.entries(val)) {
+      if (v !== undefined) fields[k] = toFirestoreValue(v);
+    }
+    return { mapValue: { fields } };
+  }
+  return { stringValue: String(val) };
+}
+
+function toFirestoreFields(obj) {
+  const fields = {};
+  for (const [k, v] of Object.entries(obj || {})) {
+    if (v !== undefined) fields[k] = toFirestoreValue(v);
+  }
+  return fields;
+}
+
+function fromFirestoreValue(v) {
+  if (!v || typeof v !== 'object') return null;
+  if ('nullValue' in v) return null;
+  if ('stringValue' in v) return v.stringValue;
+  if ('booleanValue' in v) return Boolean(v.booleanValue);
+  if ('integerValue' in v) return parseInt(v.integerValue, 10);
+  if ('doubleValue' in v) return Number(v.doubleValue);
+  if ('timestampValue' in v) return v.timestampValue;
+  if ('arrayValue' in v) {
+    return (v.arrayValue?.values || []).map((item) => fromFirestoreValue(item));
+  }
+  if ('mapValue' in v) {
+    return fromFirestoreFields(v.mapValue?.fields || {});
+  }
+  return null;
+}
+
+function fromFirestoreFields(fields) {
+  const out = {};
+  for (const [k, v] of Object.entries(fields || {})) {
+    out[k] = fromFirestoreValue(v);
+  }
+  return out;
+}
+
+function fromFirestoreDoc(doc) {
+  if (!doc || !doc.name) return null;
+  const parts = String(doc.name).split('/');
+  const id = parts[parts.length - 1];
+  return { id, ...fromFirestoreFields(doc.fields || {}) };
+}
+
+async function fsGetDoc(collection, docId) {
+  const token = await getServiceAccessToken();
+  const url = `${FIRESTORE_BASE}/${collection}/${encodeURIComponent(docId)}`;
+  const resp = await httpsRequest(url, 'GET', null, { Authorization: `Bearer ${token}` });
+  if (resp.status === 404) return null;
+  if (resp.status < 200 || resp.status >= 300) {
+    throw new Error(resp.data?.error?.message || `Firestore GET ${resp.status}`);
+  }
+  return fromFirestoreDoc(resp.data);
+}
+
+async function fsSetDoc(collection, docId, data) {
+  const token = await getServiceAccessToken();
+  const url = `${FIRESTORE_BASE}/${collection}/${encodeURIComponent(docId)}`;
+  const body = JSON.stringify({ fields: toFirestoreFields(data) });
+  const resp = await httpsRequest(url, 'PATCH', body, {
+    Authorization: `Bearer ${token}`,
+    'Content-Type': 'application/json',
+  });
+  if (resp.status < 200 || resp.status >= 300) {
+    throw new Error(resp.data?.error?.message || `Firestore SET ${resp.status}`);
+  }
+  return fromFirestoreDoc(resp.data);
+}
+
+async function fsPatchDoc(collection, docId, updates) {
+  const token = await getServiceAccessToken();
+  const keys = Object.keys(updates).filter((k) => updates[k] !== undefined);
+  const masks = keys.map((k) => `updateMask.fieldPaths=${encodeURIComponent(k)}`).join('&');
+  const url = `${FIRESTORE_BASE}/${collection}/${encodeURIComponent(docId)}?${masks}`;
+  const body = JSON.stringify({ fields: toFirestoreFields(updates) });
+  const resp = await httpsRequest(url, 'PATCH', body, {
+    Authorization: `Bearer ${token}`,
+    'Content-Type': 'application/json',
+  });
+  if (resp.status < 200 || resp.status >= 300) {
+    throw new Error(resp.data?.error?.message || `Firestore PATCH ${resp.status}`);
+  }
+  return fromFirestoreDoc(resp.data);
+}
+
+// Requête Firestore sur 1 champ (zéro index composite requis)
+async function fsQueryEquals(collection, fieldPath, value, limit = 100) {
+  const token = await getServiceAccessToken();
+  const url = `${FIRESTORE_BASE}:runQuery`;
+  const payload = {
+    structuredQuery: {
+      from: [{ collectionId: collection }],
+      where: {
+        fieldFilter: {
+          field: { fieldPath },
+          op: 'EQUAL',
+          value: toFirestoreValue(value),
+        },
+      },
+      limit,
+    },
+  };
+  const resp = await httpsRequest(url, 'POST', JSON.stringify(payload), {
+    Authorization: `Bearer ${token}`,
+    'Content-Type': 'application/json',
+  });
+  if (resp.status < 200 || resp.status >= 300) {
+    throw new Error(resp.data?.[0]?.error?.message || `Firestore QUERY ${resp.status}`);
+  }
+  if (!Array.isArray(resp.data)) return [];
+  return resp.data.filter((item) => item.document).map((item) => fromFirestoreDoc(item.document));
+}
+
+async function fsListCollection(collection, pageSize = 100) {
+  const token = await getServiceAccessToken();
+  const url = `${FIRESTORE_BASE}/${collection}?pageSize=${pageSize}`;
+  const resp = await httpsRequest(url, 'GET', null, { Authorization: `Bearer ${token}` });
+  if (resp.status < 200 || resp.status >= 300) {
+    throw new Error(resp.data?.error?.message || `Firestore LIST ${resp.status}`);
+  }
+  const docs = Array.isArray(resp.data?.documents) ? resp.data.documents : [];
+  return docs.map(fromFirestoreDoc).filter(Boolean);
+}
+
+// ── Vérification cryptographique JWT Firebase Auth (RS256) + repli Google OAuth ──
+async function getFirebasePublicCerts() {
+  const now = Date.now();
+  if (Object.keys(firebaseCertsCache.certs).length > 0 && now < firebaseCertsCache.expiresAt) {
+    return firebaseCertsCache.certs;
+  }
+  const resp = await httpsRequest(
+    'https://www.googleapis.com/robot/v1/metadata/x509/securetoken@system.gserviceaccount.com'
+  );
+  let ttlMs = 3600 * 1000;
+  const cc = String(resp.headers['cache-control'] || '');
+  const m = cc.match(/max-age=(\d+)/i);
+  if (m) ttlMs = Math.max(60, parseInt(m[1], 10)) * 1000;
+  firebaseCertsCache = { certs: resp.data || {}, expiresAt: now + ttlMs };
+  return firebaseCertsCache.certs;
+}
+
 async function getGoogleJwks() {
   const now = Date.now();
-  if (jwksCache.keys.length > 0 && now < jwksCache.expiresAt) {
-    return jwksCache.keys;
+  if (googleJwksCache.keys.length > 0 && now < googleJwksCache.expiresAt) {
+    return googleJwksCache.keys;
   }
-  const resp = await httpsGetJson('https://www.googleapis.com/oauth2/v3/certs');
+  const resp = await httpsRequest('https://www.googleapis.com/oauth2/v3/certs');
   const keys = Array.isArray(resp.data?.keys) ? resp.data.keys : [];
   let ttlMs = 3600 * 1000;
   const cc = String(resp.headers['cache-control'] || '');
   const m = cc.match(/max-age=(\d+)/i);
   if (m) ttlMs = Math.max(60, parseInt(m[1], 10)) * 1000;
-  jwksCache = { keys, expiresAt: now + ttlMs };
+  googleJwksCache = { keys, expiresAt: now + ttlMs };
   return keys;
 }
 
 function decodeBase64UrlJson(segment) {
-  const json = Buffer.from(segment, 'base64url').toString('utf8');
-  return JSON.parse(json);
+  return JSON.parse(Buffer.from(segment, 'base64url').toString('utf8'));
 }
 
-async function verifyGoogleIdToken(idToken) {
+async function verifyAuthIdToken(idToken) {
   if (!idToken || typeof idToken !== 'string') {
-    throw new Error('Jeton Google manquant.');
+    throw new Error('Jeton d’authentification Google manquant.');
   }
   const parts = idToken.split('.');
   if (parts.length !== 3) {
-    throw new Error('Format de jeton Google invalide.');
+    throw new Error('Format de jeton invalide.');
   }
 
   const [headerB64, payloadB64, sigB64] = parts;
@@ -255,86 +434,119 @@ async function verifyGoogleIdToken(idToken) {
   const payload = decodeBase64UrlJson(payloadB64);
 
   if (header.alg !== 'RS256' || !header.kid) {
-    throw new Error('Algorithme ou identifiant de clé Google invalide.');
+    throw new Error('Algorithme ou clé de signature invalide.');
   }
 
+  const nowSec = Math.floor(Date.now() / 1000);
+  if (!payload.exp || Number(payload.exp) <= nowSec) {
+    throw new Error('Session Google expirée. Veuillez vous reconnecter.');
+  }
+
+  const expectedFirebaseIssuer = `https://securetoken.google.com/${FIREBASE_PROJECT_ID}`;
+  const isFirebaseToken = payload.iss === expectedFirebaseIssuer;
+
+  if (isFirebaseToken) {
+    if (payload.aud !== FIREBASE_PROJECT_ID) {
+      throw new Error('Projet Firebase non autorisé.');
+    }
+    const certs = await getFirebasePublicCerts();
+    const pemCert = certs[header.kid];
+    if (!pemCert) {
+      throw new Error('Certificat public Firebase introuvable.');
+    }
+    const validSig = crypto.verify(
+      'RSA-SHA256',
+      Buffer.from(`${headerB64}.${payloadB64}`, 'utf8'),
+      pemCert,
+      Buffer.from(sigB64, 'base64url')
+    );
+    if (!validSig) {
+      throw new Error('Signature Firebase invalide.');
+    }
+    if (!payload.sub || !payload.email) {
+      throw new Error('Compte Google sans adresse e-mail valide.');
+    }
+
+    const googleSub =
+      (payload.firebase &&
+        payload.firebase.identities &&
+        Array.isArray(payload.firebase.identities['google.com']) &&
+        payload.firebase.identities['google.com'][0]) ||
+      payload.sub;
+
+    return {
+      sub: String(googleSub),
+      firebaseUid: String(payload.sub),
+      email: String(payload.email).toLowerCase(),
+      name: String(payload.name || payload.email.split('@')[0] || 'Abonné BOKK'),
+      picture: payload.picture ? String(payload.picture) : null,
+    };
+  }
+
+  // Repli : vérification directe d'un ID Token Google Identity Services
+  if (payload.iss !== 'https://accounts.google.com' && payload.iss !== 'accounts.google.com') {
+    throw new Error('Émetteur de jeton non reconnu.');
+  }
+  const allowedClientIds = getAllowedGoogleClientIds();
+  if (allowedClientIds.length === 0 || !allowedClientIds.includes(payload.aud)) {
+    throw new Error('Client ID Google non autorisé.');
+  }
   const keys = await getGoogleJwks();
   const jwk = keys.find((k) => k.kid === header.kid);
   if (!jwk) {
     throw new Error('Clé publique Google introuvable.');
   }
-
   const pubKey = crypto.createPublicKey({ key: jwk, format: 'jwk' });
-  const isSignatureValid = crypto.verify(
+  const validSig = crypto.verify(
     'RSA-SHA256',
     Buffer.from(`${headerB64}.${payloadB64}`, 'utf8'),
     pubKey,
     Buffer.from(sigB64, 'base64url')
   );
-  if (!isSignatureValid) {
-    throw new Error('Signature Google invalide.');
-  }
-
-  const nowSec = Math.floor(Date.now() / 1000);
-  if (payload.iss !== 'https://accounts.google.com' && payload.iss !== 'accounts.google.com') {
-    throw new Error('Émetteur Google invalide.');
-  }
-  if (!payload.exp || Number(payload.exp) <= nowSec) {
-    throw new Error('Session Google expirée. Veuillez vous reconnecter.');
-  }
-
-  const allowedClientIds = getAllowedGoogleClientIds();
-  if (allowedClientIds.length === 0) {
-    throw new Error('GOOGLE_CLIENT_ID non configuré sur le serveur.');
-  }
-  if (!allowedClientIds.includes(payload.aud)) {
-    throw new Error('Application Google non autorisée (aud invalide).');
-  }
-  if (!payload.sub || !payload.email || payload.email_verified !== true) {
-    throw new Error('Adresse e-mail Google non vérifiée.');
+  if (!validSig || !payload.sub || !payload.email || payload.email_verified !== true) {
+    throw new Error('Jeton Google invalide ou e-mail non vérifié.');
   }
 
   return {
     sub: String(payload.sub),
+    firebaseUid: String(payload.sub),
     email: String(payload.email).toLowerCase(),
-    name: String(payload.name || payload.given_name || payload.email.split('@')[0] || 'Abonné BOKK'),
+    name: String(payload.name || payload.email.split('@')[0] || 'Abonné BOKK'),
     picture: payload.picture ? String(payload.picture) : null,
   };
 }
 
-// ── Protection Rate-Limiting & Audit Sécurité ──
+// ── Rate-Limiting & Audit Sécurité (Firestore) ──
 async function checkRateLimit(rawKey, action, maxHits, windowSec, blockSec = 300) {
   try {
     const keyHash = sha256(`rl:${action}:${rawKey}`);
     const now = new Date();
-    const rows = await supabaseRequest('GET', `auth_rate_limits?key_hash=eq.${keyHash}&select=*`);
-    const existing = Array.isArray(rows) ? rows[0] : null;
+    const existing = await fsGetDoc('auth_rate_limits', keyHash);
 
     if (!existing) {
-      await supabaseRequest('POST', 'auth_rate_limits', {
-        key_hash: keyHash,
+      await fsSetDoc('auth_rate_limits', keyHash, {
+        keyHash,
         action,
-        hit_count: 1,
-        window_start: now.toISOString(),
-        blocked_until: null,
+        hitCount: 1,
+        windowStart: now,
+        blockedUntil: null,
       });
       return { allowed: true };
     }
 
-    if (existing.blocked_until && new Date(existing.blocked_until) > now) {
-      const retryAfterSec = Math.ceil((new Date(existing.blocked_until).getTime() - now.getTime()) / 1000);
+    if (existing.blockedUntil && new Date(existing.blockedUntil) > now) {
+      const retryAfterSec = Math.ceil((new Date(existing.blockedUntil).getTime() - now.getTime()) / 1000);
       return { allowed: false, retryAfterSec };
     }
 
-    const windowExpired = now.getTime() - new Date(existing.window_start).getTime() > windowSec * 1000;
-    const nextCount = windowExpired ? 1 : existing.hit_count + 1;
-    const nextBlockedUntil =
-      !windowExpired && nextCount > maxHits ? new Date(now.getTime() + blockSec * 1000).toISOString() : null;
+    const windowExpired = now.getTime() - new Date(existing.windowStart).getTime() > windowSec * 1000;
+    const nextCount = windowExpired ? 1 : (existing.hitCount || 0) + 1;
+    const nextBlockedUntil = !windowExpired && nextCount > maxHits ? new Date(now.getTime() + blockSec * 1000) : null;
 
-    await supabaseRequest('PATCH', `auth_rate_limits?key_hash=eq.${keyHash}`, {
-      hit_count: nextCount,
-      window_start: windowExpired ? now.toISOString() : existing.window_start,
-      blocked_until: nextBlockedUntil,
+    await fsPatchDoc('auth_rate_limits', keyHash, {
+      hitCount: nextCount,
+      windowStart: windowExpired ? now : new Date(existing.windowStart),
+      blockedUntil: nextBlockedUntil,
     });
 
     if (nextBlockedUntil) {
@@ -342,18 +554,19 @@ async function checkRateLimit(rawKey, action, maxHits, windowSec, blockSec = 300
     }
     return { allowed: true };
   } catch {
-    // Ne pas casser le login si la table rate_limit est indisponible
     return { allowed: true };
   }
 }
 
 async function logSecurityEvent(eventType, ipAddress, userId = null, details = {}) {
   try {
-    await supabaseRequest('POST', 'security_events', {
-      event_type: eventType,
-      ip_address: ipAddress || null,
-      user_id: userId || null,
-      details,
+    const eventId = `evt_${Date.now()}_${generateRandomToken(6)}`;
+    await fsSetDoc('security_events', eventId, {
+      eventType,
+      ipAddress: ipAddress || '',
+      userId: userId || '',
+      detailsJson: JSON.stringify(details || {}),
+      createdAt: new Date(),
     });
   } catch {}
 }
@@ -372,20 +585,20 @@ function resolveEffectiveSubscription(subRow) {
     };
   }
   const now = Date.now();
-  const isExpired = subRow.expires_at ? new Date(subRow.expires_at).getTime() <= now : false;
+  const isExpired = subRow.expiresAt ? new Date(subRow.expiresAt).getTime() <= now : false;
   const effectivePlan = subRow.plan === 'premium' && subRow.status === 'active' && !isExpired ? 'premium' : 'free';
   return {
     plan: effectivePlan,
     status: effectivePlan === 'premium' ? 'active' : isExpired && subRow.plan === 'premium' ? 'expired' : subRow.status || 'active',
     maxDevices:
       effectivePlan === 'premium'
-        ? Math.max(subRow.max_devices || limits.premiumMaxDevices, limits.premiumMaxDevices)
-        : subRow.max_devices || limits.freeMaxDevices,
+        ? Math.max(Number(subRow.maxDevices || limits.premiumMaxDevices), limits.premiumMaxDevices)
+        : Number(subRow.maxDevices || limits.freeMaxDevices),
     maxConcurrentStreams:
       effectivePlan === 'premium'
-        ? Math.max(subRow.max_concurrent_streams || limits.premiumMaxStreams, limits.premiumMaxStreams)
-        : subRow.max_concurrent_streams || limits.freeMaxStreams,
-    expiresAt: subRow.expires_at || null,
+        ? Math.max(Number(subRow.maxConcurrentStreams || limits.premiumMaxStreams), limits.premiumMaxStreams)
+        : Number(subRow.maxConcurrentStreams || limits.freeMaxStreams),
+    expiresAt: subRow.expiresAt || null,
     isPremium: effectivePlan === 'premium',
   };
 }
@@ -394,95 +607,92 @@ function sanitizeUser(u) {
   return {
     id: u.id,
     email: u.email,
-    fullName: u.full_name,
-    avatarUrl: u.avatar_url || null,
+    fullName: u.fullName,
+    avatarUrl: u.avatarUrl || null,
     status: u.status,
-    role: u.role,
-    createdAt: u.created_at,
+    role: u.role || 'user',
+    createdAt: u.createdAt,
   };
 }
 
 function sanitizeDevice(d) {
   return {
     id: d.id,
-    deviceUid: d.device_uid,
-    deviceName: d.device_name,
-    deviceType: d.device_type,
+    deviceUid: d.deviceUid,
+    deviceName: d.deviceName,
+    deviceType: d.deviceType,
     platform: d.platform,
-    lastSeenAt: d.last_seen_at,
-    createdAt: d.created_at,
+    lastSeenAt: d.lastSeenAt,
+    createdAt: d.createdAt,
   };
 }
 
 async function upsertGoogleUser(googleUser, ipAddress) {
   const limits = getLimits();
-  const existingRows = await supabaseRequest(
-    'GET',
-    `users?google_sub=eq.${encodeURIComponent(googleUser.sub)}&select=*`
-  );
-  let user = Array.isArray(existingRows) ? existingRows[0] : null;
+  // 1 seul compte BOKK TV par adresse Google (ID déterministe sur google_sub)
+  const docId = `usr_${crypto.createHash('sha256').update(googleUser.sub).digest('hex').slice(0, 24)}`;
+  let user = await fsGetDoc('users', docId);
   let isNewUser = false;
 
   if (!user) {
-    // Vérifier aussi par email au cas où google_sub aurait changé
-    const byEmail = await supabaseRequest(
-      'GET',
-      `users?email=eq.${encodeURIComponent(googleUser.email)}&select=*`
-    );
-    user = Array.isArray(byEmail) ? byEmail[0] : null;
+    // Repli par e-mail pour éviter les doublons
+    const byEmail = await fsQueryEquals('users', 'email', googleUser.email, 1);
+    if (byEmail.length > 0) {
+      user = byEmail[0];
+    }
   }
 
+  const now = new Date();
   if (!user) {
     isNewUser = true;
-    const created = await supabaseRequest(
-      'POST',
-      'users',
-      {
-        google_sub: googleUser.sub,
-        email: googleUser.email,
-        full_name: googleUser.name,
-        avatar_url: googleUser.picture,
-        status: 'active',
-        last_ip: ipAddress,
-        last_login_at: new Date().toISOString(),
-      },
-      { Prefer: 'return=representation' }
-    );
-    user = created[0];
+    user = await fsSetDoc('users', docId, {
+      googleSub: googleUser.sub,
+      firebaseUid: googleUser.firebaseUid,
+      email: googleUser.email,
+      fullName: googleUser.name,
+      avatarUrl: googleUser.picture || '',
+      role: 'user',
+      status: 'active',
+      suspiciousScore: 0,
+      lastIp: ipAddress,
+      createdAt: now,
+      updatedAt: now,
+      lastLoginAt: now,
+    });
 
-    await supabaseRequest('POST', 'subscriptions', {
-      user_id: user.id,
+    await fsSetDoc('subscriptions', user.id, {
+      userId: user.id,
       plan: 'free',
       status: 'active',
-      max_devices: limits.freeMaxDevices,
-      max_concurrent_streams: limits.freeMaxStreams,
+      maxDevices: limits.freeMaxDevices,
+      maxConcurrentStreams: limits.freeMaxStreams,
+      startedAt: now,
+      expiresAt: null,
+      updatedAt: now,
     });
   } else {
-    const updated = await supabaseRequest(
-      'PATCH',
-      `users?id=eq.${user.id}`,
-      {
-        google_sub: googleUser.sub,
-        full_name: googleUser.name || user.full_name,
-        avatar_url: googleUser.picture || user.avatar_url,
-        last_ip: ipAddress,
-        last_login_at: new Date().toISOString(),
-        updated_at: new Date().toISOString(),
-      },
-      { Prefer: 'return=representation' }
-    );
-    user = updated[0] || user;
+    user = await fsPatchDoc('users', user.id, {
+      googleSub: googleUser.sub,
+      firebaseUid: googleUser.firebaseUid,
+      fullName: googleUser.name || user.fullName,
+      avatarUrl: googleUser.picture || user.avatarUrl || '',
+      lastIp: ipAddress,
+      lastLoginAt: now,
+      updatedAt: now,
+    });
   }
 
-  const subRows = await supabaseRequest('GET', `subscriptions?user_id=eq.${user.id}&select=*`);
-  const subRow = Array.isArray(subRows) ? subRows[0] : null;
+  let subRow = await fsGetDoc('subscriptions', user.id);
   if (!subRow) {
-    await supabaseRequest('POST', 'subscriptions', {
-      user_id: user.id,
+    subRow = await fsSetDoc('subscriptions', user.id, {
+      userId: user.id,
       plan: 'free',
       status: 'active',
-      max_devices: limits.freeMaxDevices,
-      max_concurrent_streams: limits.freeMaxStreams,
+      maxDevices: limits.freeMaxDevices,
+      maxConcurrentStreams: limits.freeMaxStreams,
+      startedAt: now,
+      expiresAt: null,
+      updatedAt: now,
     });
   }
 
@@ -494,19 +704,20 @@ async function upsertGoogleUser(googleUser, ipAddress) {
 }
 
 async function getActiveDevices(userId) {
-  const rows = await supabaseRequest(
-    'GET',
-    `devices?user_id=eq.${userId}&revoked_at=is.null&order=last_seen_at.desc&select=*`
-  );
-  return Array.isArray(rows) ? rows : [];
+  const all = await fsQueryEquals('devices', 'userId', userId, 50);
+  return all
+    .filter((d) => !d.revokedAt)
+    .sort((a, b) => new Date(b.lastSeenAt || 0).getTime() - new Date(a.lastSeenAt || 0).getTime());
 }
 
-async function ensureDeviceAndCreateSession({ user, subscription, deviceUid, deviceName, deviceType, platform, ipAddress }) {
+async function ensureDeviceAndCreateSession({ user, subscription, deviceUid, deviceName, deviceType, platform, ipAddress, bypassLimit = false }) {
   const activeDevices = await getActiveDevices(user.id);
-  let device = activeDevices.find((d) => d.device_uid === deviceUid);
+  const existing = activeDevices.find((d) => d.deviceUid === deviceUid);
+  const now = new Date();
+  let device;
 
-  if (!device) {
-    if (activeDevices.length >= subscription.maxDevices) {
+  if (!existing) {
+    if (!bypassLimit && activeDevices.length >= subscription.maxDevices) {
       return {
         limitReached: true,
         maxDevices: subscription.maxDevices,
@@ -514,46 +725,47 @@ async function ensureDeviceAndCreateSession({ user, subscription, deviceUid, dev
       };
     }
 
-    const inserted = await supabaseRequest(
-      'POST',
-      'devices',
-      {
-        user_id: user.id,
-        device_uid: deviceUid,
-        device_name: deviceName || (deviceType === 'tv' ? 'BOKK Smart TV' : 'Appareil Mobile'),
-        device_type: ['tv', 'mobile', 'web'].includes(deviceType) ? deviceType : 'tv',
-        platform: platform || 'android',
-        last_ip: ipAddress,
-        last_seen_at: new Date().toISOString(),
-      },
-      { Prefer: 'return=representation' }
-    );
-    device = inserted[0];
+    const devDocId = `dev_${crypto
+      .createHash('sha256')
+      .update(`${user.id}:${deviceUid}:${Date.now()}`)
+      .digest('hex')
+      .slice(0, 24)}`;
+
+    device = await fsSetDoc('devices', devDocId, {
+      userId: user.id,
+      deviceUid,
+      deviceName: deviceName || (deviceType === 'tv' ? 'BOKK Smart TV' : 'Appareil Mobile'),
+      deviceType: ['tv', 'mobile', 'web'].includes(deviceType) ? deviceType : 'tv',
+      platform: platform || 'android',
+      lastIp: ipAddress,
+      revokedAt: null,
+      lastSeenAt: now,
+      createdAt: now,
+    });
   } else {
-    const patched = await supabaseRequest(
-      'PATCH',
-      `devices?id=eq.${device.id}`,
-      {
-        device_name: deviceName || device.device_name,
-        last_ip: ipAddress,
-        last_seen_at: new Date().toISOString(),
-      },
-      { Prefer: 'return=representation' }
-    );
-    device = patched[0] || device;
+    device = await fsPatchDoc('devices', existing.id, {
+      deviceName: deviceName || existing.deviceName,
+      lastIp: ipAddress,
+      lastSeenAt: now,
+    });
   }
 
   const rawSessionToken = `bk_sess_${generateRandomToken(32)}`;
   const tokenHash = sha256(rawSessionToken);
-  const expiresAt = new Date(Date.now() + SESSION_TTL_DAYS * 86400 * 1000).toISOString();
+  const expiresAt = new Date(Date.now() + SESSION_TTL_DAYS * 86400 * 1000);
 
-  await supabaseRequest('POST', 'sessions', {
-    user_id: user.id,
-    device_id: device.id,
-    token_hash: tokenHash,
-    ip_address: ipAddress,
-    expires_at: expiresAt,
-    last_seen_at: new Date().toISOString(),
+  await fsSetDoc('sessions', tokenHash, {
+    userId: user.id,
+    deviceId: device.id,
+    tokenHash,
+    ipAddress,
+    isStreaming: false,
+    streamChannelId: null,
+    streamHeartbeatAt: null,
+    expiresAt,
+    revokedAt: null,
+    createdAt: now,
+    lastSeenAt: now,
   });
 
   return {
@@ -569,39 +781,28 @@ async function authenticateBearer(req) {
   if (!token) return { error: 'Jeton d’authentification manquant.', status: 401 };
 
   const tokenHash = sha256(token);
-  const sessRows = await supabaseRequest(
-    'GET',
-    `sessions?token_hash=eq.${tokenHash}&revoked_at=is.null&select=*`
-  );
-  const session = Array.isArray(sessRows) ? sessRows[0] : null;
-  if (!session) {
+  const session = await fsGetDoc('sessions', tokenHash);
+  if (!session || session.revokedAt) {
     return { error: 'Session invalide ou révoquée.', status: 401 };
   }
-  if (new Date(session.expires_at) <= new Date()) {
+  if (new Date(session.expiresAt) <= new Date()) {
     return { error: 'Session expirée. Veuillez reconnecter cet appareil.', status: 401 };
   }
 
-  const [userRows, devRows, subRows] = await Promise.all([
-    supabaseRequest('GET', `users?id=eq.${session.user_id}&select=*`),
-    supabaseRequest('GET', `devices?id=eq.${session.device_id}&select=*`),
-    supabaseRequest('GET', `subscriptions?user_id=eq.${session.user_id}&select=*`),
+  const [user, device, subRow] = await Promise.all([
+    fsGetDoc('users', session.userId),
+    fsGetDoc('devices', session.deviceId),
+    fsGetDoc('subscriptions', session.userId),
   ]);
-
-  const user = Array.isArray(userRows) ? userRows[0] : null;
-  const device = Array.isArray(devRows) ? devRows[0] : null;
-  const subRow = Array.isArray(subRows) ? subRows[0] : null;
 
   if (!user || user.status !== 'active') {
     return { error: 'Ce compte BOKK TV est suspendu ou désactivé.', status: 403 };
   }
-  if (!device || device.revoked_at) {
+  if (!device || device.revokedAt) {
     return { error: 'Cet appareil a été déconnecté à distance.', status: 401 };
   }
 
-  // Rafraîchissement discret de présence
-  supabaseRequest('PATCH', `sessions?id=eq.${session.id}`, {
-    last_seen_at: new Date().toISOString(),
-  }).catch(() => {});
+  fsPatchDoc('sessions', session.id, { lastSeenAt: new Date() }).catch(() => {});
 
   return {
     session,
@@ -615,11 +816,11 @@ async function authenticateBearer(req) {
 
 async function handleConfig(req, res) {
   const limits = getLimits();
-  const googleClientIds = getAllowedGoogleClientIds();
   return sendJson(res, 200, {
-    configured: isSupabaseConfigured() && googleClientIds.length > 0,
-    supabaseReady: isSupabaseConfigured(),
-    googleClientId: googleClientIds[0] || '',
+    configured: isFirebaseAdminConfigured(),
+    firebaseReady: isFirebaseAdminConfigured(),
+    projectId: FIREBASE_PROJECT_ID,
+    googleClientId: getAllowedGoogleClientIds()[0] || '',
     freeMaxDevices: limits.freeMaxDevices,
     premiumMaxDevices: limits.premiumMaxDevices,
     codeTtlSeconds: CODE_TTL_SECONDS,
@@ -627,8 +828,11 @@ async function handleConfig(req, res) {
 }
 
 async function handleTvCode(req, res) {
-  if (!isSupabaseConfigured()) {
-    return sendJson(res, 503, { error: 'SERVER_NOT_CONFIGURED', message: 'Supabase non configuré sur le serveur.' });
+  if (!isFirebaseAdminConfigured()) {
+    return sendJson(res, 503, {
+      error: 'SERVER_NOT_CONFIGURED',
+      message: 'FIREBASE_SERVICE_ACCOUNT_JSON non configuré sur Vercel.',
+    });
   }
   const ip = getClientIp(req);
   const rl = await checkRateLimit(`tv_code:${ip}`, 'tv_code', 15, 900, 600);
@@ -660,18 +864,25 @@ async function handleTvCode(req, res) {
 
   const code = generateActivationCode();
   const pollSecret = generateRandomToken(24);
-  const expiresAt = new Date(Date.now() + CODE_TTL_SECONDS * 1000).toISOString();
+  const now = new Date();
+  const expiresAt = new Date(now.getTime() + CODE_TTL_SECONDS * 1000);
 
-  await supabaseRequest('POST', 'tv_activation_codes', {
+  await fsSetDoc('tv_activation_codes', code, {
     code,
-    poll_secret_hash: sha256(pollSecret),
-    device_uid: deviceUid,
-    device_name: deviceName,
-    device_type: deviceType,
+    pollSecretHash: sha256(pollSecret),
+    deviceUid,
+    deviceName,
+    deviceType,
     platform,
-    ip_address: ip,
+    ipAddress: ip,
     status: 'pending',
-    expires_at: expiresAt,
+    attempts: 0,
+    userId: null,
+    deviceId: null,
+    issuedSessionToken: null,
+    expiresAt,
+    usedAt: null,
+    createdAt: now,
   });
 
   const limits = getLimits();
@@ -681,13 +892,13 @@ async function handleTvCode(req, res) {
     code,
     pollSecret,
     activationUrl,
-    expiresAt,
+    expiresAt: expiresAt.toISOString(),
     expiresInSeconds: CODE_TTL_SECONDS,
   });
 }
 
 async function handleTvPoll(req, res, urlObj) {
-  if (!isSupabaseConfigured()) {
+  if (!isFirebaseAdminConfigured()) {
     return sendJson(res, 503, { error: 'SERVER_NOT_CONFIGURED' });
   }
   const code = normalizeCode(urlObj.searchParams.get('code'));
@@ -696,12 +907,11 @@ async function handleTvPoll(req, res, urlObj) {
     return sendJson(res, 400, { error: 'BAD_REQUEST', message: 'Code ou secret manquant.' });
   }
 
-  const rows = await supabaseRequest('GET', `tv_activation_codes?code=eq.${encodeURIComponent(code)}&select=*`);
-  const row = Array.isArray(rows) ? rows[0] : null;
+  const row = await fsGetDoc('tv_activation_codes', code);
   if (!row) {
     return sendJson(res, 404, { status: 'not_found', message: 'Code introuvable.' });
   }
-  if (!timingSafeEqualStr(row.poll_secret_hash, sha256(pollSecret))) {
+  if (!timingSafeEqualStr(row.pollSecretHash, sha256(pollSecret))) {
     return sendJson(res, 403, { status: 'forbidden', message: 'Jeton de vérification invalide.' });
   }
 
@@ -709,8 +919,8 @@ async function handleTvPoll(req, res, urlObj) {
   if (row.status === 'locked') {
     return sendJson(res, 200, { status: 'locked', message: 'Code verrouillé après trop de tentatives.' });
   }
-  if (row.status === 'pending' && new Date(row.expires_at) <= now) {
-    await supabaseRequest('PATCH', `tv_activation_codes?id=eq.${row.id}`, { status: 'expired' });
+  if (row.status === 'pending' && new Date(row.expiresAt) <= now) {
+    await fsPatchDoc('tv_activation_codes', code, { status: 'expired' });
     return sendJson(res, 200, { status: 'expired', message: 'Code expiré (5 min écoulées).' });
   }
   if (row.status === 'expired') {
@@ -720,25 +930,18 @@ async function handleTvPoll(req, res, urlObj) {
     return sendJson(res, 200, { status: 'pending' });
   }
 
-  if (!row.issued_session_token) {
+  if (!row.issuedSessionToken) {
     return sendJson(res, 410, { status: 'consumed', message: 'Session déjà récupérée par la télévision.' });
   }
 
-  const sessionToken = row.issued_session_token;
-  // Suppression immédiate du jeton temporaire (collecte à usage unique)
-  await supabaseRequest('PATCH', `tv_activation_codes?id=eq.${row.id}`, {
-    issued_session_token: null,
-  });
+  const sessionToken = row.issuedSessionToken;
+  await fsPatchDoc('tv_activation_codes', code, { issuedSessionToken: null });
 
-  const [userRows, subRows, devRows] = await Promise.all([
-    supabaseRequest('GET', `users?id=eq.${row.user_id}&select=*`),
-    supabaseRequest('GET', `subscriptions?user_id=eq.${row.user_id}&select=*`),
-    supabaseRequest('GET', `devices?id=eq.${row.device_id}&select=*`),
+  const [user, subRow, device] = await Promise.all([
+    fsGetDoc('users', row.userId),
+    fsGetDoc('subscriptions', row.userId),
+    fsGetDoc('devices', row.deviceId),
   ]);
-
-  const user = Array.isArray(userRows) ? userRows[0] : null;
-  const subRow = Array.isArray(subRows) ? subRows[0] : null;
-  const device = Array.isArray(devRows) ? devRows[0] : null;
 
   return sendJson(res, 200, {
     status: 'completed',
@@ -750,8 +953,11 @@ async function handleTvPoll(req, res, urlObj) {
 }
 
 async function handleGoogleVerify(req, res) {
-  if (!isSupabaseConfigured()) {
-    return sendJson(res, 503, { error: 'SERVER_NOT_CONFIGURED', message: 'Base Supabase non configurée.' });
+  if (!isFirebaseAdminConfigured()) {
+    return sendJson(res, 503, {
+      error: 'SERVER_NOT_CONFIGURED',
+      message: 'FIREBASE_SERVICE_ACCOUNT_JSON non configuré sur Vercel.',
+    });
   }
 
   const ip = getClientIp(req);
@@ -766,14 +972,13 @@ async function handleGoogleVerify(req, res) {
 
   const body = await readJsonBody(req);
   if (body.website || body.hp_field) {
-    // Champ honeypot anti-bot
     await logSecurityEvent('honeypot_triggered', ip);
     return sendJson(res, 400, { error: 'BOT_DETECTED', message: 'Requête refusée.' });
   }
 
   let googleUser;
   try {
-    googleUser = await verifyGoogleIdToken(body.idToken);
+    googleUser = await verifyAuthIdToken(body.idToken);
   } catch (err) {
     await logSecurityEvent('google_token_invalid', ip, null, { reason: err.message });
     return sendJson(res, 401, { error: 'GOOGLE_INVALID', message: err.message });
@@ -788,63 +993,57 @@ async function handleGoogleVerify(req, res) {
     });
   }
 
-  const normalizedCode = body.code ? normalizeCode(body.code) : null;
-
-  // Cas A : Connexion depuis le téléphone avec un code TV (QR Code)
+  // Cas A : Code d'activation TV (QR Code)
   if (body.code) {
+    const normalizedCode = normalizeCode(body.code);
     if (!normalizedCode) {
       return sendJson(res, 400, { error: 'INVALID_CODE', message: 'Format de code invalide (ex: ABCD-EFGH).' });
     }
 
-    const codeRows = await supabaseRequest(
-      'GET',
-      `tv_activation_codes?code=eq.${encodeURIComponent(normalizedCode)}&select=*`
-    );
-    const codeRow = Array.isArray(codeRows) ? codeRows[0] : null;
+    const codeRow = await fsGetDoc('tv_activation_codes', normalizedCode);
     if (!codeRow) {
       return sendJson(res, 404, { error: 'CODE_NOT_FOUND', message: 'Code d’activation introuvable.' });
     }
-
-    if (codeRow.status === 'locked' || codeRow.attempts >= MAX_CODE_ATTEMPTS) {
+    if (codeRow.status === 'locked' || (codeRow.attempts || 0) >= MAX_CODE_ATTEMPTS) {
       return sendJson(res, 423, { error: 'CODE_LOCKED', message: 'Code verrouillé après trop de tentatives.' });
     }
-
-    if (codeRow.status !== 'pending' || codeRow.used_at) {
+    if (codeRow.status !== 'pending' || codeRow.usedAt) {
       return sendJson(res, 409, { error: 'CODE_ALREADY_USED', message: 'Ce code a déjà été utilisé.' });
     }
-
-    if (new Date(codeRow.expires_at) <= new Date()) {
-      await supabaseRequest('PATCH', `tv_activation_codes?id=eq.${codeRow.id}`, { status: 'expired' });
+    if (new Date(codeRow.expiresAt) <= new Date()) {
+      await fsPatchDoc('tv_activation_codes', normalizedCode, { status: 'expired' });
       return sendJson(res, 410, {
         error: 'CODE_EXPIRED',
         message: 'Ce code a expiré (validité 5 minutes). Actualisez le QR Code sur votre TV.',
       });
     }
 
-    // Associer l'appareil TV (en respectant la limite configurable d'appareils)
     const linkResult = await ensureDeviceAndCreateSession({
       user,
       subscription,
-      deviceUid: codeRow.device_uid,
-      deviceName: codeRow.device_name,
-      deviceType: codeRow.device_type,
+      deviceUid: codeRow.deviceUid,
+      deviceName: codeRow.deviceName,
+      deviceType: codeRow.deviceType,
       platform: codeRow.platform,
-      ipAddress: codeRow.ip_address || ip,
+      ipAddress: codeRow.ipAddress || ip,
     });
 
     if (linkResult.limitReached) {
-      // Créer temporairement une session web sur /activate pour permettre à l'utilisateur de révoquer une vieille TV
       const webHelperSession = await ensureDeviceAndCreateSession({
         user,
-        subscription: { ...subscription, maxDevices: subscription.maxDevices + 10 },
-        deviceUid: `web_helper_${user.id.slice(0, 8)}`,
+        subscription,
+        deviceUid: `web_helper_${user.id}`,
         deviceName: 'Navigateur Activation',
         deviceType: 'web',
         platform: 'web',
         ipAddress: ip,
+        bypassLimit: true,
       });
-      // Supprimer l'entrée helper de la liste active visible (en la gardant uniquement en session si besoin)
-      const visibleDevices = linkResult.activeDevices.map(sanitizeDevice);
+
+      const visibleDevices = linkResult.activeDevices
+        .filter((d) => !String(d.deviceUid || '').startsWith('web_helper_'))
+        .map(sanitizeDevice);
+
       return sendJson(res, 409, {
         error: 'DEVICE_LIMIT_REACHED',
         message: `Limite atteinte : votre compte ${subscription.plan.toUpperCase()} autorise ${linkResult.maxDevices} appareil(s) connecté(s). Déconnectez un appareil ci-dessous pour associer cette télévision.`,
@@ -856,26 +1055,19 @@ async function handleGoogleVerify(req, res) {
       });
     }
 
-    // Marquer le code utilisé de manière atomique (usage unique strict)
-    const claimed = await supabaseRequest(
-      'PATCH',
-      `tv_activation_codes?id=eq.${codeRow.id}&status=eq.pending&used_at=is.null`,
-      {
-        status: 'completed',
-        user_id: user.id,
-        device_id: linkResult.device.id,
-        issued_session_token: linkResult.sessionToken,
-        used_at: new Date().toISOString(),
-        attempts: (codeRow.attempts || 0) + 1,
-      },
-      { Prefer: 'return=representation' }
+    await fsPatchDoc('tv_activation_codes', normalizedCode, {
+      status: 'completed',
+      userId: user.id,
+      deviceId: linkResult.device.id,
+      issuedSessionToken: linkResult.sessionToken,
+      usedAt: new Date(),
+      attempts: (codeRow.attempts || 0) + 1,
+    });
+
+    const activeDevices = (await getActiveDevices(user.id)).filter(
+      (d) => !String(d.deviceUid || '').startsWith('web_helper_')
     );
 
-    if (!Array.isArray(claimed) || claimed.length === 0) {
-      return sendJson(res, 409, { error: 'CODE_RACE_CONFLICT', message: 'Ce code vient déjà d’être utilisé.' });
-    }
-
-    const activeDevices = await getActiveDevices(user.id);
     return sendJson(res, 200, {
       success: true,
       mode: 'tv_activated',
@@ -887,8 +1079,8 @@ async function handleGoogleVerify(req, res) {
     });
   }
 
-  // Cas B : Connexion directe Web / Mobile (sans code TV, ou consultation compte)
-  const deviceUid = String(body.deviceUid || `web_${user.id.slice(0, 12)}`).slice(0, 120);
+  // Cas B : Connexion directe Web / Mobile
+  const deviceUid = String(body.deviceUid || `web_${user.id}`).slice(0, 120);
   const deviceName = String(body.deviceName || 'Navigateur Mobile').slice(0, 80);
   const deviceType = ['tv', 'mobile', 'web'].includes(body.deviceType) ? body.deviceType : 'web';
   const platform = String(body.platform || 'web').slice(0, 40);
@@ -914,7 +1106,10 @@ async function handleGoogleVerify(req, res) {
     });
   }
 
-  const activeDevices = await getActiveDevices(user.id);
+  const activeDevices = (await getActiveDevices(user.id)).filter(
+    (d) => !String(d.deviceUid || '').startsWith('web_helper_')
+  );
+
   return sendJson(res, 200, {
     success: true,
     mode: 'direct',
@@ -928,24 +1123,26 @@ async function handleGoogleVerify(req, res) {
 }
 
 async function handleMe(req, res) {
-  if (!isSupabaseConfigured()) {
+  if (!isFirebaseAdminConfigured()) {
     return sendJson(res, 503, { error: 'SERVER_NOT_CONFIGURED' });
   }
   const auth = await authenticateBearer(req);
   if (auth.error) {
     return sendJson(res, auth.status, { error: 'UNAUTHORIZED', message: auth.error });
   }
-  const activeDevices = await getActiveDevices(auth.user.id);
+  const activeDevices = (await getActiveDevices(auth.user.id)).filter(
+    (d) => !String(d.deviceUid || '').startsWith('web_helper_')
+  );
   return sendJson(res, 200, {
     user: sanitizeUser(auth.user),
     subscription: auth.subscription,
     currentDevice: sanitizeDevice(auth.device),
-    devices: activeDevices.filter((d) => !String(d.device_uid || '').startsWith('web_helper_')).map(sanitizeDevice),
+    devices: activeDevices.map(sanitizeDevice),
   });
 }
 
 async function handleDeviceRevoke(req, res) {
-  if (!isSupabaseConfigured()) {
+  if (!isFirebaseAdminConfigured()) {
     return sendJson(res, 503, { error: 'SERVER_NOT_CONFIGURED' });
   }
   const auth = await authenticateBearer(req);
@@ -958,36 +1155,35 @@ async function handleDeviceRevoke(req, res) {
     return sendJson(res, 400, { error: 'BAD_REQUEST', message: 'Identifiant appareil requis.' });
   }
 
-  const now = new Date().toISOString();
-  const patched = await supabaseRequest(
-    'PATCH',
-    `devices?id=eq.${encodeURIComponent(deviceId)}&user_id=eq.${auth.user.id}&revoked_at=is.null`,
-    { revoked_at: now },
-    { Prefer: 'return=representation' }
-  );
-
-  if (!Array.isArray(patched) || patched.length === 0) {
+  const target = await fsGetDoc('devices', deviceId);
+  if (!target || target.userId !== auth.user.id || target.revokedAt) {
     return sendJson(res, 404, { error: 'DEVICE_NOT_FOUND', message: 'Appareil introuvable ou déjà révoqué.' });
   }
 
-  // Révoquer immédiatement toutes les sessions associées à cet appareil
-  await supabaseRequest('PATCH', `sessions?device_id=eq.${encodeURIComponent(deviceId)}&revoked_at=is.null`, {
-    revoked_at: now,
-    is_streaming: false,
-  });
+  const now = new Date();
+  await fsPatchDoc('devices', deviceId, { revokedAt: now });
+
+  const userSessions = await fsQueryEquals('sessions', 'userId', auth.user.id, 100);
+  await Promise.all(
+    userSessions
+      .filter((s) => s.deviceId === deviceId && !s.revokedAt)
+      .map((s) => fsPatchDoc('sessions', s.id, { revokedAt: now, isStreaming: false }))
+  );
 
   await logSecurityEvent('device_revoked', getClientIp(req), auth.user.id, { deviceId });
-  const activeDevices = await getActiveDevices(auth.user.id);
+  const activeDevices = (await getActiveDevices(auth.user.id)).filter(
+    (d) => !String(d.deviceUid || '').startsWith('web_helper_')
+  );
 
   return sendJson(res, 200, {
     success: true,
     revokedDeviceId: deviceId,
-    devices: activeDevices.filter((d) => !String(d.device_uid || '').startsWith('web_helper_')).map(sanitizeDevice),
+    devices: activeDevices.map(sanitizeDevice),
   });
 }
 
 async function handleStreamAuthorize(req, res) {
-  if (!isSupabaseConfigured()) {
+  if (!isFirebaseAdminConfigured()) {
     return sendJson(res, 503, { error: 'SERVER_NOT_CONFIGURED' });
   }
   const auth = await authenticateBearer(req);
@@ -1000,7 +1196,6 @@ async function handleStreamAuthorize(req, res) {
   const channelTier = body.tier === 'premium' || body.isPremium === true ? 'premium' : 'free';
   const takeOver = body.takeOver === true;
 
-  // Contrôle strict côté serveur : compte Free vs chaîne Premium
   if (channelTier === 'premium' && !auth.subscription.isPremium) {
     return sendJson(res, 403, {
       allowed: false,
@@ -1010,20 +1205,23 @@ async function handleStreamAuthorize(req, res) {
     });
   }
 
-  // Contrôle des lectures simultanées
-  const staleCutoff = new Date(Date.now() - STREAM_HEARTBEAT_STALE_MS).toISOString();
-  const activeStreams = await supabaseRequest(
-    'GET',
-    `sessions?user_id=eq.${auth.user.id}&revoked_at=is.null&is_streaming=eq.true&stream_heartbeat_at=gt.${encodeURIComponent(staleCutoff)}&select=id,device_id,stream_heartbeat_at`
+  const staleCutoff = Date.now() - STREAM_HEARTBEAT_STALE_MS;
+  const userSessions = await fsQueryEquals('sessions', 'userId', auth.user.id, 50);
+  const others = userSessions.filter(
+    (s) =>
+      s.id !== auth.session.id &&
+      !s.revokedAt &&
+      s.isStreaming === true &&
+      s.streamHeartbeatAt &&
+      new Date(s.streamHeartbeatAt).getTime() > staleCutoff
   );
-  const others = (Array.isArray(activeStreams) ? activeStreams : []).filter((s) => s.id !== auth.session.id);
 
   if (others.length >= auth.subscription.maxConcurrentStreams) {
     if (!takeOver) {
       let otherName = 'un autre écran';
       try {
-        const dRows = await supabaseRequest('GET', `devices?id=eq.${others[0].device_id}&select=device_name`);
-        if (Array.isArray(dRows) && dRows[0]?.device_name) otherName = dRows[0].device_name;
+        const d = await fsGetDoc('devices', others[0].deviceId);
+        if (d?.deviceName) otherName = d.deviceName;
       } catch {}
       return sendJson(res, 409, {
         allowed: false,
@@ -1034,22 +1232,17 @@ async function handleStreamAuthorize(req, res) {
       });
     }
 
-    // Reprendre la main sur cet écran (arrêter les lectures concurrentes)
     await Promise.all(
-      others.map((s) =>
-        supabaseRequest('PATCH', `sessions?id=eq.${s.id}`, {
-          is_streaming: false,
-          stream_channel_id: null,
-        })
-      )
+      others.map((s) => fsPatchDoc('sessions', s.id, { isStreaming: false, streamChannelId: null }))
     );
   }
 
-  await supabaseRequest('PATCH', `sessions?id=eq.${auth.session.id}`, {
-    is_streaming: true,
-    stream_channel_id: channelId,
-    stream_heartbeat_at: new Date().toISOString(),
-    last_seen_at: new Date().toISOString(),
+  const now = new Date();
+  await fsPatchDoc('sessions', auth.session.id, {
+    isStreaming: true,
+    streamChannelId: channelId,
+    streamHeartbeatAt: now,
+    lastSeenAt: now,
   });
 
   return sendJson(res, 200, {
@@ -1060,22 +1253,22 @@ async function handleStreamAuthorize(req, res) {
 }
 
 async function handleStreamRelease(req, res) {
-  if (!isSupabaseConfigured()) {
+  if (!isFirebaseAdminConfigured()) {
     return sendJson(res, 503, { error: 'SERVER_NOT_CONFIGURED' });
   }
   const auth = await authenticateBearer(req);
   if (auth.error) {
     return sendJson(res, auth.status, { error: 'UNAUTHORIZED' });
   }
-  await supabaseRequest('PATCH', `sessions?id=eq.${auth.session.id}`, {
-    is_streaming: false,
-    stream_channel_id: null,
+  await fsPatchDoc('sessions', auth.session.id, {
+    isStreaming: false,
+    streamChannelId: null,
   });
   return sendJson(res, 200, { success: true });
 }
 
 async function handlePaymentClaim(req, res) {
-  if (!isSupabaseConfigured()) {
+  if (!isFirebaseAdminConfigured()) {
     return sendJson(res, 503, { error: 'SERVER_NOT_CONFIGURED' });
   }
   const auth = await authenticateBearer(req);
@@ -1085,38 +1278,36 @@ async function handlePaymentClaim(req, res) {
   const body = await readJsonBody(req);
   const planCode = ['1m', '3m', '12m'].includes(body.plan) ? body.plan : '1m';
   const amountMap = { '1m': 3000, '3m': 7500, '12m': 25000 };
+  const paymentId = `pay_${Date.now()}_${generateRandomToken(6)}`;
 
-  const inserted = await supabaseRequest(
-    'POST',
-    'payments',
-    {
-      user_id: auth.user.id,
-      provider: 'wave',
-      plan_code: planCode,
-      amount_fcfa: Number(body.amount) || amountMap[planCode],
-      payer_phone: String(body.payerPhone || '').slice(0, 32),
-      external_tx_id: String(body.txId || '').slice(0, 80),
-      status: 'pending',
-      metadata: {
-        device_id: auth.device.id,
-        device_name: auth.device.device_name,
-      },
-    },
-    { Prefer: 'return=representation' }
-  );
+  const payment = await fsSetDoc('payments', paymentId, {
+    userId: auth.user.id,
+    userEmail: auth.user.email,
+    provider: 'wave',
+    planCode,
+    amountFcfa: Number(body.amount) || amountMap[planCode],
+    currency: 'XOF',
+    payerPhone: String(body.payerPhone || '').slice(0, 32),
+    externalTxId: String(body.txId || '').slice(0, 80),
+    status: 'pending',
+    deviceId: auth.device.id,
+    deviceName: auth.device.deviceName,
+    createdAt: new Date(),
+    paidAt: null,
+  });
 
-  return sendJson(res, 200, { success: true, payment: inserted[0] || null });
+  return sendJson(res, 200, { success: true, payment });
 }
 
 async function handleLogout(req, res) {
-  if (!isSupabaseConfigured()) {
+  if (!isFirebaseAdminConfigured()) {
     return sendJson(res, 200, { success: true });
   }
   const auth = await authenticateBearer(req);
   if (!auth.error && auth.session) {
-    await supabaseRequest('PATCH', `sessions?id=eq.${auth.session.id}`, {
-      revoked_at: new Date().toISOString(),
-      is_streaming: false,
+    await fsPatchDoc('sessions', auth.session.id, {
+      revokedAt: new Date(),
+      isStreaming: false,
     });
   }
   return sendJson(res, 200, { success: true });
@@ -1130,13 +1321,18 @@ async function handleAdmin(req, res, urlObj) {
   }
 
   if (req.method === 'GET') {
-    const [users, subs, devices, payments] = await Promise.all([
-      supabaseRequest('GET', 'users?order=created_at.desc&limit=100&select=*'),
-      supabaseRequest('GET', 'subscriptions?select=*'),
-      supabaseRequest('GET', 'devices?revoked_at=is.null&select=*'),
-      supabaseRequest('GET', 'payments?order=created_at.desc&limit=50&select=*'),
+    const [users, subscriptions, devices, payments] = await Promise.all([
+      fsListCollection('users', 100),
+      fsListCollection('subscriptions', 100),
+      fsListCollection('devices', 150),
+      fsListCollection('payments', 100),
     ]);
-    return sendJson(res, 200, { users, subscriptions: subs, devices, payments });
+    return sendJson(res, 200, {
+      users,
+      subscriptions,
+      devices: devices.filter((d) => !d.revokedAt),
+      payments,
+    });
   }
 
   const body = await readJsonBody(req);
@@ -1148,12 +1344,14 @@ async function handleAdmin(req, res, urlObj) {
 
   if (action === 'set_status') {
     const status = ['active', 'suspended', 'banned'].includes(body.status) ? body.status : 'suspended';
-    await supabaseRequest('PATCH', `users?id=eq.${userId}`, { status, updated_at: new Date().toISOString() });
+    await fsPatchDoc('users', userId, { status, updatedAt: new Date() });
     if (status !== 'active') {
-      await supabaseRequest('PATCH', `sessions?user_id=eq.${userId}&revoked_at=is.null`, {
-        revoked_at: new Date().toISOString(),
-        is_streaming: false,
-      });
+      const userSessions = await fsQueryEquals('sessions', 'userId', userId, 100);
+      await Promise.all(
+        userSessions
+          .filter((s) => !s.revokedAt)
+          .map((s) => fsPatchDoc('sessions', s.id, { revokedAt: new Date(), isStreaming: false }))
+      );
     }
     return sendJson(res, 200, { success: true, status });
   }
@@ -1166,27 +1364,37 @@ async function handleAdmin(req, res, urlObj) {
       1,
       parseInt(body.maxDevices || String(plan === 'premium' ? limits.premiumMaxDevices : limits.freeMaxDevices), 10)
     );
-    const expiresAt = plan === 'premium' ? new Date(Date.now() + days * 86400 * 1000).toISOString() : null;
+    const expiresAt = plan === 'premium' ? new Date(Date.now() + days * 86400 * 1000) : null;
 
-    await supabaseRequest('PATCH', `subscriptions?user_id=eq.${userId}`, {
+    await fsPatchDoc('subscriptions', userId, {
       plan,
       status: 'active',
-      max_devices: maxDevices,
-      expires_at: expiresAt,
-      updated_at: new Date().toISOString(),
+      maxDevices,
+      expiresAt,
+      updatedAt: new Date(),
     });
-    return sendJson(res, 200, { success: true, plan, expiresAt, maxDevices });
+    return sendJson(res, 200, {
+      success: true,
+      plan,
+      expiresAt: expiresAt ? expiresAt.toISOString() : null,
+      maxDevices,
+    });
   }
 
   if (action === 'revoke_device') {
     const deviceId = String(body.deviceId || '');
     if (!deviceId) return sendJson(res, 400, { error: 'deviceId requis' });
-    const now = new Date().toISOString();
-    await supabaseRequest('PATCH', `devices?id=eq.${deviceId}`, { revoked_at: now });
-    await supabaseRequest('PATCH', `sessions?device_id=eq.${deviceId}&revoked_at=is.null`, {
-      revoked_at: now,
-      is_streaming: false,
-    });
+    const now = new Date();
+    const dev = await fsGetDoc('devices', deviceId);
+    await fsPatchDoc('devices', deviceId, { revokedAt: now });
+    if (dev?.userId) {
+      const userSessions = await fsQueryEquals('sessions', 'userId', dev.userId, 100);
+      await Promise.all(
+        userSessions
+          .filter((s) => s.deviceId === deviceId && !s.revokedAt)
+          .map((s) => fsPatchDoc('sessions', s.id, { revokedAt: now, isStreaming: false }))
+      );
+    }
     return sendJson(res, 200, { success: true });
   }
 
@@ -1203,9 +1411,7 @@ module.exports = async (req, res) => {
 
   try {
     const urlObj = new URL(req.url || '/api/auth', 'https://bokktv.vercel.app');
-    const rawRoute =
-      urlObj.searchParams.get('route') ||
-      urlObj.pathname.replace(/^\/api\/auth\/?/, '');
+    const rawRoute = urlObj.searchParams.get('route') || urlObj.pathname.replace(/^\/api\/auth\/?/, '');
     const route = String(rawRoute || '').replace(/^\/+|\/+$/g, '').toLowerCase();
 
     if (route === 'config' && req.method === 'GET') return await handleConfig(req, res);
@@ -1222,11 +1428,10 @@ module.exports = async (req, res) => {
 
     return sendJson(res, 404, { error: 'NOT_FOUND', route });
   } catch (err) {
-    console.error('[BOKK Auth API Error]', err);
+    console.error('[BOKK Firebase Auth API Error]', err);
     return sendJson(res, 500, {
       error: 'INTERNAL_ERROR',
       message: err?.message || 'Erreur serveur interne.',
     });
   }
 };
-

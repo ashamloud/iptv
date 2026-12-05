@@ -50,7 +50,7 @@ export interface AuthSessionState {
 
 export interface AuthConfigResponse {
   configured: boolean;
-  supabaseReady: boolean;
+  firebaseReady?: boolean;
   googleClientId: string;
   freeMaxDevices: number;
   premiumMaxDevices: number;

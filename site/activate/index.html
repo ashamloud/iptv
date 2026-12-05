@@ -5,7 +5,8 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0" />
   <title>BOKK TV — Activation & Connexion Google</title>
   <link rel="icon" type="image/png" href="/favicon.png" />
-  <script src="https://accounts.google.com/gsi/client" async defer></script>
+  <script src="https://www.gstatic.com/firebasejs/10.8.0/firebase-app-compat.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/10.8.0/firebase-auth-compat.js"></script>
   <style>
     :root {
       --bg: #0D0D0D;
@@ -155,14 +156,33 @@
       flex-direction: column;
       align-items: center;
       justify-content: center;
-      padding: 14px 10px;
+      padding: 16px 14px;
       background: var(--card);
       border: 1px solid var(--border);
       border-radius: 20px;
       margin-bottom: 14px;
-      min-height: 82px;
       gap: 10px;
     }
+
+    .btn-google {
+      width: 100%;
+      height: 52px;
+      background: var(--accent);
+      color: var(--on-accent);
+      border: none;
+      border-radius: 999px;
+      font-size: 15px;
+      font-weight: 700;
+      cursor: pointer;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 10px;
+      transition: opacity 0.15s, transform 0.12s;
+    }
+    .btn-google:hover { opacity: 0.92; }
+    .btn-google:active { transform: scale(0.98); }
+    .btn-google:disabled { opacity: 0.55; cursor: not-allowed; }
 
     .alert {
       border-radius: 16px;
@@ -292,7 +312,7 @@
         <span>BOKK TV</span>
         <span class="brand-badge">ACTIVATION</span>
       </div>
-      <span class="secure-pill">● Google Sécurisé</span>
+      <span class="secure-pill">● Firebase + Google</span>
     </div>
 
     <h1 id="page-title">Connecter votre télévision</h1>
@@ -320,8 +340,16 @@
     <input type="text" id="hp-website" class="hp-field" tabindex="-1" autocomplete="off" />
 
     <div class="google-wrap" id="google-section">
-      <div id="google-btn-container"></div>
-      <div id="google-status" class="code-hint">Chargement du bouton Google...</div>
+      <button id="btn-google-signin" class="btn-google" onclick="startFirebaseGoogleSignIn()">
+        <svg width="20" height="20" viewBox="0 0 24 24">
+          <path fill="#4285F4" d="M23.5 12.3c0-.8-.1-1.6-.2-2.3H12v4.4h6.5c-.3 1.5-1.1 2.8-2.4 3.6v3h3.9c2.3-2.1 3.5-5.2 3.5-8.7z"/>
+          <path fill="#34A853" d="M12 24c3.2 0 6-1.1 8-2.9l-3.9-3c-1.1.7-2.5 1.2-4.1 1.2-3.2 0-5.9-2.1-6.9-5H1.1v3.1C3.1 21.4 7.2 24 12 24z"/>
+          <path fill="#FBBC05" d="M5.1 14.3c-.2-.7-.4-1.5-.4-2.3s.1-1.6.4-2.3V6.6H1.1C.4 8.2 0 10.1 0 12s.4 3.8 1.1 5.4l4-3.1z"/>
+          <path fill="#EA4335" d="M12 4.7c1.8 0 3.3.6 4.6 1.8l3.4-3.4C18 1.2 15.2 0 12 0 7.2 0 3.1 2.6 1.1 6.6l4 3.1c1-2.9 3.7-5 6.9-5z"/>
+        </svg>
+        <span>Continuer avec Google</span>
+      </button>
+      <div id="google-status" class="code-hint">Connexion sécurisée via Firebase Authentication</div>
     </div>
 
     <section class="account-card" id="account-card">
@@ -345,21 +373,33 @@
     </section>
 
     <p class="footer-note">
-      Un seul compte BOKK TV par adresse Google • Vos jetons sont vérifiés côté serveur et vous pouvez déconnecter vos TV à distance.
+      Un seul compte BOKK TV par adresse Google • Vos jetons Firebase sont vérifiés côté serveur et vous pouvez déconnecter vos TV à distance.
     </p>
   </main>
 
   <script>
-    let googleClientId = '';
-    let lastGoogleIdToken = '';
+    const firebaseConfig = {
+      apiKey: "AIzaSyCjLE8JX5n2CrtEwvX-SyYnjVeEgHkQJyM",
+      authDomain: "bokk-tv.firebaseapp.com",
+      projectId: "bokk-tv",
+      storageBucket: "bokk-tv.firebasestorage.app",
+      messagingSenderId: "443418260603",
+      appId: "1:443418260603:web:ab318434ec88dd8e599ede"
+    };
+
+    if (!firebase.apps.length) {
+      firebase.initializeApp(firebaseConfig);
+    }
+
+    let lastFirebaseIdToken = '';
     let activeBearerToken = '';
 
     const codeInput = document.getElementById('tv-code-input');
     const alertBox = document.getElementById('alert-box');
     const accountCard = document.getElementById('account-card');
     const retryBtn = document.getElementById('retry-activate-btn');
+    const googleBtn = document.getElementById('btn-google-signin');
 
-    // Lire ?code=XXXX-XXXX automatiquement après scan QR
     const params = new URLSearchParams(window.location.search);
     const initialCode = (params.get('code') || '').trim().toUpperCase();
     if (initialCode) {
@@ -378,6 +418,14 @@
     function showAlert(type, html) {
       alertBox.className = `alert show ${type}`;
       alertBox.innerHTML = html;
+    }
+
+    function escapeHtml(str) {
+      return String(str || '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;');
     }
 
     function renderAccount(data, showRetry) {
@@ -417,31 +465,43 @@
       retryBtn.style.display = showRetry ? 'block' : 'none';
     }
 
-    function escapeHtml(str) {
-      return String(str || '')
-        .replace(/&/g, '&amp;')
-        .replace(/</g, '&lt;')
-        .replace(/>/g, '&gt;')
-        .replace(/"/g, '&quot;');
-    }
-
-    async function handleGoogleCredential(response) {
-      if (!response || !response.credential) {
-        showAlert('error', 'Connexion Google annulée ou invalide.');
-        return;
+    async function startFirebaseGoogleSignIn() {
+      googleBtn.disabled = true;
+      try {
+        const provider = new firebase.auth.GoogleAuthProvider();
+        provider.setCustomParameters({ prompt: 'select_account' });
+        const result = await firebase.auth().signInWithPopup(provider);
+        if (result && result.user) {
+          lastFirebaseIdToken = await result.user.getIdToken(true);
+          await submitActivation(lastFirebaseIdToken);
+        }
+      } catch (err) {
+        if (err && (err.code === 'auth/popup-blocked' || err.code === 'auth/operation-not-supported-in-this-environment')) {
+          const provider = new firebase.auth.GoogleAuthProvider();
+          if (codeInput.value.trim()) {
+            sessionStorage.setItem('bokk_pending_tv_code', codeInput.value.trim());
+          }
+          await firebase.auth().signInWithRedirect(provider);
+          return;
+        }
+        if (err && err.code === 'auth/operation-not-allowed') {
+          showAlert('warning', 'Activez le fournisseur <strong>Google</strong> dans Firebase Console → Authentication → Sign-in method.');
+        } else if (err && err.code !== 'auth/popup-closed-by-user') {
+          showAlert('error', escapeHtml(err.message || 'Erreur lors de la connexion Google.'));
+        }
+      } finally {
+        googleBtn.disabled = false;
       }
-      lastGoogleIdToken = response.credential;
-      await submitActivation(lastGoogleIdToken);
     }
 
     async function retryActivationWithToken() {
-      if (!lastGoogleIdToken) return;
-      await submitActivation(lastGoogleIdToken);
+      if (!lastFirebaseIdToken) return;
+      await submitActivation(lastFirebaseIdToken);
     }
 
     async function submitActivation(idToken) {
       const tvCode = codeInput.value.trim();
-      showAlert('warning', 'Vérification sécurisée de votre compte Google en cours...');
+      showAlert('warning', 'Vérification sécurisée de votre compte Google Firebase...');
 
       try {
         const res = await fetch('/api/auth/google/verify', {
@@ -488,7 +548,7 @@
             `<strong>Connecté avec succès !</strong> Bienvenue sur BOKK TV (${data.subscription?.isPremium ? 'Compte Premium' : 'Compte Gratuit'}).`
           );
         }
-      } catch (err) {
+      } catch {
         showAlert('error', 'Erreur réseau. Vérifiez votre connexion et réessayez.');
       }
     }
@@ -512,8 +572,6 @@
           showAlert('error', escapeHtml(data.message || 'Impossible de révoquer cet appareil.'));
           return;
         }
-        const devicesEl = document.getElementById('devices-list');
-        document.getElementById('dev-count').textContent = String((data.devices || []).length);
         renderAccount(
           {
             user: {
@@ -523,7 +581,7 @@
             subscription: { isPremium: document.getElementById('plan-badge').textContent === 'PREMIUM' },
             devices: data.devices || [],
           },
-          Boolean(codeInput.value.trim()) && Boolean(lastGoogleIdToken)
+          Boolean(codeInput.value.trim()) && Boolean(lastFirebaseIdToken)
         );
         showAlert('success', 'Appareil déconnecté à distance. Vous pouvez maintenant associer votre nouvelle télévision.');
       } catch {
@@ -544,41 +602,28 @@
       try {
         const res = await fetch('/api/auth/config');
         const cfg = await res.json();
-        if (!cfg.configured || !cfg.googleClientId) {
-          document.getElementById('google-status').textContent = '';
+        if (!cfg.configured) {
           showAlert(
             'warning',
-            'L’authentification Google + Supabase attend encore les variables <code>GOOGLE_CLIENT_ID</code>, <code>SUPABASE_URL</code> et <code>SUPABASE_SERVICE_ROLE_KEY</code> sur Vercel.'
+            'Configuration serveur en attente : ajoutez <code>FIREBASE_SERVICE_ACCOUNT_JSON</code> dans les variables Vercel et activez Google Sign-In dans Firebase Console.'
           );
-          return;
         }
-        googleClientId = cfg.googleClientId;
 
-        const waitForGsi = setInterval(() => {
-          if (window.google && window.google.accounts && window.google.accounts.id) {
-            clearInterval(waitForGsi);
-            window.google.accounts.id.initialize({
-              client_id: googleClientId,
-              callback: handleGoogleCredential,
-            });
-            window.google.accounts.id.renderButton(document.getElementById('google-btn-container'), {
-              theme: 'filled_black',
-              size: 'large',
-              shape: 'pill',
-              text: 'continue_with',
-              width: 300,
-              locale: 'fr',
-            });
-            document.getElementById('google-status').textContent = 'Connexion 1-clic sécurisée avec Google';
+        // Si retour depuis signInWithRedirect sur mobile
+        const redirectResult = await firebase.auth().getRedirectResult().catch(() => null);
+        if (redirectResult && redirectResult.user) {
+          const savedCode = sessionStorage.getItem('bokk_pending_tv_code');
+          if (savedCode && !codeInput.value) {
+            codeInput.value = formatCode(savedCode);
+            sessionStorage.removeItem('bokk_pending_tv_code');
           }
-        }, 120);
-      } catch {
-        document.getElementById('google-status').textContent = 'Impossible de joindre le serveur BOKK TV.';
-      }
+          lastFirebaseIdToken = await redirectResult.user.getIdToken(true);
+          await submitActivation(lastFirebaseIdToken);
+        }
+      } catch {}
     }
 
     initActivatePage();
   </script>
 </body>
 </html>
-

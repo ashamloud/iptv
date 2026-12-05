@@ -1,0 +1,55 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ── Collections sensibles d'authentification & droits (100% serveur via Compte de service Vercel) ──
+    match /users/{docId} {
+      allow read, write: if false;
+    }
+    match /subscriptions/{docId} {
+      allow read, write: if false;
+    }
+    match /devices/{docId} {
+      allow read, write: if false;
+    }
+    match /tv_activation_codes/{docId} {
+      allow read, write: if false;
+    }
+    match /sessions/{docId} {
+      allow read, write: if false;
+    }
+    match /payments/{docId} {
+      allow read, write: if false;
+    }
+    match /auth_rate_limits/{docId} {
+      allow read, write: if false;
+    }
+    match /security_events/{docId} {
+      allow read, write: if false;
+    }
+
+    // ── Collections publiques/catalogue existantes (site web + admin actuel) ──
+    match /disabled_channels/{docId} {
+      allow read, write: if true;
+    }
+    match /reported_channels/{docId} {
+      allow read, write: if true;
+    }
+    match /admin_messages/{docId} {
+      allow read, write: if true;
+    }
+    match /m3u_playlists/{docId} {
+      allow read, write: if true;
+      match /chunks/{chunkId} {
+        allow read, write: if true;
+      }
+    }
+    match /subscribers/{docId} {
+      allow read, write: if true;
+    }
+    match /payment_claims/{docId} {
+      allow read, write: if true;
+    }
+  }
+}
+

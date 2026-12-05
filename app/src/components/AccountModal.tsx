@@ -78,11 +78,11 @@ export function AccountModal({
     const cfg = await AuthService.getConfig();
     setAuthConfig(cfg);
 
-    if (cfg && !cfg.supabaseReady) {
+    if (cfg && !cfg.configured) {
       setIsPairingLoading(false);
       setPairingData(null);
       setPairingError(
-        'En attente de configuration Supabase / Google Identity sur le serveur Vercel.'
+        'En attente de configuration Firebase (Service Account + Google Sign-In) sur le serveur Vercel.'
       );
       return;
     }
