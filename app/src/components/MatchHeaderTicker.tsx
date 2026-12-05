@@ -16,6 +16,8 @@ import { Image } from 'expo-image';
 import { LinearGradient } from 'expo-linear-gradient';
 import { Ionicons } from '@expo/vector-icons';
 import { MatchItem } from '../services/matches';
+import { NUVIO_TOKENS, useNuvioTheme } from '../constants/nuvioTheme';
+import { NuvioCardDepth } from './NuvioEffects';
 
 interface MatchHeaderTickerProps {
   matches: MatchItem[];
@@ -26,6 +28,7 @@ export const MatchHeaderTicker = memo(function MatchHeaderTicker({
   matches,
   onSelectMatch
 }: MatchHeaderTickerProps) {
+  const { theme } = useNuvioTheme();
   const [focusedId, setFocusedId] = useState<string | null>(null);
 
   if (!matches || matches.length === 0) return null;
@@ -33,10 +36,10 @@ export const MatchHeaderTicker = memo(function MatchHeaderTicker({
   const hasLive = matches.some((m) => m.isLive);
 
   return (
-    <View style={styles.container}>
+    <View style={[styles.container, { backgroundColor: theme.background, borderBottomColor: NUVIO_TOKENS.borderSubtle }]}>
       <View style={styles.sectionHeader}>
         <View style={styles.headerTitleWrap}>
-          <Ionicons name="football" size={14} color="#e50914" />
+          <Ionicons name="football" size={14} color={theme.accent} />
           <Text style={styles.sectionTitle}>CHOCS DU JOUR & EN DIRECT</Text>
           {hasLive && (
             <View style={styles.liveIndicator}>
@@ -45,7 +48,7 @@ export const MatchHeaderTicker = memo(function MatchHeaderTicker({
             </View>
           )}
         </View>
-        <Text style={styles.scrollHint}>Glisser ➜</Text>
+        <Text style={styles.scrollHint}>Glisser →</Text>
       </View>
 
       <ScrollView
@@ -64,22 +67,14 @@ export const MatchHeaderTicker = memo(function MatchHeaderTicker({
               onBlur={() => setFocusedId((prev) => (prev === item.id ? null : prev))}
               style={({ pressed }) => [
                 styles.matchCard,
-                item.isLive && styles.matchCardLive,
-                isCardFocused && styles.cardFocused,
+                { backgroundColor: theme.surfaceCard, borderColor: NUVIO_TOKENS.borderDefault },
+                item.isLive && { borderColor: 'rgba(227, 106, 138, 0.55)' },
+                isCardFocused && [styles.cardFocused, { borderColor: theme.focusRing, backgroundColor: theme.focusBackground }],
                 pressed && styles.cardPressed
               ]}
               onPress={() => onSelectMatch(item)}
             >
-              <LinearGradient
-                colors={
-                  item.isLive
-                    ? ['rgba(229, 9, 20, 0.22)', 'rgba(15, 23, 42, 0.85)']
-                    : ['rgba(30, 41, 59, 0.7)', 'rgba(15, 23, 42, 0.9)']
-                }
-                style={StyleSheet.absoluteFill}
-                start={{ x: 0, y: 0 }}
-                end={{ x: 1, y: 1 }}
-              />
+              <NuvioCardDepth radius={16} />
 
             {/* Top Bar : Compétition & Statut (Live / Heure) */}
             <View style={styles.cardTopRow}>
@@ -157,9 +152,9 @@ export const MatchHeaderTicker = memo(function MatchHeaderTicker({
 const styles = StyleSheet.create({
   container: {
     paddingVertical: 10,
-    backgroundColor: '#0a0d16',
-    borderBottomWidth: 1,
-    borderBottomColor: 'rgba(255, 255, 255, 0.06)',
+    backgroundColor: '#0D0D0D',
+    borderBottomWidth: 0.75,
+    borderBottomColor: NUVIO_TOKENS.borderSubtle,
   },
   sectionHeader: {
     flexDirection: 'row',
@@ -174,66 +169,60 @@ const styles = StyleSheet.create({
     gap: 6,
   },
   sectionTitle: {
-    color: '#cbd5e1',
-    fontSize: 11,
-    fontWeight: '800',
+    color: NUVIO_TOKENS.textSecondary,
+    fontSize: 12,
+    fontWeight: '600',
     letterSpacing: 0.8,
   },
   liveIndicator: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 4,
-    backgroundColor: 'rgba(229, 9, 20, 0.15)',
-    paddingHorizontal: 6,
+    backgroundColor: 'rgba(227, 106, 138, 0.14)',
+    paddingHorizontal: 7,
     paddingVertical: 2,
-    borderRadius: 8,
-    borderWidth: 1,
-    borderColor: 'rgba(229, 9, 20, 0.3)',
+    borderRadius: NUVIO_TOKENS.radius.pill,
+    borderWidth: 0.75,
+    borderColor: 'rgba(227, 106, 138, 0.35)',
   },
   liveDot: {
     width: 6,
     height: 6,
     borderRadius: 3,
-    backgroundColor: '#e50914',
+    backgroundColor: NUVIO_TOKENS.danger,
   },
   liveText: {
-    color: '#e50914',
-    fontSize: 9,
-    fontWeight: '800',
+    color: NUVIO_TOKENS.onError,
+    fontSize: 9.5,
+    fontWeight: '600',
   },
   scrollHint: {
-    color: '#64748b',
-    fontSize: 10,
+    color: NUVIO_TOKENS.textMuted,
+    fontSize: 11,
   },
   scrollContent: {
-    paddingHorizontal: 14,
-    gap: 10,
+    paddingHorizontal: 16,
+    gap: 12,
   },
   matchCard: {
-    width: 200,
-    borderRadius: 14,
-    padding: 10,
+    width: 204,
+    borderRadius: NUVIO_TOKENS.radius.button,
+    padding: 12,
     overflow: 'hidden',
-    borderWidth: 1,
-    borderColor: 'rgba(255, 255, 255, 0.1)',
-    backgroundColor: '#111522',
+    borderWidth: 0.75,
+    borderColor: NUVIO_TOKENS.borderDefault,
+    backgroundColor: '#222222',
     position: 'relative',
   },
   matchCardLive: {
-    borderColor: 'rgba(229, 9, 20, 0.45)',
+    borderColor: 'rgba(227, 106, 138, 0.55)',
   },
   cardFocused: {
-    borderColor: '#38bdf8',
-    borderWidth: 3,
-    transform: [{ scale: 1.06 }],
-    shadowColor: '#38bdf8',
-    shadowOpacity: 0.9,
-    shadowRadius: 14,
-    elevation: 12,
-    backgroundColor: '#0f172a',
+    borderWidth: 2,
+    transform: [{ scale: 1.03 }],
   },
   cardPressed: {
-    opacity: 0.85,
+    opacity: 0.88,
     transform: [{ scale: 0.98 }],
   },
   cardTopRow: {
@@ -243,15 +232,15 @@ const styles = StyleSheet.create({
     marginBottom: 6,
   },
   compBadge: {
-    backgroundColor: 'rgba(255, 255, 255, 0.08)',
-    paddingHorizontal: 6,
+    backgroundColor: NUVIO_TOKENS.hover,
+    paddingHorizontal: 7,
     paddingVertical: 2,
-    borderRadius: 6,
+    borderRadius: NUVIO_TOKENS.radius.pill,
   },
   compText: {
-    color: '#94a3b8',
-    fontSize: 9,
-    fontWeight: '700',
+    color: NUVIO_TOKENS.textSecondary,
+    fontSize: 9.5,
+    fontWeight: '600',
   },
   timeBadge: {
     flexDirection: 'row',
@@ -259,29 +248,29 @@ const styles = StyleSheet.create({
     gap: 3,
   },
   timeText: {
-    color: '#cbd5e1',
-    fontSize: 10,
+    color: NUVIO_TOKENS.textMuted,
+    fontSize: 10.5,
     fontWeight: '600',
   },
   liveTimeBadge: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 4,
-    backgroundColor: '#e50914',
-    paddingHorizontal: 6,
+    backgroundColor: NUVIO_TOKENS.danger,
+    paddingHorizontal: 7,
     paddingVertical: 2,
-    borderRadius: 6,
+    borderRadius: NUVIO_TOKENS.radius.pill,
   },
   livePulseDot: {
     width: 5,
     height: 5,
     borderRadius: 2.5,
-    backgroundColor: '#ffffff',
+    backgroundColor: NUVIO_TOKENS.onError,
   },
   liveTimeText: {
-    color: '#ffffff',
+    color: NUVIO_TOKENS.onError,
     fontSize: 9.5,
-    fontWeight: '800',
+    fontWeight: '700',
   },
   teamsRow: {
     flexDirection: 'row',
@@ -299,9 +288,9 @@ const styles = StyleSheet.create({
     height: 28,
   },
   teamName: {
-    color: '#ffffff',
-    fontSize: 10.5,
-    fontWeight: '700',
+    color: NUVIO_TOKENS.textPrimary,
+    fontSize: 11,
+    fontWeight: '600',
     textAlign: 'center',
   },
   scoreWrap: {
@@ -309,13 +298,13 @@ const styles = StyleSheet.create({
     alignItems: 'center',
   },
   scoreText: {
-    color: '#94a3b8',
+    color: NUVIO_TOKENS.textMuted,
     fontSize: 12,
-    fontWeight: '800',
+    fontWeight: '700',
     fontFamily: Platform.OS === 'ios' ? 'Menlo' : 'monospace',
   },
   scoreTextLive: {
-    color: '#22c55e',
+    color: NUVIO_TOKENS.success,
     fontSize: 13,
   },
   cardFooter: {
@@ -323,13 +312,13 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: 4,
     marginTop: 6,
-    paddingTop: 5,
-    borderTopWidth: 1,
-    borderTopColor: 'rgba(255, 255, 255, 0.05)',
+    paddingTop: 6,
+    borderTopWidth: 0.75,
+    borderTopColor: NUVIO_TOKENS.borderSubtle,
   },
   channelText: {
-    color: '#60a5fa',
-    fontSize: 9.5,
+    color: NUVIO_TOKENS.info,
+    fontSize: 10,
     fontWeight: '600',
     flex: 1,
   },

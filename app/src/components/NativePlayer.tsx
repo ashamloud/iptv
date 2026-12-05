@@ -26,6 +26,8 @@ import { Channel } from '../data/channels';
 import { resolveStreamUrl, resolveStreamUrlAsync, buildStreamHeaders, RTS_IDS } from '../services/stream';
 import { FirebaseService, Subscriber } from '../services/firebase';
 import { StorageService } from '../services/storage';
+import { NUVIO_TOKENS, useNuvioTheme } from '../constants/nuvioTheme';
+import { NuvioCardDepth } from './NuvioEffects';
 
 export interface NativePlayerProps {
   channel: Channel;
@@ -113,6 +115,7 @@ function PlayerButton({
   hitSlop
 }: PlayerButtonProps) {
   const [isFocused, setIsFocused] = useState(false);
+  const { theme } = useNuvioTheme();
   return (
     <Pressable
       focusable={true}
@@ -125,7 +128,10 @@ function PlayerButton({
       accessibilityLabel={accessibilityLabel}
       style={({ pressed }) => [
         style,
-        isFocused && styles.ctrlFocused,
+        isFocused && [
+          styles.ctrlFocused,
+          { borderColor: theme.focusRing, backgroundColor: theme.focusBackground },
+        ],
         isFocused && focusedStyle,
         pressed && styles.ctrlPressed
       ]}
@@ -151,6 +157,7 @@ function ModalActionBtn({
   children
 }: ModalActionBtnProps) {
   const [isFocused, setIsFocused] = useState(false);
+  const { theme } = useNuvioTheme();
   return (
     <Pressable
       focusable={true}
@@ -161,7 +168,10 @@ function ModalActionBtn({
       onPress={onPress}
       style={({ pressed }) => [
         style,
-        isFocused && styles.modalBtnFocused,
+        isFocused && [
+          styles.modalBtnFocused,
+          { borderColor: theme.focusRing, backgroundColor: theme.focusBackground },
+        ],
         isFocused && focusedStyle,
         pressed && styles.ctrlPressed
       ]}
@@ -186,6 +196,7 @@ export function NativePlayer({
 }: NativePlayerProps) {
   const [internalFullscreen, setInternalFullscreen] = useState<boolean>(false);
   const isPlayerFullscreen = isFullscreen !== undefined ? isFullscreen : internalFullscreen;
+  const { theme } = useNuvioTheme();
 
   // ── Chaînes de secours & multi-flux (regroupement des chaînes de même nom) ──
   const candidateChannels = useMemo(() => {
@@ -782,22 +793,24 @@ export function NativePlayer({
 
       {/* ── Spinner BOKK TV de chargement ── */}
       {isBuffering && !hasError && !concurrencyError && (
-        <View style={styles.bufferingOverlay} pointerEvents="none">
+        <View style={[styles.bufferingOverlay, { backgroundColor: NUVIO_TOKENS.scrimLight }]} pointerEvents="none">
           <View style={styles.spinnerWrap}>
-            <ActivityIndicator size="large" color="#e50914" />
-            <Text style={styles.spinnerText}>{statusMessage || 'BOKK TV'}</Text>
+            <ActivityIndicator size="large" color={theme.accent} />
+            <Text style={[styles.spinnerText, { color: NUVIO_TOKENS.textPrimary }]}>
+              {statusMessage || 'BOKK TV'}
+            </Text>
           </View>
         </View>
       )}
 
       {/* ═══════════════════════════════════════════════════════════════ */}
-      {/* ── OVERLAY DES CONTRÔLES (DESIGN DOCK INFÉRIEUR INTÉGRÉ) ── */}
+      {/* ── OVERLAY DES CONTRÔLES (STYLE NUVIO GLASS) ── */}
       {/* ═══════════════════════════════════════════════════════════════ */}
       {showControls && !hasError && !concurrencyError && (
         <View style={StyleSheet.absoluteFill} pointerEvents="box-none">
           {/* ── 1. HEADER SUPÉRIEUR DISCRET (Retour, Statut flux & Fermer) ── */}
           <LinearGradient
-            colors={['rgba(0,0,0,0.85)', 'rgba(0,0,0,0.35)', 'transparent']}
+            colors={[NUVIO_TOKENS.playerControlsBackground, 'rgba(0,0,0,0.32)', 'transparent']}
             style={styles.topGradient}
             pointerEvents="box-none"
           >
@@ -808,7 +821,7 @@ export function NativePlayer({
                 hitSlop={10}
                 accessibilityLabel="Fermer ou quitter le lecteur"
               >
-                <Ionicons name="chevron-back" size={22} color="#ffffff" />
+                <Ionicons name="chevron-back" size={20} color={NUVIO_TOKENS.textPrimary} />
               </PlayerButton>
 
               <View style={styles.topRightActions}>
@@ -821,7 +834,13 @@ export function NativePlayer({
                   <Ionicons
                     name="speedometer-outline"
                     size={12}
-                    color={qualityPreset === 'eco' ? '#f59e0b' : qualityPreset === 'hd' ? '#38bdf8' : '#22c55e'}
+                    color={
+                      qualityPreset === 'eco'
+                        ? NUVIO_TOKENS.warning
+                        : qualityPreset === 'hd'
+                        ? NUVIO_TOKENS.info
+                        : NUVIO_TOKENS.success
+                    }
                   />
                   <Text style={styles.streamModeText}>
                     {qualityPreset === 'eco' ? 'Éco 1.5M' : qualityPreset === 'hd' ? '720p' : 'Auto Max'}
@@ -840,7 +859,7 @@ export function NativePlayer({
                   <Ionicons
                     name={useProxy ? 'shield-checkmark' : 'flash'}
                     size={12}
-                    color={useProxy ? '#60a5fa' : '#22c55e'}
+                    color={useProxy ? NUVIO_TOKENS.info : NUVIO_TOKENS.success}
                   />
                   <Text style={styles.streamModeText}>
                     {useProxy ? 'Secours Actif' : 'Direct'}
@@ -855,7 +874,7 @@ export function NativePlayer({
                   <Ionicons
                     name={isReported ? 'checkmark-circle' : 'warning-outline'}
                     size={14}
-                    color={isReported ? '#22c55e' : '#cbd5e1'}
+                    color={isReported ? NUVIO_TOKENS.success : NUVIO_TOKENS.textSecondary}
                   />
                   <Text style={[styles.reportText, isReported && styles.reportTextDone]}>
                     {isReported ? 'Signalé' : 'Signaler'}
@@ -868,15 +887,15 @@ export function NativePlayer({
                   onPress={onClose}
                   hitSlop={10}
                 >
-                  <Ionicons name="close" size={18} color="#ffffff" />
+                  <Ionicons name="close" size={18} color={NUVIO_TOKENS.textPrimary} />
                 </PlayerButton>
               </View>
             </View>
           </LinearGradient>
 
-          {/* ── 2. DOCK INFÉRIEUR COMPLET (Style de référence avec couleurs d'origine) ── */}
+          {/* ── 2. DOCK INFÉRIEUR COMPLET (VERRE DÉPOLI NUVIO) ── */}
           <LinearGradient
-            colors={['transparent', 'rgba(0,0,0,0.7)', 'rgba(0,0,0,0.96)']}
+            colors={['transparent', NUVIO_TOKENS.playerControlsBackground, 'rgba(0,0,0,0.92)']}
             style={styles.bottomDock}
             pointerEvents="box-none"
           >
@@ -890,8 +909,8 @@ export function NativePlayer({
                     contentFit="contain"
                   />
                 ) : (
-                  <View style={styles.dockLogoFallback}>
-                    <Ionicons name="tv" size={16} color="#e50914" />
+                  <View style={[styles.dockLogoFallback, { backgroundColor: theme.accentSoft }]}>
+                    <Ionicons name="tv" size={16} color={theme.accent} />
                   </View>
                 )}
 
@@ -901,7 +920,12 @@ export function NativePlayer({
                   </Text>
                   <View style={styles.dockBadgesRow}>
                     {/* Badge Catégorie (ex: FRANCOPHONE, SPORT, SÉNÉGAL) */}
-                    <View style={styles.badgeCategory}>
+                    <View
+                      style={[
+                        styles.badgeCategory,
+                        { backgroundColor: theme.accentSoft, borderColor: theme.accentBorder },
+                      ]}
+                    >
                       <Text style={styles.badgeCategoryText}>
                         {(activeCandidate.category || activeCandidate.group || 'GÉNÉRAL').toUpperCase()}
                       </Text>
@@ -928,7 +952,7 @@ export function NativePlayer({
                         hitSlop={8}
                         accessibilityLabel="Tester le flux de secours"
                       >
-                        <Ionicons name="swap-horizontal" size={12} color="#38bdf8" />
+                        <Ionicons name="swap-horizontal" size={12} color={NUVIO_TOKENS.info} />
                         <Text style={styles.backupStreamBtnText}>
                           Flux {candidateIndex + 1}/{candidateChannels.length} (Secours)
                         </Text>
@@ -951,16 +975,16 @@ export function NativePlayer({
                 >
                   <Ionicons
                     name={isFavorite ? 'star' : 'star-outline'}
-                    size={20}
-                    color={isFavorite ? '#f59e0b' : '#ffffff'}
+                    size={19}
+                    color={isFavorite ? NUVIO_TOKENS.warning : NUVIO_TOKENS.textPrimary}
                   />
                 </PlayerButton>
               )}
             </View>
 
-            {/* LIGNE 2 DU DOCK : CONTRÔLES (PREV, PLAY ROUGE, NEXT, MUTE, SCRUBBER, PIP & PLEIN ÉCRAN) */}
+            {/* LIGNE 2 DU DOCK : CONTRÔLES (PREV, PLAY/PAUSE ACCENT NUVIO, NEXT, MUTE, PIP & PLEIN ÉCRAN) */}
             <View style={styles.dockControlsRow}>
-              {/* Groupe Gauche : Zapping Prev, Play/Pause Rouge BOKK, Zapping Next, Mute */}
+              {/* Groupe Gauche : Zapping Prev, Play/Pause, Zapping Next, Mute */}
               <View style={styles.dockControlsLeft}>
                 {onPrevChannel && (
                   <PlayerButton
@@ -972,20 +996,20 @@ export function NativePlayer({
                     hitSlop={8}
                     accessibilityLabel="Chaîne précédente"
                   >
-                    <Ionicons name="play-skip-back" size={17} color="#ffffff" />
+                    <Ionicons name="play-skip-back" size={17} color={NUVIO_TOKENS.textPrimary} />
                   </PlayerButton>
                 )}
 
-                {/* Bouton Play/Pause Rouge BOKK d'Origine */}
+                {/* Bouton Play/Pause Pill Accent Nuvio */}
                 <PlayerButton
-                  style={styles.mainPlayPauseBtn}
+                  style={[styles.mainPlayPauseBtn, { backgroundColor: theme.accent }]}
                   onPress={handleTogglePlayPause}
                   accessibilityLabel={isPlaying ? 'Pause' : 'Lecture'}
                 >
                   <Ionicons
                     name={isPlaying ? 'pause' : 'play'}
-                    size={22}
-                    color="#ffffff"
+                    size={21}
+                    color={theme.onAccent}
                     style={!isPlaying && { marginLeft: 2 }}
                   />
                 </PlayerButton>
@@ -1000,7 +1024,7 @@ export function NativePlayer({
                     hitSlop={8}
                     accessibilityLabel="Chaîne suivante"
                   >
-                    <Ionicons name="play-skip-forward" size={17} color="#ffffff" />
+                    <Ionicons name="play-skip-forward" size={17} color={NUVIO_TOKENS.textPrimary} />
                   </PlayerButton>
                 )}
 
@@ -1014,7 +1038,7 @@ export function NativePlayer({
                   <Ionicons
                     name={isMuted ? 'volume-mute' : 'volume-high'}
                     size={18}
-                    color="#ffffff"
+                    color={NUVIO_TOKENS.textPrimary}
                   />
                 </PlayerButton>
               </View>
@@ -1039,7 +1063,7 @@ export function NativePlayer({
                   hitSlop={8}
                   accessibilityLabel="Picture in Picture"
                 >
-                  <Ionicons name="albums-outline" size={18} color="#ffffff" />
+                  <Ionicons name="albums-outline" size={18} color={NUVIO_TOKENS.textPrimary} />
                 </PlayerButton>
 
                 {/* ── BOUTON PLEIN ÉCRAN (FOCUS PAR DÉFAUT SUR TÉLÉCOMMANDE TV) ── */}
@@ -1047,17 +1071,23 @@ export function NativePlayer({
                   hasTVPreferredFocus={true}
                   style={[
                     styles.fullscreenBtn,
-                    isPlayerFullscreen && styles.fullscreenBtnActive
+                    isPlayerFullscreen && {
+                      backgroundColor: theme.accentSoft,
+                      borderColor: theme.accent,
+                    },
                   ]}
-                  focusedStyle={styles.fullscreenBtnFocused}
+                  focusedStyle={{
+                    borderColor: theme.focusRing,
+                    backgroundColor: theme.focusBackground,
+                  }}
                   onPress={handleToggleFullscreen}
                   hitSlop={10}
                   accessibilityLabel={isPlayerFullscreen ? 'Quitter le plein écran' : 'Plein écran'}
                 >
                   <Ionicons
                     name={isPlayerFullscreen ? 'contract-outline' : 'expand-outline'}
-                    size={22}
-                    color="#ffffff"
+                    size={20}
+                    color={NUVIO_TOKENS.textPrimary}
                   />
                 </PlayerButton>
               </View>
@@ -1069,9 +1099,15 @@ export function NativePlayer({
       {/* ── OVERLAY ERREUR SIGNAL ── */}
       {hasError && !concurrencyError && (
         <View style={styles.netflixModalOverlay}>
-          <View style={styles.netflixModalCard}>
+          <View
+            style={[
+              styles.netflixModalCard,
+              { backgroundColor: theme.surface, borderColor: NUVIO_TOKENS.borderDefault },
+            ]}
+          >
+            <NuvioCardDepth radius={NUVIO_TOKENS.radius.dialog} />
             <View style={styles.errorIconCircle}>
-              <Ionicons name="alert" size={28} color="#e50914" />
+              <Ionicons name="alert" size={26} color={NUVIO_TOKENS.danger} />
             </View>
             <Text style={styles.netflixModalTitle}>Signal Temporairement Indisponible</Text>
             <Text style={styles.netflixModalDesc}>
@@ -1081,11 +1117,11 @@ export function NativePlayer({
             <View style={styles.netflixModalBtnRow}>
               <ModalActionBtn
                 hasTVPreferredFocus={true}
-                style={styles.primaryModalBtn}
+                style={[styles.primaryModalBtn, { backgroundColor: theme.accent }]}
                 onPress={handleSwitchBackupStream}
               >
-                <Ionicons name="swap-horizontal" size={15} color="#fff" />
-                <Text style={styles.primaryModalBtnText}>
+                <Ionicons name="swap-horizontal" size={15} color={theme.onAccent} />
+                <Text style={[styles.primaryModalBtnText, { color: theme.onAccent }]}>
                   {candidateChannels.length > 1
                     ? `Tester Secours (${candidateIndex + 1}/${candidateChannels.length})`
                     : 'Tester le Secours'}
@@ -1093,10 +1129,10 @@ export function NativePlayer({
               </ModalActionBtn>
 
               <ModalActionBtn
-                style={styles.secondaryModalBtn}
+                style={[styles.secondaryModalBtn, { backgroundColor: theme.surfaceCard }]}
                 onPress={handleRetryDirect}
               >
-                <Ionicons name="refresh" size={15} color="#cbd5e1" />
+                <Ionicons name="refresh" size={15} color={NUVIO_TOKENS.textSecondary} />
                 <Text style={styles.secondaryModalBtnText}>Réessayer Direct</Text>
               </ModalActionBtn>
 
@@ -1114,9 +1150,15 @@ export function NativePlayer({
       {/* ── OVERLAY CONCURRENCE : 1 SEUL ÉCRAN SIMULTANÉ (SOLUTION 3) ── */}
       {concurrencyError && (
         <View style={styles.netflixModalOverlay}>
-          <View style={styles.netflixModalCard}>
+          <View
+            style={[
+              styles.netflixModalCard,
+              { backgroundColor: theme.surface, borderColor: NUVIO_TOKENS.borderDefault },
+            ]}
+          >
+            <NuvioCardDepth radius={NUVIO_TOKENS.radius.dialog} />
             <View style={styles.concurrencyIconCircle}>
-              <Ionicons name="tv" size={28} color="#f59e0b" />
+              <Ionicons name="tv" size={26} color={NUVIO_TOKENS.warning} />
             </View>
             <Text style={styles.netflixModalTitle}>Quelqu'un d'autre regarde BOKK TV</Text>
             <Text style={styles.netflixModalDesc}>{concurrencyError}</Text>
@@ -1124,15 +1166,17 @@ export function NativePlayer({
             <View style={styles.netflixModalBtnRow}>
               <ModalActionBtn
                 hasTVPreferredFocus={true}
-                style={styles.primaryModalBtn}
+                style={[styles.primaryModalBtn, { backgroundColor: theme.accent }]}
                 onPress={handleReclaimSession}
               >
-                <Ionicons name="play" size={15} color="#fff" />
-                <Text style={styles.primaryModalBtnText}>Regarder ici (Prendre la main)</Text>
+                <Ionicons name="play" size={15} color={theme.onAccent} />
+                <Text style={[styles.primaryModalBtnText, { color: theme.onAccent }]}>
+                  Regarder ici (Prendre la main)
+                </Text>
               </ModalActionBtn>
 
               <ModalActionBtn
-                style={styles.secondaryModalBtn}
+                style={[styles.secondaryModalBtn, { backgroundColor: theme.surfaceCard }]}
                 onPress={onClose}
               >
                 <Text style={styles.secondaryModalBtnText}>Fermer</Text>
@@ -1156,7 +1200,7 @@ const styles = StyleSheet.create({
     position: 'relative',
     overflow: 'hidden',
     borderBottomWidth: 1,
-    borderBottomColor: 'rgba(255, 255, 255, 0.1)',
+    borderBottomColor: NUVIO_TOKENS.borderSubtle,
   },
   containerFullscreen: {
     position: 'absolute',
@@ -1179,17 +1223,17 @@ const styles = StyleSheet.create({
     ...StyleSheet.absoluteFill,
     alignItems: 'center',
     justifyContent: 'center',
-    backgroundColor: 'rgba(0, 0, 0, 0.35)',
+    backgroundColor: NUVIO_TOKENS.scrimLight,
   },
   spinnerWrap: {
     alignItems: 'center',
     gap: 8,
   },
   spinnerText: {
-    color: '#e50914',
-    fontSize: 10,
-    fontWeight: '900',
-    letterSpacing: 1.5,
+    color: NUVIO_TOKENS.textPrimary,
+    fontSize: 11,
+    fontWeight: '700',
+    letterSpacing: 1.2,
   },
 
   // ── Barre Supérieure ──
@@ -1208,12 +1252,12 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
   },
   backCircleBtn: {
-    width: 36,
-    height: 36,
-    borderRadius: 18,
-    backgroundColor: 'rgba(0, 0, 0, 0.55)',
-    borderWidth: 1,
-    borderColor: 'rgba(255, 255, 255, 0.15)',
+    width: 38,
+    height: 38,
+    borderRadius: 19,
+    backgroundColor: NUVIO_TOKENS.playerControlsBackground,
+    borderWidth: 0.75,
+    borderColor: 'rgba(255, 255, 255, 0.16)',
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -1226,59 +1270,59 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 5,
-    backgroundColor: 'rgba(0, 0, 0, 0.55)',
-    borderWidth: 1,
-    borderColor: 'rgba(255, 255, 255, 0.15)',
-    paddingHorizontal: 9,
+    backgroundColor: NUVIO_TOKENS.playerControlsBackground,
+    borderWidth: 0.75,
+    borderColor: 'rgba(255, 255, 255, 0.16)',
+    paddingHorizontal: 10,
     paddingVertical: 5,
-    borderRadius: 14,
+    borderRadius: NUVIO_TOKENS.radius.pill,
   },
   streamModeText: {
-    color: '#cbd5e1',
+    color: NUVIO_TOKENS.textPrimary,
     fontSize: 10.5,
-    fontWeight: '700',
+    fontWeight: '600',
   },
   reportBtn: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 4,
-    backgroundColor: 'rgba(0, 0, 0, 0.55)',
-    borderWidth: 1,
-    borderColor: 'rgba(255, 255, 255, 0.15)',
-    paddingHorizontal: 9,
+    backgroundColor: NUVIO_TOKENS.playerControlsBackground,
+    borderWidth: 0.75,
+    borderColor: 'rgba(255, 255, 255, 0.16)',
+    paddingHorizontal: 10,
     paddingVertical: 5,
-    borderRadius: 14,
+    borderRadius: NUVIO_TOKENS.radius.pill,
   },
   reportBtnDone: {
-    borderColor: 'rgba(34, 197, 94, 0.4)',
-    backgroundColor: 'rgba(34, 197, 94, 0.15)',
+    borderColor: 'rgba(102, 187, 106, 0.4)',
+    backgroundColor: 'rgba(102, 187, 106, 0.16)',
   },
   reportText: {
-    color: '#cbd5e1',
+    color: NUVIO_TOKENS.textSecondary,
     fontSize: 10.5,
-    fontWeight: '700',
+    fontWeight: '600',
   },
   reportTextDone: {
-    color: '#22c55e',
+    color: NUVIO_TOKENS.success,
   },
   closeBtn: {
-    width: 34,
-    height: 34,
-    borderRadius: 17,
-    backgroundColor: 'rgba(0, 0, 0, 0.55)',
-    borderWidth: 1,
-    borderColor: 'rgba(255, 255, 255, 0.15)',
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    backgroundColor: NUVIO_TOKENS.playerControlsBackground,
+    borderWidth: 0.75,
+    borderColor: 'rgba(255, 255, 255, 0.16)',
     alignItems: 'center',
     justifyContent: 'center',
   },
 
-  // ── Dock Inférieur Intégré (Capture de référence) ──
+  // ── Dock Inférieur Intégré Nuvio ──
   bottomDock: {
     position: 'absolute',
     bottom: 0,
     left: 0,
     right: 0,
-    paddingTop: 18,
+    paddingTop: 20,
     paddingBottom: 12,
     paddingHorizontal: 14,
     gap: 10,
@@ -1299,14 +1343,13 @@ const styles = StyleSheet.create({
   dockLogo: {
     width: 38,
     height: 38,
-    borderRadius: 8,
+    borderRadius: 10,
     backgroundColor: 'rgba(255, 255, 255, 0.08)',
   },
   dockLogoFallback: {
     width: 38,
     height: 38,
-    borderRadius: 8,
-    backgroundColor: 'rgba(229, 9, 20, 0.2)',
+    borderRadius: 10,
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -1316,95 +1359,93 @@ const styles = StyleSheet.create({
     gap: 3,
   },
   dockChannelName: {
-    color: '#ffffff',
-    fontSize: 14.5,
-    fontWeight: '800',
+    color: NUVIO_TOKENS.textPrimary,
+    fontSize: 15,
+    fontWeight: '600',
     letterSpacing: -0.2,
   },
   dockBadgesRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 5,
+    gap: 6,
     flexWrap: 'wrap',
   },
   badgeCategory: {
-    backgroundColor: 'rgba(229, 9, 20, 0.22)',
-    borderWidth: 1,
-    borderColor: 'rgba(229, 9, 20, 0.5)',
-    paddingHorizontal: 6,
-    paddingVertical: 1.5,
-    borderRadius: 4,
+    borderWidth: 0.75,
+    paddingHorizontal: 7,
+    paddingVertical: 2,
+    borderRadius: NUVIO_TOKENS.radius.pill,
   },
   badgeCategoryText: {
-    color: '#ffffff',
-    fontSize: 8.5,
-    fontWeight: '800',
-    letterSpacing: 0.3,
+    color: NUVIO_TOKENS.textPrimary,
+    fontSize: 9,
+    fontWeight: '600',
+    letterSpacing: 0.4,
   },
   badgeQuality: {
     backgroundColor: 'rgba(255, 255, 255, 0.14)',
-    paddingHorizontal: 6,
-    paddingVertical: 1.5,
-    borderRadius: 4,
+    paddingHorizontal: 7,
+    paddingVertical: 2,
+    borderRadius: NUVIO_TOKENS.radius.pill,
   },
   badgeQualityText: {
-    color: '#cbd5e1',
-    fontSize: 8.5,
-    fontWeight: '800',
+    color: NUVIO_TOKENS.textSecondary,
+    fontSize: 9,
+    fontWeight: '600',
   },
   badgeLive: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 4,
-    backgroundColor: 'rgba(34, 197, 94, 0.18)',
-    borderWidth: 1,
-    borderColor: 'rgba(34, 197, 94, 0.4)',
-    paddingHorizontal: 6,
-    paddingVertical: 1.5,
-    borderRadius: 4,
+    backgroundColor: 'rgba(102, 187, 106, 0.18)',
+    borderWidth: 0.75,
+    borderColor: 'rgba(102, 187, 106, 0.4)',
+    paddingHorizontal: 7,
+    paddingVertical: 2,
+    borderRadius: NUVIO_TOKENS.radius.pill,
   },
   liveGreenDot: {
-    width: 4.5,
-    height: 4.5,
-    borderRadius: 2.25,
-    backgroundColor: '#22c55e',
+    width: 5,
+    height: 5,
+    borderRadius: 2.5,
+    backgroundColor: NUVIO_TOKENS.success,
   },
   badgeLiveText: {
-    color: '#22c55e',
-    fontSize: 8.5,
-    fontWeight: '900',
+    color: NUVIO_TOKENS.success,
+    fontSize: 9,
+    fontWeight: '700',
     letterSpacing: 0.4,
   },
   backupStreamBtn: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 4,
-    backgroundColor: 'rgba(56, 189, 248, 0.18)',
-    borderWidth: 1,
-    borderColor: '#38bdf8',
-    paddingHorizontal: 7,
+    backgroundColor: 'rgba(66, 165, 245, 0.16)',
+    borderWidth: 0.75,
+    borderColor: NUVIO_TOKENS.info,
+    paddingHorizontal: 8,
     paddingVertical: 2,
-    borderRadius: 5,
+    borderRadius: NUVIO_TOKENS.radius.pill,
   },
   backupStreamBtnText: {
-    color: '#38bdf8',
-    fontSize: 9,
-    fontWeight: '800',
+    color: NUVIO_TOKENS.info,
+    fontSize: 9.5,
+    fontWeight: '600',
     letterSpacing: 0.2,
   },
   dockFavBtn: {
-    width: 36,
-    height: 36,
-    borderRadius: 18,
-    backgroundColor: 'rgba(255, 255, 255, 0.12)',
-    borderWidth: 1,
+    width: 38,
+    height: 38,
+    borderRadius: 19,
+    backgroundColor: NUVIO_TOKENS.playerControlsBackground,
+    borderWidth: 0.75,
     borderColor: 'rgba(255, 255, 255, 0.18)',
     alignItems: 'center',
     justifyContent: 'center',
   },
   dockFavBtnActive: {
-    backgroundColor: 'rgba(245, 158, 11, 0.2)',
-    borderColor: '#f59e0b',
+    backgroundColor: 'rgba(255, 200, 87, 0.18)',
+    borderColor: NUVIO_TOKENS.warning,
   },
 
   // ── Ligne 2 : Contrôles de Lecture & Plein Écran ──
@@ -1423,43 +1464,27 @@ const styles = StyleSheet.create({
     width: 44,
     height: 44,
     borderRadius: 22,
-    backgroundColor: '#e50914',
     alignItems: 'center',
     justifyContent: 'center',
-    shadowColor: '#e50914',
-    shadowOffset: { width: 0, height: 3 },
-    shadowOpacity: 0.5,
-    shadowRadius: 8,
-    elevation: 6,
+    elevation: 0,
   },
   circleCtrlBtn: {
-    width: 36,
-    height: 36,
-    borderRadius: 18,
-    backgroundColor: 'rgba(255, 255, 255, 0.12)',
-    borderWidth: 1,
-    borderColor: 'rgba(255, 255, 255, 0.15)',
+    width: 38,
+    height: 38,
+    borderRadius: 19,
+    backgroundColor: NUVIO_TOKENS.playerControlsBackground,
+    borderWidth: 0.75,
+    borderColor: 'rgba(255, 255, 255, 0.16)',
     alignItems: 'center',
     justifyContent: 'center',
   },
   ctrlPressed: {
-    transform: [{ scale: 0.92 }],
-    backgroundColor: 'rgba(255, 255, 255, 0.22)',
-  },
-  playPressed: {
-    transform: [{ scale: 0.92 }],
-    backgroundColor: '#b80710',
+    transform: [{ scale: 0.94 }],
+    backgroundColor: NUVIO_TOKENS.pressed,
   },
   ctrlFocused: {
-    borderColor: '#38bdf8',
-    borderWidth: 2.5,
-    backgroundColor: 'rgba(56, 189, 248, 0.28)',
-    transform: [{ scale: 1.15 }],
-    shadowColor: '#38bdf8',
-    shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.9,
-    shadowRadius: 10,
-    elevation: 10,
+    borderWidth: 2,
+    transform: [{ scale: 1.08 }],
   },
   dockLiveCenterWrap: {
     flex: 1,
@@ -1473,29 +1498,29 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 5,
-    backgroundColor: 'rgba(229, 9, 20, 0.25)',
-    borderWidth: 1,
-    borderColor: '#e50914',
+    backgroundColor: 'rgba(227, 106, 138, 0.18)',
+    borderWidth: 0.75,
+    borderColor: NUVIO_TOKENS.danger,
     paddingHorizontal: 8,
     paddingVertical: 3,
-    borderRadius: 6,
+    borderRadius: NUVIO_TOKENS.radius.pill,
   },
   dockLiveDot: {
-    width: 6,
-    height: 6,
-    borderRadius: 3,
-    backgroundColor: '#e50914',
+    width: 5.5,
+    height: 5.5,
+    borderRadius: 2.75,
+    backgroundColor: NUVIO_TOKENS.danger,
   },
   dockLiveText: {
-    color: '#ffffff',
+    color: NUVIO_TOKENS.textPrimary,
     fontSize: 10,
-    fontWeight: '900',
+    fontWeight: '700',
     letterSpacing: 0.5,
   },
   dockChannelNameText: {
-    color: '#cbd5e1',
-    fontSize: 12,
-    fontWeight: '700',
+    color: NUVIO_TOKENS.textSecondary,
+    fontSize: 12.5,
+    fontWeight: '600',
     maxWidth: 220,
   },
   dockControlsRight: {
@@ -1504,33 +1529,20 @@ const styles = StyleSheet.create({
     gap: 8,
   },
   fullscreenBtn: {
-    width: 42,
-    height: 42,
-    borderRadius: 21,
-    backgroundColor: 'rgba(255, 255, 255, 0.2)',
-    borderWidth: 2,
-    borderColor: 'rgba(255, 255, 255, 0.45)',
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+    backgroundColor: NUVIO_TOKENS.playerControlsBackground,
+    borderWidth: 1,
+    borderColor: 'rgba(255, 255, 255, 0.25)',
     alignItems: 'center',
     justifyContent: 'center',
   },
-  fullscreenBtnActive: {
-    backgroundColor: 'rgba(229, 9, 20, 0.45)',
-    borderColor: '#e50914',
-  },
-  fullscreenBtnFocused: {
-    borderColor: '#38bdf8',
-    backgroundColor: '#0284c7',
-    transform: [{ scale: 1.2 }],
-    shadowColor: '#38bdf8',
-    shadowOpacity: 1,
-    shadowRadius: 12,
-    elevation: 14,
-  },
 
-  // ── Modales d'erreur & Concurrence ──
+  // ── Modales d'erreur & Concurrence Nuvio (dialog 28dp) ──
   netflixModalOverlay: {
     ...StyleSheet.absoluteFill,
-    backgroundColor: 'rgba(0, 0, 0, 0.92)',
+    backgroundColor: NUVIO_TOKENS.scrimStrong,
     alignItems: 'center',
     justifyContent: 'center',
     padding: 16,
@@ -1538,24 +1550,19 @@ const styles = StyleSheet.create({
   },
   netflixModalCard: {
     width: '100%',
-    maxWidth: 380,
-    backgroundColor: '#121624',
-    borderRadius: 16,
+    maxWidth: 400,
+    borderRadius: NUVIO_TOKENS.radius.dialog,
     borderWidth: 1,
-    borderColor: 'rgba(255, 255, 255, 0.15)',
-    padding: 18,
+    padding: 20,
     alignItems: 'center',
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 12 },
-    shadowOpacity: 0.8,
-    shadowRadius: 20,
-    elevation: 16,
+    overflow: 'hidden',
+    elevation: 0,
   },
   errorIconCircle: {
     width: 48,
     height: 48,
     borderRadius: 24,
-    backgroundColor: 'rgba(229, 9, 20, 0.15)',
+    backgroundColor: 'rgba(227, 106, 138, 0.16)',
     alignItems: 'center',
     justifyContent: 'center',
     marginBottom: 10,
@@ -1564,23 +1571,23 @@ const styles = StyleSheet.create({
     width: 48,
     height: 48,
     borderRadius: 24,
-    backgroundColor: 'rgba(245, 158, 11, 0.15)',
+    backgroundColor: 'rgba(255, 200, 87, 0.16)',
     alignItems: 'center',
     justifyContent: 'center',
     marginBottom: 10,
   },
   netflixModalTitle: {
-    color: '#ffffff',
-    fontSize: 14.5,
-    fontWeight: '800',
+    color: NUVIO_TOKENS.textPrimary,
+    fontSize: 15.5,
+    fontWeight: '600',
     textAlign: 'center',
     marginBottom: 6,
   },
   netflixModalDesc: {
-    color: '#94a3b8',
-    fontSize: 11.5,
+    color: NUVIO_TOKENS.textMuted,
+    fontSize: 12.5,
     textAlign: 'center',
-    lineHeight: 16,
+    lineHeight: 17,
     marginBottom: 16,
   },
   netflixModalBtnRow: {
@@ -1594,49 +1601,39 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 6,
-    backgroundColor: '#e50914',
-    paddingHorizontal: 12,
-    paddingVertical: 8,
-    borderRadius: 8,
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+    borderRadius: NUVIO_TOKENS.radius.button,
   },
   primaryModalBtnText: {
-    color: '#ffffff',
-    fontSize: 11.5,
-    fontWeight: '700',
+    fontSize: 12.5,
+    fontWeight: '600',
   },
   secondaryModalBtn: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 6,
-    backgroundColor: 'rgba(255, 255, 255, 0.1)',
     borderWidth: 1,
-    borderColor: 'rgba(255, 255, 255, 0.15)',
-    paddingHorizontal: 10,
-    paddingVertical: 8,
-    borderRadius: 8,
+    borderColor: NUVIO_TOKENS.borderDefault,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    borderRadius: NUVIO_TOKENS.radius.button,
   },
   secondaryModalBtnText: {
-    color: '#cbd5e1',
-    fontSize: 11.5,
+    color: NUVIO_TOKENS.textSecondary,
+    fontSize: 12.5,
     fontWeight: '600',
   },
   ghostModalBtn: {
-    paddingHorizontal: 8,
-    paddingVertical: 8,
+    paddingHorizontal: 10,
+    paddingVertical: 10,
   },
   ghostModalBtnText: {
-    color: '#94a3b8',
-    fontSize: 11,
+    color: NUVIO_TOKENS.textMuted,
+    fontSize: 12,
   },
   modalBtnFocused: {
-    borderColor: '#38bdf8',
-    borderWidth: 2.5,
-    backgroundColor: '#0284c7',
-    transform: [{ scale: 1.08 }],
-    shadowColor: '#38bdf8',
-    shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 1,
-    shadowRadius: 12,
-    elevation: 12,
+    borderWidth: 2,
+    transform: [{ scale: 1.04 }],
   },
 });

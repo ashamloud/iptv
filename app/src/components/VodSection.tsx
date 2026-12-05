@@ -1,25 +1,25 @@
 // ═══════════════════════════════════════════════════════════════
 // BOKK TV — Section VOD (Films & Séries)
-// Design OTT Premium inspiré de Apple TV / Netflix
-// Billboard Hero, Rails horizontaux TV Direct & Affiches TMDB
+// Style Nuvio : Dark Cinema + Glassmorphism Discret + Card Depth
 // ═══════════════════════════════════════════════════════════════
 
-import React, { useState, useMemo, useRef, useCallback, memo } from 'react';
+import React, { useState, useMemo, useEffect, memo } from 'react';
 import {
   StyleSheet,
   View,
   Text,
   ScrollView,
   Pressable,
-  Platform,
   useWindowDimensions,
   Modal,
 } from 'react-native';
 import { Image } from 'expo-image';
 import { LinearGradient } from 'expo-linear-gradient';
 import { Ionicons } from '@expo/vector-icons';
-import allVodItems, { VodItem, VOD_CATEGORIES, VodCategory } from '../data/vod';
+import allVodItems, { VodItem, VOD_CATEGORIES } from '../data/vod';
 import { Channel } from '../data/channels';
+import { NUVIO_TOKENS, hexToRgba, useNuvioTheme } from '../constants/nuvioTheme';
+import { NuvioCardDepth } from './NuvioEffects';
 
 interface VodSectionProps {
   channels: Channel[];
@@ -29,33 +29,104 @@ interface VodSectionProps {
   isTvMode?: boolean;
 }
 
-// ── Filtre des films & séries par plateforme de streaming avec logos officiels ──
 const STREAMING_PLATFORMS = [
-  { key: 'netflix', name: 'Netflix', color: '#e50914', bg: '#1f1315', logo: 'https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/united-states/netflix-us.png' },
-  { key: 'prime', name: 'Prime Video', color: '#00a8e1', bg: '#0d1b2a', logo: 'https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/united-states/amazon-prime-video-us.png' },
-  { key: 'disney', name: 'Disney+', color: '#113ccf', bg: '#09142b', logo: 'https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/united-states/disney-plus-us.png' },
-  { key: 'apple', name: 'Apple TV+', color: '#ffffff', bg: '#171717', logo: 'https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/united-states/apple-tv-plus-us.png' },
-  { key: 'hbo', name: 'HBO Max', color: '#9933ff', bg: '#160d26', logo: 'https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/united-states/max-us.png' },
-  { key: 'series', name: 'Séries TV', color: '#38bdf8', bg: '#0c1a2e', logo: null },
-  { key: 'recents', name: 'Nouveautés', color: '#f59e0b', bg: '#241a0b', logo: null },
-  { key: 'animation', name: 'Animation', color: '#ec4899', bg: '#260f1b', logo: null },
+  { key: 'netflix', name: 'Netflix', color: '#e50914', bg: '#1B1315', logo: 'https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/united-states/netflix-us.png' },
+  { key: 'prime', name: 'Prime Video', color: '#00a8e1', bg: '#111A24', logo: 'https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/united-states/amazon-prime-video-us.png' },
+  { key: 'disney', name: 'Disney+', color: '#3185F5', bg: '#101829', logo: 'https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/united-states/disney-plus-us.png' },
+  { key: 'apple', name: 'Apple TV+', color: '#F5F7F8', bg: '#1A1A1A', logo: 'https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/united-states/apple-tv-plus-us.png' },
+  { key: 'hbo', name: 'HBO Max', color: '#9933ff', bg: '#181224', logo: 'https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/united-states/max-us.png' },
+  { key: 'series', name: 'Séries TV', color: '#42A5F5', bg: '#131A24', logo: null },
+  { key: 'recents', name: 'Nouveautés', color: '#FFC857', bg: '#1E1A12', logo: null },
+  { key: 'animation', name: 'Animation', color: '#EC70A9', bg: '#21141C', logo: null },
 ];
 
+interface VodPosterCardProps {
+  item: VodItem;
+  cardWidth: number;
+  cardHeight: number;
+  isFocused: boolean;
+  badgeLabel?: string;
+  onFocus: () => void;
+  onBlur: () => void;
+  onPress: () => void;
+  focusRingColor: string;
+}
+
+const VodPosterCard = memo(function VodPosterCard({
+  item,
+  cardWidth,
+  cardHeight,
+  isFocused,
+  badgeLabel,
+  onFocus,
+  onBlur,
+  onPress,
+  focusRingColor,
+}: VodPosterCardProps) {
+  return (
+    <Pressable
+      focusable={true}
+      accessible={true}
+      onFocus={onFocus}
+      onBlur={onBlur}
+      onPress={onPress}
+      style={({ pressed }) => [
+        styles.posterWrap,
+        { width: cardWidth },
+        isFocused && { transform: [{ scale: 1.04 }] },
+        pressed && { opacity: 0.85 },
+      ]}
+    >
+      <View
+        style={[
+          styles.posterCard,
+          { width: cardWidth, height: cardHeight },
+          isFocused && { borderColor: focusRingColor, borderWidth: 2 },
+        ]}
+      >
+        <Image
+          source={{ uri: item.poster }}
+          style={styles.posterImage}
+          contentFit="cover"
+          transition={200}
+        />
+        <NuvioCardDepth radius={NUVIO_TOKENS.radius.poster} />
+
+        <View style={styles.badgeTopRow}>
+          <View style={styles.qualityBadge}>
+            <Text style={styles.qualityText}>{badgeLabel || item.quality || 'HD'}</Text>
+          </View>
+          <View style={styles.ratingBadge}>
+            <Text style={styles.ratingText}>★ {item.rating}</Text>
+          </View>
+        </View>
+      </View>
+
+      {/* Titre (14sp) + Année (12sp, textMuted) sous le poster */}
+      <View style={styles.posterMetaBelow}>
+        <Text style={styles.posterTitleBelow} numberOfLines={1}>
+          {item.title}
+        </Text>
+        <Text style={styles.posterYearBelow} numberOfLines={1}>
+          {item.year}
+        </Text>
+      </View>
+    </Pressable>
+  );
+});
+
 export const VodSection = memo(function VodSection({
-  channels,
-  onPlayChannel,
   onPlayVod,
-  onNavigateToTv,
   isTvMode = false,
 }: VodSectionProps) {
-  const { width } = useWindowDimensions();
+  const { height } = useWindowDimensions();
+  const { theme } = useNuvioTheme();
   const [selectedCategory, setSelectedCategory] = useState<string>('tous');
   const [heroIndex, setHeroIndex] = useState<number>(0);
   const [focusedBtn, setFocusedBtn] = useState<'play' | 'info' | null>(null);
   const [focusedCardId, setFocusedCardId] = useState<string | null>(null);
   const [selectedVodForModal, setSelectedVodForModal] = useState<VodItem | null>(null);
 
-  // ── Sélection des films phares pour le Billboard Hero (Top 5 Blockbusters) ──
   const heroItems = useMemo(() => {
     const picks = allVodItems.filter(
       (v) => v.poster && v.poster.includes('image.tmdb.org') && v.title.length > 3
@@ -65,69 +136,49 @@ export const VodSection = memo(function VodSection({
 
   const currentHero = heroItems[heroIndex] || heroItems[0];
 
-  // ── Filtrage par rails thématiques ──
-  const recentMovies = useMemo(() => {
-    return allVodItems.filter((v) => v.category === 'recents').slice(0, 25);
-  }, []);
+  // Défilement automatique du Hero toutes les 8 secondes (Nuvio HomeHeroSection)
+  useEffect(() => {
+    if (selectedCategory !== 'tous' || selectedVodForModal || heroItems.length <= 1) return;
+    const timer = setInterval(() => {
+      setHeroIndex((prev) => (prev + 1) % heroItems.length);
+    }, 8000);
+    return () => clearInterval(timer);
+  }, [selectedCategory, selectedVodForModal, heroItems.length]);
 
-  const netflixItems = useMemo(() => {
-    return allVodItems.filter((v) => v.category === 'netflix').slice(0, 25);
-  }, []);
+  const recentMovies = useMemo(() => allVodItems.filter((v) => v.category === 'recents').slice(0, 25), []);
+  const netflixItems = useMemo(() => allVodItems.filter((v) => v.category === 'netflix').slice(0, 25), []);
+  const disneyItems = useMemo(() => allVodItems.filter((v) => v.category === 'disney').slice(0, 25), []);
+  const primeItems = useMemo(() => allVodItems.filter((v) => v.category === 'prime').slice(0, 25), []);
+  const seriesItems = useMemo(() => allVodItems.filter((v) => v.category === 'series').slice(0, 25), []);
 
-  const disneyItems = useMemo(() => {
-    return allVodItems.filter((v) => v.category === 'disney').slice(0, 25);
-  }, []);
-
-  const primeItems = useMemo(() => {
-    return allVodItems.filter((v) => v.category === 'prime').slice(0, 25);
-  }, []);
-
-  const appleItems = useMemo(() => {
-    return allVodItems.filter((v) => v.category === 'apple').slice(0, 25);
-  }, []);
-
-  const seriesItems = useMemo(() => {
-    return allVodItems.filter((v) => v.category === 'series').slice(0, 25);
-  }, []);
-
-  const animationItems = useMemo(() => {
-    return allVodItems.filter((v) => v.category === 'animation').slice(0, 25);
-  }, []);
-
-  // ── Liste filtrée si une catégorie spécifique est active ──
   const filteredCategoryItems = useMemo(() => {
     if (selectedCategory === 'tous') return null;
     return allVodItems.filter((v) => v.category === selectedCategory).slice(0, 120);
   }, [selectedCategory]);
 
-  // ── Lancer la chaîne Live TV correspondante ──
-  const handleLiveTvCardPress = useCallback(
-    (query: string) => {
-      const q = query.toLowerCase();
-      const found = channels.find((c) => c.name.toLowerCase().includes(q));
-      if (found) {
-        onPlayChannel(found);
-      } else {
-        onNavigateToTv();
-      }
-    },
-    [channels, onPlayChannel, onNavigateToTv]
-  );
+  // Formats Nuvio : Portrait 126x189 (ratio 0.675, rayon 12dp)
+  const cardWidth = isTvMode ? 144 : 126;
+  const cardHeight = isTvMode ? 216 : 189;
+  const platformCardWidth = isTvMode ? 176 : 146;
+  const platformCardHeight = isTvMode ? 90 : 76;
+  const heroHeight = isTvMode ? 320 : Math.min(Math.max(Math.round(height * 0.56), 360), 540);
 
-  // Dimensions adaptatives optimisées (Hauteurs réduites pour un affichage plus aéré)
-  const cardWidth = isTvMode ? 140 : 110;
-  const cardHeight = isTvMode ? 210 : 165;
-  const platformCardWidth = isTvMode ? 160 : 125;
-  const platformCardHeight = isTvMode ? 82 : 68;
+  const railConfigs = [
+    { key: 'recents', title: 'Films Récents & Populaires', items: recentMovies, badge: undefined },
+    { key: 'netflix', title: 'Netflix Exclusivités', items: netflixItems, badge: undefined },
+    { key: 'disney', title: 'Disney+ & Marvel', items: disneyItems, badge: undefined },
+    { key: 'prime', title: 'Prime Video & Action', items: primeItems, badge: undefined },
+    { key: 'series', title: 'Séries Incontournables', items: seriesItems, badge: 'SÉRIE' },
+  ];
 
   return (
     <ScrollView
-      style={styles.container}
-      contentContainerStyle={[styles.scrollContent, { paddingBottom: isTvMode ? 40 : 110 }]}
+      style={[styles.container, { backgroundColor: theme.background }]}
+      contentContainerStyle={[styles.scrollContent, { paddingBottom: isTvMode ? 40 : 112 }]}
       showsVerticalScrollIndicator={false}
     >
-      {/* ── BARRE DE CATÉGORIES HORIZONTALE (Style Header Site Web) ── */}
-      <View style={styles.catBarWrapper}>
+      {/* ── BARRE DE CATÉGORIES EN PILULES 999dp ── */}
+      <View style={[styles.catBarWrapper, { borderBottomColor: NUVIO_TOKENS.borderSubtle }]}>
         <ScrollView
           horizontal
           showsHorizontalScrollIndicator={false}
@@ -143,14 +194,15 @@ export const VodSection = memo(function VodSection({
                 onPress={() => setSelectedCategory(cat.key)}
                 style={({ pressed }) => [
                   styles.catPill,
-                  isSelected && styles.catPillActive,
+                  { backgroundColor: theme.surface, borderColor: NUVIO_TOKENS.borderDefault },
+                  isSelected && { backgroundColor: theme.accent, borderColor: theme.accent },
                   pressed && { opacity: 0.8 },
                 ]}
               >
                 <Text
                   style={[
                     styles.catPillText,
-                    isSelected && styles.catPillTextActive,
+                    isSelected && { color: theme.onAccent, fontWeight: '700' },
                   ]}
                 >
                   {cat.label}
@@ -161,116 +213,93 @@ export const VodSection = memo(function VodSection({
         </ScrollView>
       </View>
 
-      {/* ── VUE 1 : GRILLE CATÉGORIE FILTRÉE (si l'utilisateur a choisi un filtre précis) ── */}
+      {/* ── VUE 1 : GRILLE CATÉGORIE FILTRÉE ── */}
       {filteredCategoryItems ? (
         <View style={styles.filteredSection}>
           <View style={styles.filteredHeaderRow}>
             <Text style={styles.sectionTitle}>
               {VOD_CATEGORIES.find((c) => c.key === selectedCategory)?.label || 'Sélection'}
             </Text>
-            <Pressable onPress={() => setSelectedCategory('tous')} style={styles.resetFilterBtn}>
+            <Pressable
+              onPress={() => setSelectedCategory('tous')}
+              style={[styles.resetFilterBtn, { backgroundColor: theme.surface, borderColor: NUVIO_TOKENS.borderDefault }]}
+            >
               <Text style={styles.resetFilterText}>Tout afficher ✕</Text>
             </Pressable>
           </View>
 
           <View style={styles.gridContainer}>
-            {filteredCategoryItems.map((item) => {
-              const isCardFocused = focusedCardId === item.id;
-              return (
-                <Pressable
-                  key={item.id}
-                  focusable={true}
-                  accessible={true}
-                  onFocus={() => setFocusedCardId(item.id)}
-                  onBlur={() => setFocusedCardId(null)}
-                  onPress={() => onPlayVod(item)}
-                  style={({ pressed }) => [
-                    styles.posterCard,
-                    { width: cardWidth, height: cardHeight },
-                    isCardFocused && styles.posterCardFocused,
-                    pressed && { opacity: 0.85 },
-                  ]}
-                >
-                  <Image
-                    source={{ uri: item.poster }}
-                    style={styles.posterImage}
-                    contentFit="cover"
-                    transition={200}
-                  />
-                  <LinearGradient
-                    colors={['transparent', 'rgba(0,0,0,0.85)']}
-                    style={styles.posterGradient}
-                  />
-                  <View style={styles.badgeTopRow}>
-                    <View style={styles.qualityBadge}>
-                      <Text style={styles.qualityText}>{item.quality || 'HD'}</Text>
-                    </View>
-                    <View style={styles.ratingBadge}>
-                      <Text style={styles.ratingText}>★ {item.rating}</Text>
-                    </View>
-                  </View>
-                  <View style={styles.posterInfo}>
-                    <Text style={styles.posterTitle} numberOfLines={1}>
-                      {item.title}
-                    </Text>
-                    <Text style={styles.posterYear}>{item.year}</Text>
-                  </View>
-                </Pressable>
-              );
-            })}
+            {filteredCategoryItems.map((item) => (
+              <VodPosterCard
+                key={item.id}
+                item={item}
+                cardWidth={cardWidth}
+                cardHeight={cardHeight}
+                isFocused={focusedCardId === item.id}
+                focusRingColor={theme.focusRing}
+                onFocus={() => setFocusedCardId(item.id)}
+                onBlur={() => setFocusedCardId(null)}
+                onPress={() => onPlayVod(item)}
+              />
+            ))}
           </View>
         </View>
       ) : (
-        /* ── VUE 2 : MODE PAR DÉFAUT OTT (Billboard Hero + Rails Horizontaux) ── */
+        /* ── VUE 2 : MODE NUVIO HOME (Hero Cinema + Rails Horizontaux) ── */
         <>
-          {/* ══════════════════════════════════════════════════════
-               HERO BILLBOARD (Affiche Grand Écran Haut de Page)
-               Inspiré de l'image de référence
-          ══════════════════════════════════════════════════════ */}
           {currentHero && (
-            <View style={[styles.heroContainer, { height: isTvMode ? 250 : 200 }]}>
-              {/* Image de fond en pleine largeur */}
+            <View style={[styles.heroContainer, { height: heroHeight }]}>
               <Image
                 source={{ uri: currentHero.backdrop || currentHero.poster }}
-                style={StyleSheet.absoluteFill}
+                style={[StyleSheet.absoluteFill, { transform: [{ scale: 1.08 }] }]}
                 contentFit="cover"
-                transition={300}
+                transition={350}
               />
-              {/* Gradient d'assombrissement cinéma */}
+
+              {/* Double fondu Nuvio vers le background du thème */}
               <LinearGradient
-                colors={['transparent', 'rgba(8,9,13,0.5)', 'rgba(8,9,13,0.98)']}
+                colors={[
+                  hexToRgba(theme.background, 0.04),
+                  hexToRgba(theme.background, 0.16),
+                  hexToRgba(theme.background, 0.45),
+                  hexToRgba(theme.background, 0.86),
+                ]}
+                locations={[0, 0.35, 0.7, 1]}
+                style={StyleSheet.absoluteFill}
+              />
+              <LinearGradient
+                colors={['transparent', theme.background]}
+                start={{ x: 0.5, y: 0.55 }}
+                end={{ x: 0.5, y: 1 }}
                 style={StyleSheet.absoluteFill}
               />
 
-              {/* Contenu textuel et boutons */}
               <View style={styles.heroContent}>
-                {/* Badges de qualité & note */}
                 <View style={styles.heroBadgesRow}>
-                  <View style={styles.heroQualityBadge}>
-                    <Text style={styles.heroQualityText}>{currentHero.quality || '4K UHD'}</Text>
+                  <View style={[styles.heroQualityBadge, { backgroundColor: theme.accentSoft, borderColor: theme.accentBorder }]}>
+                    <Text style={[styles.heroQualityText, { color: theme.accent }]}>
+                      {currentHero.quality || '4K UHD'}
+                    </Text>
                   </View>
                   <View style={styles.heroRatingBadge}>
-                    <Ionicons name="star" size={12} color="#f59e0b" />
+                    <Ionicons name="star" size={11} color={NUVIO_TOKENS.warning} />
                     <Text style={styles.heroRatingText}>{currentHero.rating}</Text>
                   </View>
                   <Text style={styles.heroYearText}>{currentHero.year}</Text>
                   <Text style={styles.heroCategoryText}>• {currentHero.categoryLabel}</Text>
                 </View>
 
-                {/* Titre majestueux */}
                 <Text style={styles.heroTitle} numberOfLines={2}>
-                  {currentHero.title.toUpperCase()}
+                  {currentHero.title}
                 </Text>
 
-                {/* Synopsis / Description */}
                 <Text style={styles.heroDesc} numberOfLines={2}>
                   {currentHero.synopsis ||
-                    `Une exclusivité streaming haute définition sur BOKK TV. Prêt pour une expérience cinéma immersive.`}
+                    'Une exclusivité streaming haute définition sur BOKK TV.'}
                 </Text>
 
-                {/* Boutons d'action : ▶ Play & ⓘ More Info */}
                 <View style={styles.heroActionsRow}>
-                  {/* Bouton Play Blanc */}
+                  {/* CTA Pilule inversée Nuvio (#F5F7F8 + #0D0D0D) */}
                   <Pressable
                     focusable={true}
                     accessible={true}
@@ -280,15 +309,14 @@ export const VodSection = memo(function VodSection({
                     onPress={() => onPlayVod(currentHero)}
                     style={({ pressed }) => [
                       styles.playBtn,
-                      focusedBtn === 'play' && styles.playBtnFocused,
+                      focusedBtn === 'play' && { borderWidth: 2, borderColor: theme.focusRing, transform: [{ scale: 1.04 }] },
                       pressed && { opacity: 0.85 },
                     ]}
                   >
-                    <Ionicons name="play" size={17} color="#000000" />
+                    <Ionicons name="play" size={17} color="#0D0D0D" />
                     <Text style={styles.playBtnText}>Regarder</Text>
                   </Pressable>
 
-                  {/* Bouton More Info Verre Translucide */}
                   <Pressable
                     focusable={true}
                     accessible={true}
@@ -297,41 +325,54 @@ export const VodSection = memo(function VodSection({
                     onPress={() => setSelectedVodForModal(currentHero)}
                     style={({ pressed }) => [
                       styles.infoBtn,
-                      focusedBtn === 'info' && styles.infoBtnFocused,
+                      focusedBtn === 'info' && { borderColor: theme.focusRing, backgroundColor: theme.focusBackground },
                       pressed && { opacity: 0.85 },
                     ]}
                   >
-                    <Ionicons name="information-circle-outline" size={18} color="#ffffff" />
+                    <Ionicons name="information-circle-outline" size={18} color={NUVIO_TOKENS.textPrimary} />
                     <Text style={styles.infoBtnText}>Détails</Text>
                   </Pressable>
 
-                  {/* Sélecteur de héros suivant (optionnel) */}
                   {heroItems.length > 1 && (
                     <Pressable
                       onPress={() => setHeroIndex((prev) => (prev + 1) % heroItems.length)}
-                      style={styles.heroNextChevron}
+                      style={[styles.heroNextChevron, { backgroundColor: theme.surface, borderColor: NUVIO_TOKENS.borderDefault }]}
                     >
-                      <Ionicons name="chevron-forward" size={18} color="#94a3b8" />
+                      <Ionicons name="chevron-forward" size={17} color={NUVIO_TOKENS.textSecondary} />
                     </Pressable>
                   )}
                 </View>
+
+                {/* Points indicateurs espacés de 8dp */}
+                {heroItems.length > 1 && (
+                  <View style={styles.heroDotsRow}>
+                    {heroItems.map((h, i) => (
+                      <Pressable
+                        key={h.id}
+                        onPress={() => setHeroIndex(i)}
+                        style={[
+                          styles.heroDot,
+                          i === heroIndex
+                            ? { width: 18, backgroundColor: theme.accent }
+                            : { width: 6, backgroundColor: 'rgba(255,255,255,0.28)' },
+                        ]}
+                      />
+                    ))}
+                  </View>
+                )}
               </View>
             </View>
           )}
 
-          {/* ══════════════════════════════════════════════════════
-               RAIL 1 : "Plateformes de Streaming" (Logos officiels)
-               Remplace les chaînes TV par le filtre des plateformes
-          ══════════════════════════════════════════════════════ */}
+          {/* ── RAIL 1 : PLATEFORMES DE STREAMING (Paysage 16:9 Nuvio) ── */}
           <View style={styles.railSection}>
             <View style={styles.railHeaderRow}>
-              <View style={styles.railTitleGroup}>
-                <Ionicons name="film-outline" size={16} color="#e50914" />
-                <Text style={styles.railTitle}>Plateformes de Streaming</Text>
-              </View>
-              <Pressable onPress={() => setSelectedCategory('tous')} style={styles.viewAllBtn}>
-                <Text style={styles.viewAllText}>Tout voir</Text>
-                <Ionicons name="chevron-forward" size={13} color="#94a3b8" />
+              <Text style={styles.railTitle}>Plateformes</Text>
+              <Pressable
+                onPress={() => setSelectedCategory('tous')}
+                style={[styles.railMorePill, { backgroundColor: theme.surface, borderColor: NUVIO_TOKENS.borderDefault }]}
+              >
+                <Ionicons name="chevron-forward" size={16} color={NUVIO_TOKENS.textSecondary} />
               </Pressable>
             </View>
 
@@ -357,17 +398,18 @@ export const VodSection = memo(function VodSection({
                         width: platformCardWidth,
                         height: platformCardHeight,
                         backgroundColor: item.bg,
-                        borderColor: isSelected ? item.color : 'rgba(255,255,255,0.08)',
-                        borderWidth: isSelected ? 2 : 1,
+                        borderColor: isSelected ? item.color : NUVIO_TOKENS.borderDefault,
+                        borderWidth: isSelected ? 1.5 : 0.75,
                       },
-                      isFocused && styles.liveChannelCardFocused,
+                      isFocused && { borderColor: theme.focusRing, borderWidth: 2, transform: [{ scale: 1.03 }] },
                       pressed && { opacity: 0.85 },
                     ]}
                   >
+                    <NuvioCardDepth radius={NUVIO_TOKENS.radius.poster} />
                     {item.logo ? (
                       <Image
                         source={{ uri: item.logo }}
-                        style={{ width: '80%', height: 32 }}
+                        style={{ width: '78%', height: 30 }}
                         contentFit="contain"
                       />
                     ) : (
@@ -384,362 +426,45 @@ export const VodSection = memo(function VodSection({
             </ScrollView>
           </View>
 
-          {/* ══════════════════════════════════════════════════════
-               RAIL 2 : "Recent Movies" (Exactement comme sur la photo)
-               Affiches verticales 2:3 avec notes et titres
-          ══════════════════════════════════════════════════════ */}
-          <View style={styles.railSection}>
-            <View style={styles.railHeaderRow}>
-              <View style={styles.railTitleGroup}>
-                <Ionicons name="flame" size={16} color="#f59e0b" />
-                <Text style={styles.railTitle}>Films Récents & Populaires</Text>
+          {/* ── RAILS POSTERS PORTRAIT NUVIO ── */}
+          {railConfigs.map((rail) => (
+            <View key={rail.key} style={styles.railSection}>
+              <View style={styles.railHeaderRow}>
+                <Text style={styles.railTitle}>{rail.title}</Text>
+                <Pressable
+                  onPress={() => setSelectedCategory(rail.key)}
+                  style={[styles.railMorePill, { backgroundColor: theme.surface, borderColor: NUVIO_TOKENS.borderDefault }]}
+                >
+                  <Ionicons name="chevron-forward" size={16} color={NUVIO_TOKENS.textSecondary} />
+                </Pressable>
               </View>
-              <Pressable
-                onPress={() => setSelectedCategory('recents')}
-                style={styles.viewAllBtn}
-              >
-                <Text style={styles.viewAllText}>Voir tout</Text>
-                <Ionicons name="chevron-forward" size={13} color="#94a3b8" />
-              </Pressable>
-            </View>
 
-            <ScrollView
-              horizontal
-              showsHorizontalScrollIndicator={false}
-              contentContainerStyle={styles.railScroll}
-            >
-              {recentMovies.map((item) => {
-                const isFocused = focusedCardId === item.id;
-                return (
-                  <Pressable
+              <ScrollView
+                horizontal
+                showsHorizontalScrollIndicator={false}
+                contentContainerStyle={styles.railScroll}
+              >
+                {rail.items.map((item) => (
+                  <VodPosterCard
                     key={item.id}
-                    focusable={true}
-                    accessible={true}
+                    item={item}
+                    cardWidth={cardWidth}
+                    cardHeight={cardHeight}
+                    badgeLabel={rail.badge}
+                    isFocused={focusedCardId === item.id}
+                    focusRingColor={theme.focusRing}
                     onFocus={() => setFocusedCardId(item.id)}
                     onBlur={() => setFocusedCardId(null)}
                     onPress={() => onPlayVod(item)}
-                    style={({ pressed }) => [
-                      styles.posterCard,
-                      { width: cardWidth, height: cardHeight },
-                      isFocused && styles.posterCardFocused,
-                      pressed && { opacity: 0.85 },
-                    ]}
-                  >
-                    <Image
-                      source={{ uri: item.poster }}
-                      style={styles.posterImage}
-                      contentFit="cover"
-                      transition={200}
-                    />
-                    <LinearGradient
-                      colors={['transparent', 'rgba(0,0,0,0.85)']}
-                      style={styles.posterGradient}
-                    />
-                    <View style={styles.badgeTopRow}>
-                      <View style={styles.qualityBadge}>
-                        <Text style={styles.qualityText}>{item.quality || '4K'}</Text>
-                      </View>
-                      <View style={styles.ratingBadge}>
-                        <Text style={styles.ratingText}>★ {item.rating}</Text>
-                      </View>
-                    </View>
-                    <View style={styles.posterInfo}>
-                      <Text style={styles.posterTitle} numberOfLines={1}>
-                        {item.title}
-                      </Text>
-                      <Text style={styles.posterYear}>{item.year}</Text>
-                    </View>
-                  </Pressable>
-                );
-              })}
-            </ScrollView>
-          </View>
-
-          {/* ══════════════════════════════════════════════════════
-               RAIL 3 : "🔴 Netflix Exclusivités"
-          ══════════════════════════════════════════════════════ */}
-          <View style={styles.railSection}>
-            <View style={styles.railHeaderRow}>
-              <View style={styles.railTitleGroup}>
-                <Ionicons name="film" size={16} color="#e50914" />
-                <Text style={styles.railTitle}>Netflix Exclusivités</Text>
-              </View>
-              <Pressable
-                onPress={() => setSelectedCategory('netflix')}
-                style={styles.viewAllBtn}
-              >
-                <Text style={styles.viewAllText}>Voir tout</Text>
-                <Ionicons name="chevron-forward" size={13} color="#94a3b8" />
-              </Pressable>
+                  />
+                ))}
+              </ScrollView>
             </View>
-
-            <ScrollView
-              horizontal
-              showsHorizontalScrollIndicator={false}
-              contentContainerStyle={styles.railScroll}
-            >
-              {netflixItems.map((item) => {
-                const isFocused = focusedCardId === item.id;
-                return (
-                  <Pressable
-                    key={item.id}
-                    focusable={true}
-                    accessible={true}
-                    onFocus={() => setFocusedCardId(item.id)}
-                    onBlur={() => setFocusedCardId(null)}
-                    onPress={() => onPlayVod(item)}
-                    style={({ pressed }) => [
-                      styles.posterCard,
-                      { width: cardWidth, height: cardHeight },
-                      isFocused && styles.posterCardFocused,
-                      pressed && { opacity: 0.85 },
-                    ]}
-                  >
-                    <Image
-                      source={{ uri: item.poster }}
-                      style={styles.posterImage}
-                      contentFit="cover"
-                      transition={200}
-                    />
-                    <LinearGradient
-                      colors={['transparent', 'rgba(0,0,0,0.85)']}
-                      style={styles.posterGradient}
-                    />
-                    <View style={styles.badgeTopRow}>
-                      <View style={styles.qualityBadge}>
-                        <Text style={styles.qualityText}>{item.quality || 'HD'}</Text>
-                      </View>
-                      <View style={styles.ratingBadge}>
-                        <Text style={styles.ratingText}>★ {item.rating}</Text>
-                      </View>
-                    </View>
-                    <View style={styles.posterInfo}>
-                      <Text style={styles.posterTitle} numberOfLines={1}>
-                        {item.title}
-                      </Text>
-                      <Text style={styles.posterYear}>{item.year}</Text>
-                    </View>
-                  </Pressable>
-                );
-              })}
-            </ScrollView>
-          </View>
-
-          {/* ══════════════════════════════════════════════════════
-               RAIL 4 : "✨ Disney+ & Marvel"
-          ══════════════════════════════════════════════════════ */}
-          <View style={styles.railSection}>
-            <View style={styles.railHeaderRow}>
-              <View style={styles.railTitleGroup}>
-                <Ionicons name="star" size={16} color="#38bdf8" />
-                <Text style={styles.railTitle}>Disney+ & Marvel</Text>
-              </View>
-              <Pressable
-                onPress={() => setSelectedCategory('disney')}
-                style={styles.viewAllBtn}
-              >
-                <Text style={styles.viewAllText}>Voir tout</Text>
-                <Ionicons name="chevron-forward" size={13} color="#94a3b8" />
-              </Pressable>
-            </View>
-
-            <ScrollView
-              horizontal
-              showsHorizontalScrollIndicator={false}
-              contentContainerStyle={styles.railScroll}
-            >
-              {disneyItems.map((item) => {
-                const isFocused = focusedCardId === item.id;
-                return (
-                  <Pressable
-                    key={item.id}
-                    focusable={true}
-                    accessible={true}
-                    onFocus={() => setFocusedCardId(item.id)}
-                    onBlur={() => setFocusedCardId(null)}
-                    onPress={() => onPlayVod(item)}
-                    style={({ pressed }) => [
-                      styles.posterCard,
-                      { width: cardWidth, height: cardHeight },
-                      isFocused && styles.posterCardFocused,
-                      pressed && { opacity: 0.85 },
-                    ]}
-                  >
-                    <Image
-                      source={{ uri: item.poster }}
-                      style={styles.posterImage}
-                      contentFit="cover"
-                      transition={200}
-                    />
-                    <LinearGradient
-                      colors={['transparent', 'rgba(0,0,0,0.85)']}
-                      style={styles.posterGradient}
-                    />
-                    <View style={styles.badgeTopRow}>
-                      <View style={styles.qualityBadge}>
-                        <Text style={styles.qualityText}>{item.quality || 'HD'}</Text>
-                      </View>
-                      <View style={styles.ratingBadge}>
-                        <Text style={styles.ratingText}>★ {item.rating}</Text>
-                      </View>
-                    </View>
-                    <View style={styles.posterInfo}>
-                      <Text style={styles.posterTitle} numberOfLines={1}>
-                        {item.title}
-                      </Text>
-                      <Text style={styles.posterYear}>{item.year}</Text>
-                    </View>
-                  </Pressable>
-                );
-              })}
-            </ScrollView>
-          </View>
-
-          {/* ══════════════════════════════════════════════════════
-               RAIL 5 : "📦 Prime Video & Blockbusters"
-          ══════════════════════════════════════════════════════ */}
-          <View style={styles.railSection}>
-            <View style={styles.railHeaderRow}>
-              <View style={styles.railTitleGroup}>
-                <Ionicons name="play" size={16} color="#0284c7" />
-                <Text style={styles.railTitle}>Prime Video & Action</Text>
-              </View>
-              <Pressable
-                onPress={() => setSelectedCategory('prime')}
-                style={styles.viewAllBtn}
-              >
-                <Text style={styles.viewAllText}>Voir tout</Text>
-                <Ionicons name="chevron-forward" size={13} color="#94a3b8" />
-              </Pressable>
-            </View>
-
-            <ScrollView
-              horizontal
-              showsHorizontalScrollIndicator={false}
-              contentContainerStyle={styles.railScroll}
-            >
-              {primeItems.map((item) => {
-                const isFocused = focusedCardId === item.id;
-                return (
-                  <Pressable
-                    key={item.id}
-                    focusable={true}
-                    accessible={true}
-                    onFocus={() => setFocusedCardId(item.id)}
-                    onBlur={() => setFocusedCardId(null)}
-                    onPress={() => onPlayVod(item)}
-                    style={({ pressed }) => [
-                      styles.posterCard,
-                      { width: cardWidth, height: cardHeight },
-                      isFocused && styles.posterCardFocused,
-                      pressed && { opacity: 0.85 },
-                    ]}
-                  >
-                    <Image
-                      source={{ uri: item.poster }}
-                      style={styles.posterImage}
-                      contentFit="cover"
-                      transition={200}
-                    />
-                    <LinearGradient
-                      colors={['transparent', 'rgba(0,0,0,0.85)']}
-                      style={styles.posterGradient}
-                    />
-                    <View style={styles.badgeTopRow}>
-                      <View style={styles.qualityBadge}>
-                        <Text style={styles.qualityText}>{item.quality || 'HD'}</Text>
-                      </View>
-                      <View style={styles.ratingBadge}>
-                        <Text style={styles.ratingText}>★ {item.rating}</Text>
-                      </View>
-                    </View>
-                    <View style={styles.posterInfo}>
-                      <Text style={styles.posterTitle} numberOfLines={1}>
-                        {item.title}
-                      </Text>
-                      <Text style={styles.posterYear}>{item.year}</Text>
-                    </View>
-                  </Pressable>
-                );
-              })}
-            </ScrollView>
-          </View>
-
-          {/* ══════════════════════════════════════════════════════
-               RAIL 6 : "📺 Séries Populaires"
-          ══════════════════════════════════════════════════════ */}
-          <View style={styles.railSection}>
-            <View style={styles.railHeaderRow}>
-              <View style={styles.railTitleGroup}>
-                <Ionicons name="layers" size={16} color="#a855f7" />
-                <Text style={styles.railTitle}>Séries Incontournables</Text>
-              </View>
-              <Pressable
-                onPress={() => setSelectedCategory('series')}
-                style={styles.viewAllBtn}
-              >
-                <Text style={styles.viewAllText}>Voir tout</Text>
-                <Ionicons name="chevron-forward" size={13} color="#94a3b8" />
-              </Pressable>
-            </View>
-
-            <ScrollView
-              horizontal
-              showsHorizontalScrollIndicator={false}
-              contentContainerStyle={styles.railScroll}
-            >
-              {seriesItems.map((item) => {
-                const isFocused = focusedCardId === item.id;
-                return (
-                  <Pressable
-                    key={item.id}
-                    focusable={true}
-                    accessible={true}
-                    onFocus={() => setFocusedCardId(item.id)}
-                    onBlur={() => setFocusedCardId(null)}
-                    onPress={() => onPlayVod(item)}
-                    style={({ pressed }) => [
-                      styles.posterCard,
-                      { width: cardWidth, height: cardHeight },
-                      isFocused && styles.posterCardFocused,
-                      pressed && { opacity: 0.85 },
-                    ]}
-                  >
-                    <Image
-                      source={{ uri: item.poster }}
-                      style={styles.posterImage}
-                      contentFit="cover"
-                      transition={200}
-                    />
-                    <LinearGradient
-                      colors={['transparent', 'rgba(0,0,0,0.85)']}
-                      style={styles.posterGradient}
-                    />
-                    <View style={styles.badgeTopRow}>
-                      <View style={styles.qualityBadge}>
-                        <Text style={styles.qualityText}>SÉRIE</Text>
-                      </View>
-                      <View style={styles.ratingBadge}>
-                        <Text style={styles.ratingText}>★ {item.rating}</Text>
-                      </View>
-                    </View>
-                    <View style={styles.posterInfo}>
-                      <Text style={styles.posterTitle} numberOfLines={1}>
-                        {item.title}
-                      </Text>
-                      <Text style={styles.posterYear}>{item.year}</Text>
-                    </View>
-                  </Pressable>
-                );
-              })}
-            </ScrollView>
-          </View>
+          ))}
         </>
       )}
 
-      {/* ══════════════════════════════════════════════════════
-           MODAL DÉTAILS D'UN FILM / SÉRIE ("Plus d'infos")
-      ══════════════════════════════════════════════════════ */}
+      {/* ── MODAL DÉTAILS FILM / SÉRIE (Nuvio Dialog 28dp) ── */}
       <Modal
         visible={!!selectedVodForModal}
         transparent={true}
@@ -747,7 +472,16 @@ export const VodSection = memo(function VodSection({
         onRequestClose={() => setSelectedVodForModal(null)}
       >
         <View style={styles.modalBackdrop}>
-          <View style={[styles.modalCard, { maxWidth: isTvMode ? 540 : '90%' }]}>
+          <View
+            style={[
+              styles.modalCard,
+              {
+                maxWidth: isTvMode ? 520 : 460,
+                backgroundColor: theme.surface,
+                borderColor: NUVIO_TOKENS.borderDefault,
+              },
+            ]}
+          >
             {selectedVodForModal && (
               <>
                 <View style={styles.modalPosterWrap}>
@@ -757,14 +491,14 @@ export const VodSection = memo(function VodSection({
                     contentFit="cover"
                   />
                   <LinearGradient
-                    colors={['transparent', 'rgba(10,13,20,0.95)']}
+                    colors={['transparent', theme.surface]}
                     style={StyleSheet.absoluteFill}
                   />
                   <Pressable
-                    style={styles.modalCloseBtn}
+                    style={[styles.modalCloseBtn, { backgroundColor: theme.surfaceCard, borderColor: NUVIO_TOKENS.borderDefault }]}
                     onPress={() => setSelectedVodForModal(null)}
                   >
-                    <Ionicons name="close" size={20} color="#ffffff" />
+                    <Ionicons name="close" size={18} color={NUVIO_TOKENS.textPrimary} />
                   </Pressable>
                 </View>
 
@@ -774,30 +508,34 @@ export const VodSection = memo(function VodSection({
                     <Text style={styles.modalYear}>{selectedVodForModal.year}</Text>
                     <Text style={styles.modalCategory}>• {selectedVodForModal.categoryLabel}</Text>
                     <View style={styles.modalRatingPill}>
-                      <Ionicons name="star" size={12} color="#f59e0b" />
+                      <Ionicons name="star" size={11} color={NUVIO_TOKENS.warning} />
                       <Text style={styles.modalRatingText}>{selectedVodForModal.rating}</Text>
                     </View>
-                    <View style={styles.modalQualityPill}>
-                      <Text style={styles.modalQualityText}>{selectedVodForModal.quality || '4K'}</Text>
+                    <View style={[styles.modalQualityPill, { backgroundColor: theme.accentSoft, borderColor: theme.accentBorder }]}>
+                      <Text style={[styles.modalQualityText, { color: theme.accent }]}>
+                        {selectedVodForModal.quality || '4K'}
+                      </Text>
                     </View>
                   </View>
 
                   <Text style={styles.modalSynopsis}>
                     {selectedVodForModal.synopsis ||
-                      'Disponible en haute définition avec flux ultra-fluide sur BOKK TV.'}
+                      'Disponible en haute définition avec flux fluide sur BOKK TV.'}
                   </Text>
 
                   <View style={styles.modalActions}>
                     <Pressable
-                      style={styles.modalPlayBtn}
+                      style={[styles.modalPlayBtn, { backgroundColor: theme.accent }]}
                       onPress={() => {
                         const item = selectedVodForModal;
                         setSelectedVodForModal(null);
                         onPlayVod(item);
                       }}
                     >
-                      <Ionicons name="play" size={18} color="#000000" />
-                      <Text style={styles.modalPlayText}>Lancer la lecture</Text>
+                      <Ionicons name="play" size={18} color={theme.onAccent} />
+                      <Text style={[styles.modalPlayText, { color: theme.onAccent }]}>
+                        Lancer la lecture
+                      </Text>
                     </Pressable>
                   </View>
                 </View>
@@ -813,17 +551,15 @@ export const VodSection = memo(function VodSection({
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: '#08090d',
+    backgroundColor: '#0D0D0D',
   },
   scrollContent: {
-    paddingTop: 8,
+    paddingTop: 6,
   },
 
-  // ── Catégories en pilules ──
   catBarWrapper: {
     paddingVertical: 10,
-    borderBottomWidth: 1,
-    borderBottomColor: 'rgba(255, 255, 255, 0.05)',
+    borderBottomWidth: 0.75,
   },
   catBarScroll: {
     paddingHorizontal: 16,
@@ -832,35 +568,26 @@ const styles = StyleSheet.create({
   catPill: {
     paddingHorizontal: 14,
     paddingVertical: 7,
-    borderRadius: 20,
-    backgroundColor: 'rgba(255, 255, 255, 0.06)',
-    borderWidth: 1,
-    borderColor: 'rgba(255, 255, 255, 0.08)',
-  },
-  catPillActive: {
-    backgroundColor: '#ffffff',
-    borderColor: '#ffffff',
+    borderRadius: NUVIO_TOKENS.radius.pill,
+    borderWidth: 0.75,
   },
   catPillText: {
-    fontSize: 12,
+    fontSize: 12.5,
     fontWeight: '600',
-    color: '#94a3b8',
-  },
-  catPillTextActive: {
-    color: '#000000',
-    fontWeight: '700',
+    color: NUVIO_TOKENS.textSecondary,
   },
 
-  // ── Hero Billboard ──
+  // ── Hero Banner Nuvio ──
   heroContainer: {
     width: '100%',
     position: 'relative',
     justifyContent: 'flex-end',
-    marginBottom: 20,
+    marginBottom: NUVIO_TOKENS.spacing.sectionGap,
+    overflow: 'hidden',
   },
   heroContent: {
-    padding: 18,
-    paddingBottom: 22,
+    paddingHorizontal: 16,
+    paddingBottom: 16,
     zIndex: 2,
   },
   heroBadgesRow: {
@@ -870,55 +597,51 @@ const styles = StyleSheet.create({
     marginBottom: 8,
   },
   heroQualityBadge: {
-    backgroundColor: '#e50914',
-    paddingHorizontal: 6,
-    paddingVertical: 2,
-    borderRadius: 4,
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: NUVIO_TOKENS.radius.pill,
+    borderWidth: 0.75,
   },
   heroQualityText: {
-    color: '#ffffff',
-    fontSize: 10,
-    fontWeight: '800',
+    fontSize: 11,
+    fontWeight: '600',
   },
   heroRatingBadge: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 3,
-    backgroundColor: 'rgba(255, 255, 255, 0.12)',
-    paddingHorizontal: 6,
-    paddingVertical: 2,
-    borderRadius: 4,
+    backgroundColor: NUVIO_TOKENS.hover,
+    paddingHorizontal: 7,
+    paddingVertical: 3,
+    borderRadius: NUVIO_TOKENS.radius.pill,
   },
   heroRatingText: {
-    color: '#ffffff',
+    color: NUVIO_TOKENS.textPrimary,
     fontSize: 11,
-    fontWeight: '700',
+    fontWeight: '600',
   },
   heroYearText: {
-    color: '#cbd5e1',
-    fontSize: 12,
+    color: NUVIO_TOKENS.textSecondary,
+    fontSize: 12.5,
     fontWeight: '600',
   },
   heroCategoryText: {
-    color: '#94a3b8',
-    fontSize: 12,
-    fontWeight: '500',
+    color: NUVIO_TOKENS.textMuted,
+    fontSize: 12.5,
   },
   heroTitle: {
-    fontSize: 26,
-    fontWeight: '900',
-    color: '#ffffff',
-    letterSpacing: -0.5,
+    fontSize: 32,
+    lineHeight: 36,
+    fontWeight: '700',
+    color: NUVIO_TOKENS.textPrimary,
+    letterSpacing: -0.8,
     marginBottom: 6,
-    textShadowColor: 'rgba(0,0,0,0.8)',
-    textShadowOffset: { width: 0, height: 2 },
-    textShadowRadius: 6,
   },
   heroDesc: {
-    fontSize: 12,
-    lineHeight: 17,
-    color: '#cbd5e1',
-    maxWidth: '90%',
+    fontSize: 14,
+    lineHeight: 20,
+    color: NUVIO_TOKENS.textSecondary,
+    maxWidth: '92%',
     marginBottom: 16,
   },
   heroActionsRow: {
@@ -929,52 +652,56 @@ const styles = StyleSheet.create({
   playBtn: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 6,
-    backgroundColor: '#ffffff',
-    paddingHorizontal: 22,
-    paddingVertical: 10,
-    borderRadius: 24,
-  },
-  playBtnFocused: {
-    borderWidth: 2,
-    borderColor: '#38bdf8',
-    transform: [{ scale: 1.05 }],
+    gap: 8,
+    backgroundColor: NUVIO_TOKENS.textPrimary,
+    paddingHorizontal: 28,
+    paddingVertical: 12,
+    borderRadius: 40,
   },
   playBtnText: {
-    color: '#000000',
-    fontSize: 13,
-    fontWeight: '800',
+    color: '#0D0D0D',
+    fontSize: 15,
+    fontWeight: '700',
   },
   infoBtn: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 6,
-    backgroundColor: 'rgba(255, 255, 255, 0.18)',
-    borderWidth: 1,
-    borderColor: 'rgba(255, 255, 255, 0.25)',
-    paddingHorizontal: 16,
-    paddingVertical: 10,
-    borderRadius: 24,
-  },
-  infoBtnFocused: {
-    borderColor: '#38bdf8',
-    transform: [{ scale: 1.05 }],
+    backgroundColor: NUVIO_TOKENS.hover,
+    borderWidth: 0.75,
+    borderColor: NUVIO_TOKENS.borderStrong,
+    paddingHorizontal: 18,
+    paddingVertical: 12,
+    borderRadius: 40,
   },
   infoBtnText: {
-    color: '#ffffff',
-    fontSize: 13,
+    color: NUVIO_TOKENS.textPrimary,
+    fontSize: 14,
     fontWeight: '600',
   },
   heroNextChevron: {
-    marginLeft: 6,
-    padding: 8,
+    marginLeft: 2,
+    width: 40,
+    height: 40,
     borderRadius: 20,
-    backgroundColor: 'rgba(255, 255, 255, 0.08)',
+    borderWidth: 0.75,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  heroDotsRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    marginTop: 14,
+  },
+  heroDot: {
+    height: 4,
+    borderRadius: 2,
   },
 
   // ── Rails Horizontaux ──
   railSection: {
-    marginBottom: 26,
+    marginBottom: NUVIO_TOKENS.spacing.sectionGap,
   },
   railHeaderRow: {
     flexDirection: 'row',
@@ -983,150 +710,102 @@ const styles = StyleSheet.create({
     paddingHorizontal: 16,
     marginBottom: 12,
   },
-  railTitleGroup: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-  },
   railTitle: {
-    fontSize: 16,
-    fontWeight: '800',
-    color: '#ffffff',
-    letterSpacing: -0.3,
+    ...NUVIO_TOKENS.type.titleLarge,
+    color: NUVIO_TOKENS.textPrimary,
   },
-  viewAllBtn: {
-    flexDirection: 'row',
+  railMorePill: {
+    width: 34,
+    height: 34,
+    borderRadius: 17,
+    borderWidth: 0.75,
     alignItems: 'center',
-    gap: 2,
-    paddingVertical: 4,
-  },
-  viewAllText: {
-    fontSize: 12,
-    color: '#94a3b8',
-    fontWeight: '600',
+    justifyContent: 'center',
   },
   railScroll: {
     paddingHorizontal: 16,
     gap: 12,
   },
 
-  // ── Cartes Live TV (Style première rangée photo) ──
   liveChannelCard: {
-    borderRadius: 12,
+    borderRadius: NUVIO_TOKENS.radius.poster,
     padding: 12,
-    justifyContent: 'space-between',
+    alignItems: 'center',
+    justifyContent: 'center',
     position: 'relative',
     overflow: 'hidden',
-    borderWidth: 1,
-    borderColor: 'rgba(255, 255, 255, 0.1)',
-  },
-  liveChannelCardFocused: {
-    borderColor: '#38bdf8',
-    borderWidth: 2.5,
-    transform: [{ scale: 1.04 }],
-  },
-  liveAntennaBadge: {
-    alignSelf: 'flex-start',
-    backgroundColor: 'rgba(255, 255, 255, 0.2)',
-    padding: 5,
-    borderRadius: 6,
-  },
-  liveCardContent: {
-    marginTop: 'auto',
   },
   liveCardName: {
     fontSize: 13,
-    fontWeight: '900',
-    color: '#ffffff',
-    letterSpacing: 0.2,
-  },
-  liveCardLabel: {
-    fontSize: 10,
-    color: 'rgba(255, 255, 255, 0.75)',
-    fontWeight: '600',
-    marginTop: 2,
+    fontWeight: '700',
   },
 
-  // ── Affiches Posters Films & Séries (Style 2ème rangée photo) ──
+  // ── Cartes Posters Nuvio ──
+  posterWrap: {
+    gap: 6,
+  },
   posterCard: {
-    borderRadius: 10,
+    borderRadius: NUVIO_TOKENS.radius.poster,
     overflow: 'hidden',
     position: 'relative',
-    backgroundColor: '#12141c',
-    borderWidth: 1,
-    borderColor: 'rgba(255, 255, 255, 0.08)',
-  },
-  posterCardFocused: {
-    borderColor: '#38bdf8',
-    borderWidth: 2.5,
-    transform: [{ scale: 1.05 }],
+    backgroundColor: '#1A1A1A',
+    borderWidth: 0.75,
+    borderColor: NUVIO_TOKENS.borderDefault,
   },
   posterImage: {
     width: '100%',
     height: '100%',
   },
-  posterGradient: {
-    position: 'absolute',
-    left: 0,
-    right: 0,
-    bottom: 0,
-    height: '60%',
-  },
   badgeTopRow: {
     position: 'absolute',
-    top: 6,
-    left: 6,
-    right: 6,
+    top: 7,
+    left: 7,
+    right: 7,
     flexDirection: 'row',
     justifyContent: 'space-between',
   },
   qualityBadge: {
-    backgroundColor: 'rgba(0, 0, 0, 0.65)',
-    paddingHorizontal: 5,
+    backgroundColor: NUVIO_TOKENS.scrimStrong,
+    paddingHorizontal: 6,
     paddingVertical: 2,
-    borderRadius: 4,
+    borderRadius: 6,
   },
   qualityText: {
-    color: '#ffffff',
-    fontSize: 9,
-    fontWeight: '800',
+    color: NUVIO_TOKENS.textPrimary,
+    fontSize: 9.5,
+    fontWeight: '600',
   },
   ratingBadge: {
-    backgroundColor: 'rgba(0, 0, 0, 0.65)',
-    paddingHorizontal: 5,
+    backgroundColor: NUVIO_TOKENS.scrimStrong,
+    paddingHorizontal: 6,
     paddingVertical: 2,
-    borderRadius: 4,
+    borderRadius: 6,
   },
   ratingText: {
-    color: '#f59e0b',
-    fontSize: 9,
-    fontWeight: '800',
-  },
-  posterInfo: {
-    position: 'absolute',
-    bottom: 8,
-    left: 8,
-    right: 8,
-  },
-  posterTitle: {
-    color: '#ffffff',
-    fontSize: 12,
+    color: NUVIO_TOKENS.warning,
+    fontSize: 9.5,
     fontWeight: '700',
-    textShadowColor: 'rgba(0,0,0,0.8)',
-    textShadowOffset: { width: 0, height: 1 },
-    textShadowRadius: 3,
   },
-  posterYear: {
-    color: '#94a3b8',
-    fontSize: 10,
-    fontWeight: '500',
-    marginTop: 1,
+  posterMetaBelow: {
+    paddingHorizontal: 2,
+  },
+  posterTitleBelow: {
+    color: NUVIO_TOKENS.textPrimary,
+    fontSize: 14,
+    lineHeight: 19,
+    fontWeight: '600',
+  },
+  posterYearBelow: {
+    color: NUVIO_TOKENS.textMuted,
+    fontSize: 12,
+    lineHeight: 16,
+    fontWeight: '400',
   },
 
   // ── Grille filtrée ──
   filteredSection: {
     paddingHorizontal: 16,
-    paddingTop: 10,
+    paddingTop: 12,
   },
   filteredHeaderRow: {
     flexDirection: 'row',
@@ -1135,19 +814,18 @@ const styles = StyleSheet.create({
     marginBottom: 16,
   },
   sectionTitle: {
-    fontSize: 20,
-    fontWeight: '800',
-    color: '#ffffff',
+    ...NUVIO_TOKENS.type.titleMd,
+    color: NUVIO_TOKENS.textPrimary,
   },
   resetFilterBtn: {
-    paddingHorizontal: 12,
-    paddingVertical: 6,
-    backgroundColor: 'rgba(255, 255, 255, 0.08)',
-    borderRadius: 16,
+    paddingHorizontal: 14,
+    paddingVertical: 7,
+    borderRadius: NUVIO_TOKENS.radius.pill,
+    borderWidth: 0.75,
   },
   resetFilterText: {
-    color: '#cbd5e1',
-    fontSize: 11,
+    color: NUVIO_TOKENS.textSecondary,
+    fontSize: 12,
     fontWeight: '600',
   },
   gridContainer: {
@@ -1157,24 +835,22 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
 
-  // ── Modal Détails Film ──
+  // ── Modal Détails Nuvio (Dialog 28dp) ──
   modalBackdrop: {
     flex: 1,
-    backgroundColor: 'rgba(0,0,0,0.85)',
+    backgroundColor: NUVIO_TOKENS.scrimStrong,
     justifyContent: 'center',
     alignItems: 'center',
     padding: 16,
   },
   modalCard: {
     width: '100%',
-    backgroundColor: '#0f131a',
-    borderRadius: 16,
+    borderRadius: NUVIO_TOKENS.radius.dialog,
     overflow: 'hidden',
-    borderWidth: 1,
-    borderColor: 'rgba(255, 255, 255, 0.12)',
+    borderWidth: 0.75,
   },
   modalPosterWrap: {
-    height: 190,
+    height: 195,
     width: '100%',
     position: 'relative',
   },
@@ -1184,20 +860,22 @@ const styles = StyleSheet.create({
   },
   modalCloseBtn: {
     position: 'absolute',
-    top: 12,
-    right: 12,
-    backgroundColor: 'rgba(0,0,0,0.6)',
-    padding: 6,
-    borderRadius: 20,
+    top: 14,
+    right: 14,
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    borderWidth: 0.75,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   modalBody: {
-    padding: 18,
+    padding: NUVIO_TOKENS.spacing.dialogPadding,
   },
   modalTitle: {
-    fontSize: 20,
-    fontWeight: '900',
-    color: '#ffffff',
-    marginBottom: 6,
+    ...NUVIO_TOKENS.type.titleMd,
+    color: NUVIO_TOKENS.textPrimary,
+    marginBottom: 8,
   },
   modalMetaRow: {
     flexDirection: 'row',
@@ -1206,44 +884,43 @@ const styles = StyleSheet.create({
     marginBottom: 12,
   },
   modalYear: {
-    color: '#94a3b8',
-    fontSize: 12,
+    color: NUVIO_TOKENS.textSecondary,
+    fontSize: 13,
     fontWeight: '600',
   },
   modalCategory: {
-    color: '#64748b',
-    fontSize: 12,
+    color: NUVIO_TOKENS.textMuted,
+    fontSize: 13,
   },
   modalRatingPill: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 3,
-    backgroundColor: 'rgba(245, 158, 11, 0.15)',
-    paddingHorizontal: 6,
+    backgroundColor: 'rgba(255, 200, 87, 0.14)',
+    paddingHorizontal: 7,
     paddingVertical: 2,
-    borderRadius: 4,
+    borderRadius: NUVIO_TOKENS.radius.pill,
   },
   modalRatingText: {
-    color: '#f59e0b',
+    color: NUVIO_TOKENS.warning,
     fontSize: 11,
-    fontWeight: '700',
+    fontWeight: '600',
   },
   modalQualityPill: {
-    backgroundColor: '#e50914',
-    paddingHorizontal: 6,
+    paddingHorizontal: 7,
     paddingVertical: 2,
-    borderRadius: 4,
+    borderRadius: NUVIO_TOKENS.radius.pill,
+    borderWidth: 0.75,
   },
   modalQualityText: {
-    color: '#ffffff',
-    fontSize: 10,
-    fontWeight: '800',
+    fontSize: 10.5,
+    fontWeight: '600',
   },
   modalSynopsis: {
-    color: '#cbd5e1',
-    fontSize: 13,
-    lineHeight: 18,
-    marginBottom: 18,
+    color: NUVIO_TOKENS.textSecondary,
+    fontSize: 14,
+    lineHeight: 20,
+    marginBottom: 20,
   },
   modalActions: {
     flexDirection: 'row',
@@ -1251,17 +928,15 @@ const styles = StyleSheet.create({
   },
   modalPlayBtn: {
     flex: 1,
+    height: 52,
     flexDirection: 'row',
     justifyContent: 'center',
     alignItems: 'center',
     gap: 8,
-    backgroundColor: '#ffffff',
-    paddingVertical: 12,
-    borderRadius: 24,
+    borderRadius: NUVIO_TOKENS.radius.button,
   },
   modalPlayText: {
-    color: '#000000',
-    fontSize: 14,
-    fontWeight: '800',
+    fontSize: 15,
+    fontWeight: '700',
   },
 });

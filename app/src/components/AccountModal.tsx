@@ -16,10 +16,16 @@ import {
   useWindowDimensions,
   Pressable,
 } from 'react-native';
-import { LinearGradient } from 'expo-linear-gradient';
 import { Ionicons } from '@expo/vector-icons';
 import { Subscriber, FirebaseService, validatePhone } from '../services/firebase';
 import { StorageService } from '../services/storage';
+import {
+  NUVIO_TOKENS,
+  NUVIO_THEME_LIST,
+  hexToRgba,
+  useNuvioTheme,
+} from '../constants/nuvioTheme';
+import { NuvioCardDepth } from './NuvioEffects';
 
 interface AccountModalProps {
   visible: boolean;
@@ -41,6 +47,7 @@ export function AccountModal({
   const [tvQrPlan, setTvQrPlan] = useState<null | { url: string; label: string }>(null);
   const [focusedPlan, setFocusedPlan] = useState<string | null>(null);
   const [focusedActionBtn, setFocusedActionBtn] = useState<string | null>(null);
+  const { theme, themeKey, amoledMode, setThemeKey, setAmoledMode } = useNuvioTheme();
 
   // Détection Smart TV & TV Box (Android TV ou grand écran paysage)
   const { width, height } = useWindowDimensions();
@@ -178,14 +185,121 @@ export function AccountModal({
     ? `⚠️ Expiré depuis ${Math.abs(daysRemaining)} jour${Math.abs(daysRemaining) > 1 ? 's' : ''}`
     : `Expire le ${formattedExpDate || '30j'} (dans ${daysRemaining} jour${daysRemaining > 1 ? 's' : ''})`;
 
+  const renderNuvioAppearance = () => (
+    <View
+      style={[
+        styles.appearanceBox,
+        {
+          backgroundColor: theme.surfaceCard,
+          borderColor: NUVIO_TOKENS.borderDefault,
+        },
+      ]}
+    >
+      <NuvioCardDepth radius={NUVIO_TOKENS.radius.card} />
+      <View style={styles.appearanceHeader}>
+        <View style={styles.appearanceTitleWrap}>
+          <Ionicons name="color-palette-outline" size={16} color={theme.accent} />
+          <Text style={styles.appearanceTitle}>THÈME NUVIO (12 STYLES)</Text>
+        </View>
+        <Pressable
+          focusable={true}
+          accessible={true}
+          onFocus={() => setFocusedActionBtn('amoled')}
+          onBlur={() => setFocusedActionBtn((p) => (p === 'amoled' ? null : p))}
+          onPress={() => setAmoledMode(!amoledMode)}
+          style={({ pressed }) => [
+            styles.amoledPill,
+            {
+              backgroundColor: amoledMode ? theme.accent : theme.surface,
+              borderColor:
+                focusedActionBtn === 'amoled'
+                  ? theme.focusRing
+                  : amoledMode
+                  ? theme.accent
+                  : NUVIO_TOKENS.borderStrong,
+            },
+            pressed && { opacity: 0.85 },
+          ]}
+        >
+          <Ionicons
+            name={amoledMode ? 'moon' : 'moon-outline'}
+            size={12}
+            color={amoledMode ? theme.onAccent : NUVIO_TOKENS.textSecondary}
+          />
+          <Text
+            style={[
+              styles.amoledPillText,
+              { color: amoledMode ? theme.onAccent : NUVIO_TOKENS.textSecondary },
+            ]}
+          >
+            AMOLED #000
+          </Text>
+        </Pressable>
+      </View>
+
+      <ScrollView
+        horizontal
+        showsHorizontalScrollIndicator={false}
+        contentContainerStyle={styles.themeSwatchesRow}
+      >
+        {NUVIO_THEME_LIST.map((preset) => {
+          const isSelected = themeKey === preset.key;
+          const isFocused = focusedActionBtn === `theme_${preset.key}`;
+          return (
+            <Pressable
+              key={preset.key}
+              focusable={true}
+              accessible={true}
+              onFocus={() => setFocusedActionBtn(`theme_${preset.key}`)}
+              onBlur={() => setFocusedActionBtn((p) => (p === `theme_${preset.key}` ? null : p))}
+              onPress={() => setThemeKey(preset.key)}
+              style={({ pressed }) => [
+                styles.themeChip,
+                {
+                  backgroundColor: isSelected ? hexToRgba(preset.accent, 0.16) : theme.surface,
+                  borderColor: isFocused
+                    ? theme.focusRing
+                    : isSelected
+                    ? preset.accent
+                    : NUVIO_TOKENS.borderDefault,
+                },
+                pressed && { opacity: 0.85 },
+              ]}
+            >
+              <View style={[styles.themeDot, { backgroundColor: preset.accent }]} />
+              <Text
+                style={[
+                  styles.themeChipText,
+                  { color: isSelected ? NUVIO_TOKENS.textPrimary : NUVIO_TOKENS.textSecondary },
+                ]}
+              >
+                {preset.label}
+              </Text>
+            </Pressable>
+          );
+        })}
+      </ScrollView>
+    </View>
+  );
+
   return (
     <Modal visible={visible} transparent animationType="fade" onRequestClose={onClose}>
-      <View style={styles.backdrop}>
-        <View style={styles.modalBox}>
+      <View style={[styles.backdrop, { backgroundColor: NUVIO_TOKENS.scrimStrong }]}>
+        <View
+          style={[
+            styles.modalBox,
+            {
+              backgroundColor: theme.surface,
+              borderColor: NUVIO_TOKENS.borderDefault,
+            },
+          ]}
+        >
           {/* Header */}
-          <View style={styles.header}>
+          <View style={[styles.header, { borderBottomColor: NUVIO_TOKENS.borderSubtle }]}>
             <View style={styles.headerTitleWrap}>
-              <Ionicons name="tv-outline" size={20} color="#e50914" />
+              <View style={[styles.headerBadgeIcon, { backgroundColor: theme.accentSoft, borderColor: theme.accentBorder }]}>
+                <Ionicons name="tv-outline" size={17} color={theme.accent} />
+              </View>
               <Text style={styles.headerTitle}>Pass 1 Écran & Abonnement</Text>
             </View>
             <Pressable
@@ -196,12 +310,20 @@ export function AccountModal({
               onPress={onClose}
               style={({ pressed }) => [
                 styles.closeBtn,
-                focusedActionBtn === 'close' && styles.closeBtnFocused,
-                pressed && { opacity: 0.7 }
+                { backgroundColor: theme.surfaceCard, borderColor: NUVIO_TOKENS.borderDefault },
+                focusedActionBtn === 'close' && {
+                  borderColor: theme.focusRing,
+                  backgroundColor: theme.focusBackground,
+                },
+                pressed && { opacity: 0.7 },
               ]}
               hitSlop={10}
             >
-              <Ionicons name="close" size={20} color={focusedActionBtn === 'close' ? '#38bdf8' : '#94a3b8'} />
+              <Ionicons
+                name="close"
+                size={18}
+                color={focusedActionBtn === 'close' ? NUVIO_TOKENS.textPrimary : NUVIO_TOKENS.textSecondary}
+              />
             </Pressable>
           </View>
 
@@ -209,19 +331,33 @@ export function AccountModal({
             /* Profil Connecté avec Carte Membre 1 Écran & Profil Enrichi */
             <ScrollView style={styles.modalScroll} showsVerticalScrollIndicator={false}>
               <View style={styles.body}>
-                <LinearGradient
-                  colors={['#1c1017', '#121626', '#0a0d16']}
-                  style={styles.passCard}
-                  start={{ x: 0, y: 0 }}
-                  end={{ x: 1, y: 1 }}
+                <View
+                  style={[
+                    styles.passCard,
+                    {
+                      backgroundColor: theme.surfaceCard,
+                      borderColor: NUVIO_TOKENS.borderDefault,
+                    },
+                  ]}
                 >
+                  <NuvioCardDepth radius={NUVIO_TOKENS.radius.card} />
                   <View style={styles.passHeader}>
                     <View style={styles.passChip}>
-                      <Ionicons name="hardware-chip-outline" size={16} color="#e50914" />
-                      <Text style={styles.passLabel}>BOKK TV • 1 ÉCRAN</Text>
+                      <Ionicons name="hardware-chip-outline" size={15} color={theme.accent} />
+                      <Text style={[styles.passLabel, { color: theme.accent }]}>BOKK TV • 1 ÉCRAN</Text>
                     </View>
-                    <View style={[styles.statusBadge, (subscriber.status === 'suspended' || isExpired) && styles.statusSuspended]}>
-                      <Text style={[styles.statusText, (subscriber.status === 'suspended' || isExpired) && styles.statusTextSuspended]}>
+                    <View
+                      style={[
+                        styles.statusBadge,
+                        (subscriber.status === 'suspended' || isExpired) && styles.statusSuspended,
+                      ]}
+                    >
+                      <Text
+                        style={[
+                          styles.statusText,
+                          (subscriber.status === 'suspended' || isExpired) && styles.statusTextSuspended,
+                        ]}
+                      >
                         {subscriber.status === 'suspended'
                           ? '● SUSPENDU'
                           : isExpired
@@ -233,12 +369,17 @@ export function AccountModal({
 
                   {/* Avatar circulaire + Nom + Compte à rebours dynamique */}
                   <View style={styles.profileRow}>
-                    <View style={styles.avatarCircle}>
-                      <Text style={styles.avatarText}>{initial}</Text>
+                    <View style={[styles.avatarCircle, { backgroundColor: theme.accent }]}>
+                      <Text style={[styles.avatarText, { color: theme.onAccent }]}>{initial}</Text>
                     </View>
                     <View style={styles.profileInfo}>
                       <Text style={styles.passName}>{subscriber.prenom || 'Abonné'}</Text>
-                      <Text style={[styles.countdownText, isExpired && styles.countdownTextExpired]}>
+                      <Text
+                        style={[
+                          styles.countdownText,
+                          { color: isExpired ? NUVIO_TOKENS.danger : theme.accent },
+                        ]}
+                      >
                         {countdownText}
                       </Text>
                     </View>
@@ -249,29 +390,45 @@ export function AccountModal({
                       <Text style={styles.idLabel}>NUMÉRO LIÉ AU COMPTE</Text>
                       <Text style={styles.idValue}>{subscriber.phone || subscriber.id}</Text>
                     </View>
-                    <TouchableOpacity style={styles.copyPill} onPress={handleCopyId} activeOpacity={0.8}>
-                      <Ionicons name="copy-outline" size={13} color="#fff" />
+                    <TouchableOpacity
+                      style={[
+                        styles.copyPill,
+                        { backgroundColor: theme.surface, borderColor: NUVIO_TOKENS.borderStrong },
+                      ]}
+                      onPress={handleCopyId}
+                      activeOpacity={0.8}
+                    >
+                      <Ionicons name="copy-outline" size={13} color={NUVIO_TOKENS.textPrimary} />
                       <Text style={styles.copyPillText}>Copier</Text>
                     </TouchableOpacity>
                   </View>
 
-                  <View style={styles.deviceRow}>
-                    <Ionicons name="phone-portrait-outline" size={12} color="#94a3b8" />
+                  <View style={[styles.deviceRow, { borderTopColor: NUVIO_TOKENS.borderSubtle }]}>
+                    <Ionicons name="phone-portrait-outline" size={12} color={NUVIO_TOKENS.textMuted} />
                     <Text style={styles.deviceText}>Appareil actuel : {deviceName}</Text>
                   </View>
-                </LinearGradient>
+                </View>
 
                 <View style={styles.ruleNotice}>
-                  <Ionicons name="shield-checkmark-outline" size={16} color="#22c55e" />
+                  <Ionicons name="shield-checkmark-outline" size={16} color={NUVIO_TOKENS.success} />
                   <Text style={styles.ruleNoticeText}>
                     Règle 1 Écran : Si vous lancez une vidéo sur un autre appareil, la lecture se mettra automatiquement en pause ici.
                   </Text>
                 </View>
 
                 {/* Section Plans de renouvellement (3 options Wave) */}
-                <View style={styles.renewalPlansBox}>
+                <View
+                  style={[
+                    styles.renewalPlansBox,
+                    {
+                      backgroundColor: theme.surfaceCard,
+                      borderColor: NUVIO_TOKENS.borderDefault,
+                    },
+                  ]}
+                >
+                  <NuvioCardDepth radius={NUVIO_TOKENS.radius.card} />
                   <View style={styles.paymentHeader}>
-                    <Ionicons name="sparkles" size={16} color="#38bdf8" />
+                    <Ionicons name="sparkles" size={15} color={NUVIO_TOKENS.info} />
                     <Text style={styles.paymentTitle}>Plans de renouvellement</Text>
                   </View>
                   <Text style={styles.paymentDesc}>
@@ -287,17 +444,26 @@ export function AccountModal({
                       onBlur={() => setFocusedPlan((p) => (p === '1m' ? null : p))}
                       style={({ pressed }) => [
                         styles.planCard,
-                        focusedPlan === '1m' && styles.planCardFocused,
-                        pressed && { opacity: 0.85 }
+                        { backgroundColor: theme.surface, borderColor: NUVIO_TOKENS.borderDefault },
+                        focusedPlan === '1m' && {
+                          borderColor: theme.focusRing,
+                          borderWidth: 2,
+                          backgroundColor: theme.focusBackground,
+                        },
+                        pressed && { opacity: 0.85 },
                       ]}
                       onPress={() => handleSelectWavePlan('1m', 3000, 30)}
                     >
                       <View style={styles.planInfo}>
-                        <Ionicons name="time-outline" size={16} color={focusedPlan === '1m' ? '#38bdf8' : '#94a3b8'} />
-                        <Text style={[styles.planDuration, focusedPlan === '1m' && { color: '#ffffff' }]}>1 mois</Text>
-                        <Text style={styles.planPrice}>3 000 F</Text>
+                        <Ionicons
+                          name="time-outline"
+                          size={16}
+                          color={focusedPlan === '1m' ? theme.accent : NUVIO_TOKENS.textMuted}
+                        />
+                        <Text style={styles.planDuration}>1 mois</Text>
+                        <Text style={[styles.planPrice, { color: theme.accent }]}>3 000 F</Text>
                       </View>
-                      <View style={[styles.planWaveBadge, focusedPlan === '1m' && styles.planWaveBadgeFocused]}>
+                      <View style={[styles.planWaveBadge, { backgroundColor: NUVIO_TOKENS.info }]}>
                         <Text style={styles.planWaveText}>{isTvDevice ? 'QR Code' : 'Wave →'}</Text>
                       </View>
                     </Pressable>
@@ -310,24 +476,37 @@ export function AccountModal({
                       onBlur={() => setFocusedPlan((p) => (p === '3m' ? null : p))}
                       style={({ pressed }) => [
                         styles.planCard,
-                        styles.planCardPopular,
-                        focusedPlan === '3m' && styles.planCardFocused,
-                        pressed && { opacity: 0.85 }
+                        {
+                          backgroundColor: theme.accentSoft,
+                          borderColor: theme.accentBorder,
+                        },
+                        focusedPlan === '3m' && {
+                          borderColor: theme.focusRing,
+                          borderWidth: 2,
+                          backgroundColor: theme.focusBackground,
+                        },
+                        pressed && { opacity: 0.85 },
                       ]}
                       onPress={() => handleSelectWavePlan('3m', 7500, 90)}
                     >
                       <View style={styles.planInfo}>
-                        <Ionicons name="flame" size={16} color={focusedPlan === '3m' ? '#38bdf8' : '#f59e0b'} />
+                        <Ionicons
+                          name="flame"
+                          size={16}
+                          color={focusedPlan === '3m' ? theme.accent : NUVIO_TOKENS.warning}
+                        />
                         <View style={styles.planRow}>
-                          <Text style={[styles.planDuration, focusedPlan === '3m' && { color: '#ffffff' }]}>3 mois</Text>
+                          <Text style={styles.planDuration}>3 mois</Text>
                           <View style={styles.savingsPill}>
                             <Text style={styles.savingsText}>Éco 1 500F</Text>
                           </View>
                         </View>
-                        <Text style={styles.planPrice}>7 500 F</Text>
+                        <Text style={[styles.planPrice, { color: theme.accent }]}>7 500 F</Text>
                       </View>
-                      <View style={[styles.planWaveBadge, styles.planWaveBadgePopular, focusedPlan === '3m' && styles.planWaveBadgeFocused]}>
-                        <Text style={styles.planWaveText}>{isTvDevice ? 'QR Code' : 'Wave →'}</Text>
+                      <View style={[styles.planWaveBadge, { backgroundColor: theme.accent }]}>
+                        <Text style={[styles.planWaveText, { color: theme.onAccent }]}>
+                          {isTvDevice ? 'QR Code' : 'Wave →'}
+                        </Text>
                       </View>
                     </Pressable>
 
@@ -339,27 +518,38 @@ export function AccountModal({
                       onBlur={() => setFocusedPlan((p) => (p === '12m' ? null : p))}
                       style={({ pressed }) => [
                         styles.planCard,
-                        focusedPlan === '12m' && styles.planCardFocused,
-                        pressed && { opacity: 0.85 }
+                        { backgroundColor: theme.surface, borderColor: NUVIO_TOKENS.borderDefault },
+                        focusedPlan === '12m' && {
+                          borderColor: theme.focusRing,
+                          borderWidth: 2,
+                          backgroundColor: theme.focusBackground,
+                        },
+                        pressed && { opacity: 0.85 },
                       ]}
                       onPress={() => handleSelectWavePlan('12m', 25000, 365)}
                     >
                       <View style={styles.planInfo}>
-                        <Ionicons name="trophy" size={16} color={focusedPlan === '12m' ? '#38bdf8' : '#22c55e'} />
+                        <Ionicons
+                          name="trophy"
+                          size={16}
+                          color={focusedPlan === '12m' ? theme.accent : NUVIO_TOKENS.success}
+                        />
                         <View style={styles.planRow}>
-                          <Text style={[styles.planDuration, focusedPlan === '12m' && { color: '#ffffff' }]}>12 mois</Text>
+                          <Text style={styles.planDuration}>12 mois</Text>
                           <View style={styles.savingsPill}>
                             <Text style={styles.savingsText}>Éco 11 000F</Text>
                           </View>
                         </View>
-                        <Text style={styles.planPrice}>25 000 F</Text>
+                        <Text style={[styles.planPrice, { color: theme.accent }]}>25 000 F</Text>
                       </View>
-                      <View style={[styles.planWaveBadge, focusedPlan === '12m' && styles.planWaveBadgeFocused]}>
+                      <View style={[styles.planWaveBadge, { backgroundColor: NUVIO_TOKENS.info }]}>
                         <Text style={styles.planWaveText}>{isTvDevice ? 'QR Code' : 'Wave →'}</Text>
                       </View>
                     </Pressable>
                   </View>
                 </View>
+
+                {renderNuvioAppearance()}
 
                 <Pressable
                   focusable={true}
@@ -368,12 +558,16 @@ export function AccountModal({
                   onBlur={() => setFocusedActionBtn((p) => (p === 'wa' ? null : p))}
                   style={({ pressed }) => [
                     styles.whatsappBtn,
-                    focusedActionBtn === 'wa' && styles.actionBtnFocused,
-                    pressed && { opacity: 0.85 }
+                    focusedActionBtn === 'wa' && {
+                      borderColor: theme.focusRing,
+                      borderWidth: 2,
+                      backgroundColor: theme.focusBackground,
+                    },
+                    pressed && { opacity: 0.85 },
                   ]}
                   onPress={handleWhatsApp}
                 >
-                  <Ionicons name="logo-whatsapp" size={18} color="#25d366" />
+                  <Ionicons name="logo-whatsapp" size={18} color={NUVIO_TOKENS.success} />
                   <Text style={styles.whatsappText}>WhatsApp Support (+221 78 305 55 20)</Text>
                 </Pressable>
 
@@ -384,90 +578,143 @@ export function AccountModal({
                   onBlur={() => setFocusedActionBtn((p) => (p === 'logout' ? null : p))}
                   style={({ pressed }) => [
                     styles.logoutBtn,
-                    focusedActionBtn === 'logout' && styles.actionBtnFocused,
-                    pressed && { opacity: 0.8 }
+                    focusedActionBtn === 'logout' && {
+                      borderColor: theme.focusRing,
+                      borderWidth: 2,
+                      backgroundColor: theme.focusBackground,
+                    },
+                    pressed && { opacity: 0.8 },
                   ]}
                   onPress={handleLogout}
                 >
-                  <Ionicons name="log-out-outline" size={16} color="#ef4444" />
+                  <Ionicons name="log-out-outline" size={16} color={NUVIO_TOKENS.danger} />
                   <Text style={styles.logoutText}>Changer de compte / Déconnexion</Text>
                 </Pressable>
               </View>
             </ScrollView>
           ) : (
             /* Formulaire Authentification Numéro Unique (100% Gratuit) */
-            <View style={styles.body}>
-              <View style={styles.noticeBox}>
-                <Text style={styles.noticeTitle}>🎁 1 Mois d'accès Offert !</Text>
-                <Text style={styles.noticeText}>
-                  L'inscription est gratuite et réservée à 1 seul écran à la fois. Entrez votre numéro pour activer votre compte.
+            <ScrollView style={styles.modalScroll} showsVerticalScrollIndicator={false}>
+              <View style={styles.body}>
+                <View
+                  style={[
+                    styles.noticeBox,
+                    {
+                      backgroundColor: theme.accentSoft,
+                      borderColor: theme.accentBorder,
+                    },
+                  ]}
+                >
+                  <Text style={[styles.noticeTitle, { color: theme.accent }]}>
+                    🎁 1 Mois d'accès Offert !
+                  </Text>
+                  <Text style={styles.noticeText}>
+                    L'inscription est gratuite et réservée à 1 seul écran à la fois. Entrez votre numéro pour activer votre compte.
+                  </Text>
+                </View>
+
+                <View style={styles.formGroup}>
+                  <Text style={styles.label}>Numéro de Téléphone (WhatsApp / Mobile)</Text>
+                  <View
+                    style={[
+                      styles.inputWrap,
+                      { backgroundColor: theme.surfaceCard, borderColor: NUVIO_TOKENS.borderDefault },
+                    ]}
+                  >
+                    <Ionicons
+                      name="call-outline"
+                      size={18}
+                      color={NUVIO_TOKENS.textMuted}
+                      style={styles.inputIcon}
+                    />
+                    <TextInput
+                      style={styles.input}
+                      placeholder="Ex: 77 123 45 67 ou +221..."
+                      placeholderTextColor={NUVIO_TOKENS.textMuted}
+                      keyboardType="phone-pad"
+                      value={phone}
+                      onChangeText={setPhone}
+                      autoFocus
+                    />
+                  </View>
+
+                  <Text style={styles.label}>Votre Prénom</Text>
+                  <View
+                    style={[
+                      styles.inputWrap,
+                      { backgroundColor: theme.surfaceCard, borderColor: NUVIO_TOKENS.borderDefault },
+                    ]}
+                  >
+                    <Ionicons
+                      name="person-outline"
+                      size={18}
+                      color={NUVIO_TOKENS.textMuted}
+                      style={styles.inputIcon}
+                    />
+                    <TextInput
+                      style={styles.input}
+                      placeholder="Ex: Moussa, Fatou, Ibrahima..."
+                      placeholderTextColor={NUVIO_TOKENS.textMuted}
+                      value={prenom}
+                      onChangeText={setPrenom}
+                    />
+                  </View>
+
+                  <Pressable
+                    focusable={true}
+                    accessible={true}
+                    onFocus={() => setFocusedActionBtn('submit')}
+                    onBlur={() => setFocusedActionBtn((p) => (p === 'submit' ? null : p))}
+                    style={({ pressed }) => [
+                      styles.primaryBtn,
+                      { backgroundColor: theme.accent },
+                      isLoading && styles.btnDisabled,
+                      focusedActionBtn === 'submit' && {
+                        borderWidth: 2,
+                        borderColor: theme.focusRing,
+                      },
+                      pressed && { opacity: 0.85 },
+                    ]}
+                    onPress={handleAuth}
+                    disabled={isLoading}
+                  >
+                    {isLoading ? (
+                      <ActivityIndicator color={theme.onAccent} size="small" />
+                    ) : (
+                      <>
+                        <Ionicons name="checkmark-circle-outline" size={18} color={theme.onAccent} />
+                        <Text style={[styles.primaryBtnText, { color: theme.onAccent }]}>
+                          Activer mon Accès Gratuit
+                        </Text>
+                      </>
+                    )}
+                  </Pressable>
+                </View>
+
+                {renderNuvioAppearance()}
+
+                <Text style={styles.helperFooter}>
+                  Si vous avez déjà un compte avec ce numéro, votre abonnement sera automatiquement restauré sur cet appareil.
                 </Text>
               </View>
-
-              <View style={styles.formGroup}>
-                <Text style={styles.label}>Numéro de Téléphone (WhatsApp / Mobile)</Text>
-                <View style={styles.inputWrap}>
-                  <Ionicons name="call-outline" size={18} color="#64748b" style={styles.inputIcon} />
-                  <TextInput
-                    style={styles.input}
-                    placeholder="Ex: 77 123 45 67 ou +221..."
-                    placeholderTextColor="#64748b"
-                    keyboardType="phone-pad"
-                    value={phone}
-                    onChangeText={setPhone}
-                    autoFocus
-                  />
-                </View>
-
-                <Text style={styles.label}>Votre Prénom</Text>
-                <View style={styles.inputWrap}>
-                  <Ionicons name="person-outline" size={18} color="#64748b" style={styles.inputIcon} />
-                  <TextInput
-                    style={styles.input}
-                    placeholder="Ex: Moussa, Fatou, Ibrahima..."
-                    placeholderTextColor="#64748b"
-                    value={prenom}
-                    onChangeText={setPrenom}
-                  />
-                </View>
-
-                <Pressable
-                  focusable={true}
-                  accessible={true}
-                  onFocus={() => setFocusedActionBtn('submit')}
-                  onBlur={() => setFocusedActionBtn((p) => (p === 'submit' ? null : p))}
-                  style={({ pressed }) => [
-                    styles.primaryBtn,
-                    isLoading && styles.btnDisabled,
-                    focusedActionBtn === 'submit' && styles.actionBtnFocused,
-                    pressed && { opacity: 0.85 }
-                  ]}
-                  onPress={handleAuth}
-                  disabled={isLoading}
-                >
-                  {isLoading ? (
-                    <ActivityIndicator color="#fff" size="small" />
-                  ) : (
-                    <>
-                      <Ionicons name="checkmark-circle-outline" size={18} color="#fff" />
-                      <Text style={styles.primaryBtnText}>Activer mon Accès Gratuit</Text>
-                    </>
-                  )}
-                </Pressable>
-              </View>
-
-              <Text style={styles.helperFooter}>
-                Si vous avez déjà un compte avec ce numéro, votre abonnement sera automatiquement restauré sur cet appareil.
-              </Text>
-            </View>
+            </ScrollView>
           )}
 
           {/* POPUP PLEIN ÉCRAN QR CODE DIRECT SANS AUCUN SCROLL SUR TV ET MOBILE */}
           {tvQrPlan && (
-            <View style={styles.tvQrModalOverlay}>
-              <View style={styles.tvQrModalCard}>
+            <View style={[styles.tvQrModalOverlay, { backgroundColor: NUVIO_TOKENS.scrimStrong }]}>
+              <View
+                style={[
+                  styles.tvQrModalCard,
+                  {
+                    backgroundColor: theme.surface,
+                    borderColor: NUVIO_TOKENS.borderStrong,
+                  },
+                ]}
+              >
+                <NuvioCardDepth radius={NUVIO_TOKENS.radius.dialog} />
                 <View style={styles.tvQrHeaderRow}>
-                  <Ionicons name="qr-code" size={24} color="#38bdf8" />
+                  <Ionicons name="qr-code" size={24} color={NUVIO_TOKENS.info} />
                   <Text style={styles.tvQrTitle}>Paiement Direct Wave</Text>
                 </View>
                 <Text style={styles.tvQrPlan}>{tvQrPlan.label}</Text>
@@ -489,8 +736,12 @@ export function AccountModal({
                   onBlur={() => setFocusedActionBtn((p) => (p === 'qrClose' ? null : p))}
                   style={({ pressed }) => [
                     styles.tvQrCloseBtn,
-                    focusedActionBtn === 'qrClose' && styles.tvQrCloseBtnFocused,
-                    pressed && { opacity: 0.8 }
+                    { backgroundColor: theme.surfaceCard, borderColor: NUVIO_TOKENS.borderDefault },
+                    focusedActionBtn === 'qrClose' && {
+                      borderColor: theme.focusRing,
+                      backgroundColor: theme.focusBackground,
+                    },
+                    pressed && { opacity: 0.8 },
                   ]}
                   onPress={() => setTvQrPlan(null)}
                 >
@@ -508,52 +759,61 @@ export function AccountModal({
 const styles = StyleSheet.create({
   backdrop: {
     flex: 1,
-    backgroundColor: 'rgba(0, 0, 0, 0.85)',
+    backgroundColor: NUVIO_TOKENS.scrimStrong,
     alignItems: 'center',
     justifyContent: 'center',
     padding: 16,
   },
   modalBox: {
     width: '100%',
-    maxWidth: 420,
-    backgroundColor: '#0c0f17',
-    borderRadius: 20,
+    maxWidth: 460,
+    backgroundColor: '#1A1A1A',
+    borderRadius: NUVIO_TOKENS.radius.dialog,
     borderWidth: 1,
-    borderColor: 'rgba(255, 255, 255, 0.12)',
+    borderColor: NUVIO_TOKENS.borderDefault,
     overflow: 'hidden',
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 16 },
-    shadowOpacity: 0.6,
-    shadowRadius: 24,
-    elevation: 16,
+    elevation: 0,
   },
   header: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    paddingHorizontal: 18,
-    paddingVertical: 14,
+    paddingHorizontal: 20,
+    paddingVertical: 15,
     borderBottomWidth: 1,
-    borderBottomColor: 'rgba(255, 255, 255, 0.08)',
+    borderBottomColor: NUVIO_TOKENS.borderSubtle,
   },
   headerTitleWrap: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 8,
+    gap: 10,
+  },
+  headerBadgeIcon: {
+    width: 32,
+    height: 32,
+    borderRadius: 10,
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   headerTitle: {
-    color: '#ffffff',
-    fontSize: 15,
-    fontWeight: '800',
+    color: NUVIO_TOKENS.textPrimary,
+    fontSize: 16,
+    fontWeight: '600',
   },
   closeBtn: {
-    padding: 4,
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   body: {
-    padding: 18,
+    padding: 20,
   },
   modalScroll: {
-    maxHeight: 520,
+    maxHeight: 560,
   },
   profileRow: {
     flexDirection: 'row',
@@ -562,62 +822,44 @@ const styles = StyleSheet.create({
     marginVertical: 10,
   },
   avatarCircle: {
-    width: 60,
-    height: 60,
-    borderRadius: 30,
-    backgroundColor: '#e50914',
+    width: 56,
+    height: 56,
+    borderRadius: 28,
     alignItems: 'center',
     justifyContent: 'center',
-    shadowColor: '#e50914',
-    shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.4,
-    shadowRadius: 8,
-    elevation: 6,
   },
   avatarText: {
-    color: '#ffffff',
-    fontSize: 26,
-    fontWeight: '900',
+    fontSize: 24,
+    fontWeight: '700',
   },
   profileInfo: {
     flex: 1,
     justifyContent: 'center',
   },
   countdownText: {
-    color: '#38bdf8',
-    fontSize: 11.5,
-    fontWeight: '700',
+    fontSize: 12,
+    fontWeight: '600',
     marginTop: 2,
   },
-  countdownTextExpired: {
-    color: '#f87171',
-  },
   renewalPlansBox: {
-    backgroundColor: 'rgba(56, 189, 248, 0.06)',
     borderWidth: 1,
-    borderColor: 'rgba(56, 189, 248, 0.2)',
-    borderRadius: 14,
-    padding: 12,
+    borderRadius: NUVIO_TOKENS.radius.card,
+    padding: 16,
     marginBottom: 12,
+    overflow: 'hidden',
   },
   plansContainer: {
     gap: 8,
-    marginTop: 8,
+    marginTop: 10,
   },
   planCard: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    backgroundColor: '#111625',
     borderWidth: 1,
-    borderColor: 'rgba(255, 255, 255, 0.1)',
-    borderRadius: 10,
-    paddingVertical: 10,
-    paddingHorizontal: 12,
-  },
-  planCardPopular: {
-    borderColor: 'rgba(56, 189, 248, 0.45)',
-    backgroundColor: 'rgba(56, 189, 248, 0.1)',
+    borderRadius: NUVIO_TOKENS.radius.button,
+    paddingVertical: 11,
+    paddingHorizontal: 14,
   },
   planInfo: {
     flexDirection: 'row',
@@ -630,48 +872,43 @@ const styles = StyleSheet.create({
     gap: 6,
   },
   planDuration: {
-    color: '#ffffff',
-    fontSize: 13,
-    fontWeight: '800',
+    color: NUVIO_TOKENS.textPrimary,
+    fontSize: 14,
+    fontWeight: '600',
   },
   planPrice: {
-    color: '#38bdf8',
-    fontSize: 13,
+    fontSize: 13.5,
     fontWeight: '700',
   },
   savingsPill: {
-    backgroundColor: 'rgba(34, 197, 94, 0.2)',
+    backgroundColor: 'rgba(102, 187, 106, 0.16)',
     borderWidth: 1,
-    borderColor: 'rgba(34, 197, 94, 0.4)',
-    paddingHorizontal: 6,
-    paddingVertical: 1,
-    borderRadius: 6,
+    borderColor: 'rgba(102, 187, 106, 0.35)',
+    paddingHorizontal: 7,
+    paddingVertical: 2,
+    borderRadius: NUVIO_TOKENS.radius.pill,
   },
   savingsText: {
-    color: '#22c55e',
-    fontSize: 9.5,
-    fontWeight: '800',
+    color: NUVIO_TOKENS.success,
+    fontSize: 10,
+    fontWeight: '700',
   },
   planWaveBadge: {
-    backgroundColor: '#0284c7',
-    paddingHorizontal: 10,
-    paddingVertical: 5,
-    borderRadius: 6,
-  },
-  planWaveBadgePopular: {
-    backgroundColor: '#0284c7',
+    paddingHorizontal: 11,
+    paddingVertical: 6,
+    borderRadius: NUVIO_TOKENS.radius.pill,
   },
   planWaveText: {
-    color: '#ffffff',
+    color: NUVIO_TOKENS.textPrimary,
     fontSize: 11,
-    fontWeight: '800',
+    fontWeight: '700',
   },
   passCard: {
-    borderRadius: 16,
-    padding: 16,
+    borderRadius: NUVIO_TOKENS.radius.card,
+    padding: 18,
     borderWidth: 1,
-    borderColor: 'rgba(229, 9, 20, 0.4)',
     marginBottom: 12,
+    overflow: 'hidden',
   },
   passHeader: {
     flexDirection: 'row',
@@ -685,110 +922,98 @@ const styles = StyleSheet.create({
     gap: 5,
   },
   passLabel: {
-    color: '#e50914',
-    fontSize: 10,
-    fontWeight: '900',
+    fontSize: 10.5,
+    fontWeight: '700',
     letterSpacing: 0.8,
   },
   statusBadge: {
-    backgroundColor: 'rgba(34, 197, 94, 0.18)',
+    backgroundColor: 'rgba(102, 187, 106, 0.16)',
     borderWidth: 1,
-    borderColor: 'rgba(34, 197, 94, 0.35)',
-    paddingHorizontal: 8,
-    paddingVertical: 2,
-    borderRadius: 10,
+    borderColor: 'rgba(102, 187, 106, 0.35)',
+    paddingHorizontal: 9,
+    paddingVertical: 3,
+    borderRadius: NUVIO_TOKENS.radius.pill,
   },
   statusSuspended: {
-    backgroundColor: 'rgba(239, 68, 68, 0.18)',
-    borderColor: 'rgba(239, 68, 68, 0.4)',
+    backgroundColor: 'rgba(227, 106, 138, 0.16)',
+    borderColor: 'rgba(227, 106, 138, 0.4)',
   },
   statusText: {
-    color: '#22c55e',
-    fontSize: 10,
-    fontWeight: '800',
+    color: NUVIO_TOKENS.success,
+    fontSize: 10.5,
+    fontWeight: '700',
   },
   statusTextSuspended: {
-    color: '#f87171',
+    color: NUVIO_TOKENS.danger,
   },
   passName: {
-    color: '#ffffff',
+    color: NUVIO_TOKENS.textPrimary,
     fontSize: 20,
-    fontWeight: '900',
-    marginBottom: 10,
-    letterSpacing: -0.3,
+    fontWeight: '700',
+    marginBottom: 2,
+    letterSpacing: -0.4,
   },
   passFooter: {
     flexDirection: 'row',
     alignItems: 'flex-end',
     justifyContent: 'space-between',
+    marginTop: 4,
   },
   idLabel: {
-    color: '#94a3b8',
-    fontSize: 9.5,
-    fontWeight: '700',
-    letterSpacing: 0.4,
+    color: NUVIO_TOKENS.textMuted,
+    fontSize: 10,
+    fontWeight: '600',
+    letterSpacing: 0.6,
   },
   idValue: {
-    color: '#ffffff',
+    color: NUVIO_TOKENS.textPrimary,
     fontSize: 17,
-    fontWeight: '900',
-    fontFamily: 'monospace',
-    letterSpacing: 0.5,
+    fontWeight: '700',
+    letterSpacing: 0.4,
     marginTop: 2,
   },
   copyPill: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 4,
-    backgroundColor: 'rgba(255, 255, 255, 0.1)',
+    gap: 5,
     borderWidth: 1,
-    borderColor: 'rgba(255, 255, 255, 0.15)',
-    paddingHorizontal: 8,
-    paddingVertical: 4,
-    borderRadius: 6,
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: NUVIO_TOKENS.radius.pill,
   },
   copyPillText: {
-    color: '#ffffff',
-    fontSize: 10,
-    fontWeight: '700',
+    color: NUVIO_TOKENS.textPrimary,
+    fontSize: 11,
+    fontWeight: '600',
   },
   deviceRow: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 5,
-    marginTop: 10,
-    paddingTop: 8,
+    marginTop: 12,
+    paddingTop: 10,
     borderTopWidth: 1,
-    borderTopColor: 'rgba(255, 255, 255, 0.08)',
   },
   deviceText: {
-    color: '#94a3b8',
-    fontSize: 10.5,
+    color: NUVIO_TOKENS.textMuted,
+    fontSize: 11.5,
   },
   ruleNotice: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
-    backgroundColor: 'rgba(34, 197, 94, 0.08)',
+    backgroundColor: 'rgba(102, 187, 106, 0.08)',
     borderWidth: 1,
-    borderColor: 'rgba(34, 197, 94, 0.25)',
-    borderRadius: 10,
-    padding: 10,
+    borderColor: 'rgba(102, 187, 106, 0.25)',
+    borderRadius: NUVIO_TOKENS.radius.button,
+    padding: 12,
     marginBottom: 12,
   },
   ruleNoticeText: {
     flex: 1,
-    color: '#cbd5e1',
-    fontSize: 11,
-    lineHeight: 15,
-  },
-  paymentBox: {
-    backgroundColor: 'rgba(56, 189, 248, 0.08)',
-    borderWidth: 1,
-    borderColor: 'rgba(56, 189, 248, 0.25)',
-    borderRadius: 12,
-    padding: 12,
-    marginBottom: 12,
+    color: NUVIO_TOKENS.textSecondary,
+    fontSize: 12,
+    lineHeight: 17,
   },
   paymentHeader: {
     flexDirection: 'row',
@@ -797,244 +1022,197 @@ const styles = StyleSheet.create({
     marginBottom: 4,
   },
   paymentTitle: {
-    color: '#38bdf8',
-    fontSize: 12.5,
-    fontWeight: '800',
+    color: NUVIO_TOKENS.info,
+    fontSize: 13.5,
+    fontWeight: '600',
   },
   paymentDesc: {
-    color: '#94a3b8',
-    fontSize: 11,
-    lineHeight: 15,
-    marginBottom: 8,
+    color: NUVIO_TOKENS.textMuted,
+    fontSize: 12,
+    lineHeight: 17,
+    marginBottom: 6,
   },
-  waveBtn: {
+  // ─── Sélecteur Thème Nuvio ───
+  appearanceBox: {
+    borderWidth: 1,
+    borderRadius: NUVIO_TOKENS.radius.card,
+    padding: 14,
+    marginBottom: 12,
+    overflow: 'hidden',
+  },
+  appearanceHeader: {
     flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'center',
-    gap: 6,
-    height: 38,
-    borderRadius: 10,
-    backgroundColor: '#0284c7',
+    justifyContent: 'space-between',
+    marginBottom: 10,
+    gap: 8,
   },
-  waveBtnText: {
-    color: '#ffffff',
+  appearanceTitleWrap: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  appearanceTitle: {
+    color: NUVIO_TOKENS.textSecondary,
+    fontSize: 11.5,
+    fontWeight: '600',
+    letterSpacing: 0.7,
+  },
+  amoledPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    borderWidth: 1,
+    borderRadius: NUVIO_TOKENS.radius.pill,
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+  },
+  amoledPillText: {
+    fontSize: 10.5,
     fontWeight: '700',
+  },
+  themeSwatchesRow: {
+    flexDirection: 'row',
+    gap: 8,
+    paddingVertical: 2,
+  },
+  themeChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    borderWidth: 1,
+    borderRadius: NUVIO_TOKENS.radius.pill,
+    paddingHorizontal: 11,
+    paddingVertical: 7,
+  },
+  themeDot: {
+    width: 10,
+    height: 10,
+    borderRadius: 5,
+  },
+  themeChipText: {
     fontSize: 12,
+    fontWeight: '600',
   },
   whatsappBtn: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
     gap: 8,
-    height: 42,
-    borderRadius: 10,
+    height: 48,
+    borderRadius: NUVIO_TOKENS.radius.button,
     borderWidth: 1,
-    borderColor: 'rgba(37, 211, 102, 0.35)',
-    backgroundColor: 'rgba(37, 211, 102, 0.1)',
-    marginBottom: 8,
+    borderColor: 'rgba(102, 187, 106, 0.35)',
+    backgroundColor: 'rgba(102, 187, 106, 0.10)',
+    marginBottom: 10,
   },
   whatsappText: {
-    color: '#25d366',
-    fontWeight: '700',
-    fontSize: 12.5,
+    color: NUVIO_TOKENS.success,
+    fontWeight: '600',
+    fontSize: 13.5,
   },
   logoutBtn: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
     gap: 6,
-    height: 38,
-    borderRadius: 10,
+    height: 46,
+    borderRadius: NUVIO_TOKENS.radius.button,
     borderWidth: 1,
-    borderColor: 'rgba(239, 68, 68, 0.25)',
-    backgroundColor: 'rgba(239, 68, 68, 0.05)',
+    borderColor: 'rgba(227, 106, 138, 0.32)',
+    backgroundColor: 'rgba(227, 106, 138, 0.08)',
   },
   logoutText: {
-    color: '#f87171',
-    fontSize: 12,
+    color: NUVIO_TOKENS.danger,
+    fontSize: 13,
     fontWeight: '600',
   },
   noticeBox: {
-    backgroundColor: 'rgba(229, 9, 20, 0.1)',
     borderWidth: 1,
-    borderColor: 'rgba(229, 9, 20, 0.3)',
-    borderRadius: 12,
-    padding: 12,
+    borderRadius: NUVIO_TOKENS.radius.card,
+    padding: 14,
     marginBottom: 16,
   },
   noticeTitle: {
-    color: '#e50914',
-    fontSize: 13,
-    fontWeight: '800',
-    marginBottom: 2,
+    fontSize: 14,
+    fontWeight: '700',
+    marginBottom: 3,
   },
   noticeText: {
-    color: '#cbd5e1',
-    fontSize: 11.5,
-    lineHeight: 16,
+    color: NUVIO_TOKENS.textSecondary,
+    fontSize: 12.5,
+    lineHeight: 18,
   },
   formGroup: {
-    marginBottom: 10,
+    marginBottom: 14,
   },
   label: {
-    color: '#94a3b8',
-    fontSize: 11.5,
+    color: NUVIO_TOKENS.textSecondary,
+    fontSize: 12,
     fontWeight: '600',
     marginBottom: 6,
   },
   inputWrap: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: '#111522',
     borderWidth: 1,
-    borderColor: 'rgba(255, 255, 255, 0.12)',
-    borderRadius: 10,
-    height: 42,
-    paddingHorizontal: 12,
+    borderRadius: NUVIO_TOKENS.radius.button,
+    height: 48,
+    paddingHorizontal: 14,
     marginBottom: 12,
   },
   inputIcon: {
-    marginRight: 8,
+    marginRight: 10,
   },
   input: {
     flex: 1,
-    color: '#ffffff',
-    fontSize: 13.5,
+    color: NUVIO_TOKENS.textPrimary,
+    fontSize: 14.5,
     paddingVertical: 0,
   },
   primaryBtn: {
     flexDirection: 'row',
-    height: 44,
-    backgroundColor: '#e50914',
-    borderRadius: 10,
+    height: 52,
+    borderRadius: NUVIO_TOKENS.radius.button,
     alignItems: 'center',
     justifyContent: 'center',
-    gap: 6,
+    gap: 8,
     marginTop: 4,
   },
   btnDisabled: {
     opacity: 0.6,
   },
   primaryBtnText: {
-    color: '#ffffff',
-    fontWeight: '800',
-    fontSize: 13.5,
+    fontWeight: '600',
+    fontSize: 15,
   },
   helperFooter: {
-    color: '#64748b',
-    fontSize: 10.5,
-    textAlign: 'center',
-    lineHeight: 14,
-    marginTop: 6,
-  },
-  // ─── TV QR Code ───
-  tvQrBox: {
-    marginTop: 16,
-    backgroundColor: '#0f172a',
-    borderRadius: 14,
-    borderWidth: 1.5,
-    borderColor: '#38bdf8',
-    padding: 20,
-    alignItems: 'center',
-  },
-  tvQrTitle: {
-    color: '#38bdf8',
-    fontSize: 15,
-    fontWeight: '700',
-    marginBottom: 4,
-    textAlign: 'center',
-  },
-  tvQrPlan: {
-    color: '#ffffff',
-    fontSize: 13,
-    fontWeight: '600',
-    marginBottom: 14,
-    textAlign: 'center',
-    opacity: 0.85,
-  },
-  tvQrImage: {
-    width: 220,
-    height: 220,
-    borderRadius: 10,
-    backgroundColor: '#ffffff',
-  },
-  tvQrInstruction: {
-    color: '#94a3b8',
+    color: NUVIO_TOKENS.textMuted,
     fontSize: 11.5,
     textAlign: 'center',
-    marginTop: 14,
     lineHeight: 16,
-    maxWidth: 280,
+    marginTop: 4,
   },
-  tvQrClose: {
-    marginTop: 14,
-    paddingHorizontal: 24,
-    paddingVertical: 8,
-    borderRadius: 20,
-    backgroundColor: '#1e293b',
-    borderWidth: 1,
-    borderColor: '#334155',
-  },
-  tvQrCloseText: {
-    color: '#94a3b8',
-    fontSize: 12,
-    fontWeight: '600',
-  },
-  // ── Focus & Overlay QR Code ──
-  planCardFocused: {
-    borderColor: '#38bdf8',
-    borderWidth: 2.5,
-    backgroundColor: '#13283c',
-    transform: [{ scale: 1.04 }],
-    shadowColor: '#38bdf8',
-    shadowOpacity: 0.9,
-    shadowRadius: 10,
-    elevation: 8,
-  },
-  planWaveBadgeFocused: {
-    backgroundColor: '#38bdf8',
-  },
-  closeBtnFocused: {
-    borderColor: '#38bdf8',
-    borderWidth: 2,
-    borderRadius: 14,
-    backgroundColor: 'rgba(56, 189, 248, 0.2)',
-  },
-  actionBtnFocused: {
-    borderColor: '#38bdf8',
-    borderWidth: 2.5,
-    backgroundColor: '#13283c',
-    transform: [{ scale: 1.03 }],
-    shadowColor: '#38bdf8',
-    shadowOpacity: 0.8,
-    shadowRadius: 8,
-    elevation: 6,
-  },
+  // ─── TV QR Code ───
   tvQrModalOverlay: {
     position: 'absolute',
     top: 0,
     left: 0,
     right: 0,
     bottom: 0,
-    backgroundColor: 'rgba(7, 9, 14, 0.96)',
     alignItems: 'center',
     justifyContent: 'center',
     padding: 16,
     zIndex: 100,
   },
   tvQrModalCard: {
-    backgroundColor: '#0f172a',
-    borderRadius: 20,
-    borderWidth: 2,
-    borderColor: '#38bdf8',
+    borderRadius: NUVIO_TOKENS.radius.dialog,
+    borderWidth: 1,
     padding: 22,
     alignItems: 'center',
     maxWidth: 380,
     width: '100%',
-    shadowColor: '#38bdf8',
-    shadowOpacity: 0.8,
-    shadowRadius: 20,
-    elevation: 16,
+    overflow: 'hidden',
   },
   tvQrHeaderRow: {
     flexDirection: 'row',
@@ -1042,135 +1220,49 @@ const styles = StyleSheet.create({
     gap: 8,
     marginBottom: 4,
   },
+  tvQrTitle: {
+    color: NUVIO_TOKENS.info,
+    fontSize: 16,
+    fontWeight: '600',
+    textAlign: 'center',
+  },
+  tvQrPlan: {
+    color: NUVIO_TOKENS.textPrimary,
+    fontSize: 13.5,
+    fontWeight: '600',
+    marginBottom: 14,
+    textAlign: 'center',
+    opacity: 0.9,
+  },
   tvQrImageWrap: {
     padding: 10,
-    backgroundColor: '#ffffff',
-    borderRadius: 14,
+    backgroundColor: '#FFFFFF',
+    borderRadius: NUVIO_TOKENS.radius.button,
     marginBottom: 12,
+  },
+  tvQrImage: {
+    width: 210,
+    height: 210,
+    borderRadius: 10,
+    backgroundColor: '#FFFFFF',
+  },
+  tvQrInstruction: {
+    color: NUVIO_TOKENS.textSecondary,
+    fontSize: 12,
+    textAlign: 'center',
+    lineHeight: 17,
+    maxWidth: 280,
   },
   tvQrCloseBtn: {
     marginTop: 16,
     paddingHorizontal: 28,
-    paddingVertical: 10,
-    borderRadius: 25,
-    backgroundColor: '#1e293b',
+    paddingVertical: 11,
+    borderRadius: NUVIO_TOKENS.radius.pill,
     borderWidth: 1.5,
-    borderColor: '#334155',
-  },
-  tvQrCloseBtnFocused: {
-    borderColor: '#38bdf8',
-    borderWidth: 2.5,
-    backgroundColor: '#0284c7',
-    transform: [{ scale: 1.05 }],
-    shadowColor: '#38bdf8',
-    shadowOpacity: 0.9,
-    shadowRadius: 10,
-    elevation: 8,
   },
   tvQrCloseBtnText: {
-    color: '#ffffff',
+    color: NUVIO_TOKENS.textPrimary,
     fontSize: 13,
-    fontWeight: '700',
-  },
-  // ─── Déclaration de paiement Wave ───
-  claimBox: {
-    backgroundColor: '#0c1322',
-    borderWidth: 1.5,
-    borderColor: 'rgba(56, 189, 248, 0.35)',
-    borderRadius: 14,
-    padding: 14,
-    marginBottom: 16,
-  },
-  claimHeaderRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 7,
-    marginBottom: 4,
-  },
-  claimTitle: {
-    color: '#38bdf8',
-    fontSize: 13,
-    fontWeight: '800',
-  },
-  claimSubtitle: {
-    color: '#94a3b8',
-    fontSize: 11,
-    lineHeight: 15,
-    marginBottom: 10,
-  },
-  claimPlanRow: {
-    flexDirection: 'row',
-    gap: 6,
-    marginBottom: 10,
-  },
-  claimPlanPill: {
-    flex: 1,
-    paddingVertical: 6,
-    paddingHorizontal: 4,
-    borderRadius: 8,
-    backgroundColor: '#161f36',
-    borderWidth: 1,
-    borderColor: 'rgba(255, 255, 255, 0.1)',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  claimPlanPillActive: {
-    borderColor: '#38bdf8',
-    backgroundColor: 'rgba(56, 189, 248, 0.18)',
-  },
-  claimPlanText: {
-    color: '#94a3b8',
-    fontSize: 10,
     fontWeight: '600',
-  },
-  claimPlanTextActive: {
-    color: '#ffffff',
-    fontWeight: '800',
-  },
-  claimInputLabel: {
-    color: '#cbd5e1',
-    fontSize: 11,
-    fontWeight: '600',
-    marginBottom: 4,
-  },
-  claimInputWrap: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: '#161f36',
-    borderWidth: 1,
-    borderColor: 'rgba(255, 255, 255, 0.12)',
-    borderRadius: 8,
-    height: 38,
-    paddingHorizontal: 10,
-    marginBottom: 10,
-  },
-  claimInput: {
-    flex: 1,
-    color: '#ffffff',
-    fontSize: 12.5,
-    paddingVertical: 0,
-  },
-  claimSubmitBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 6,
-    backgroundColor: '#0284c7',
-    borderRadius: 10,
-    height: 40,
-    marginTop: 4,
-  },
-  claimSubmitBtnText: {
-    color: '#ffffff',
-    fontWeight: '800',
-    fontSize: 13,
-  },
-  claimStatusText: {
-    color: '#22c55e',
-    fontSize: 11.5,
-    fontWeight: '700',
-    textAlign: 'center',
-    marginTop: 8,
-    lineHeight: 16,
   },
 });

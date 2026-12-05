@@ -27,6 +27,7 @@ import {
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { StatusBar } from 'expo-status-bar';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import { LinearGradient } from 'expo-linear-gradient';
 import { Image } from 'expo-image';
 import { Ionicons } from '@expo/vector-icons';
 
@@ -41,6 +42,8 @@ import { VodItem } from '../data/vod';
 import { MatchesService, MatchItem } from '../services/matches';
 import { StorageService } from '../services/storage';
 import { FirebaseService, Subscriber, AdminMessage } from '../services/firebase';
+import { NUVIO_TOKENS, useNuvioTheme } from '../constants/nuvioTheme';
+import { NuvioCardDepth, NuvioFloatingNavBar } from '../components/NuvioEffects';
 
 interface CategoryPillProps {
   cat: { key: string; label: string; icon: string };
@@ -50,6 +53,7 @@ interface CategoryPillProps {
 
 function CategoryPillItem({ cat, isSelected, onSelect }: CategoryPillProps) {
   const [isFocused, setIsFocused] = useState(false);
+  const { theme } = useNuvioTheme();
   return (
     <Pressable
       focusable={true}
@@ -58,8 +62,19 @@ function CategoryPillItem({ cat, isSelected, onSelect }: CategoryPillProps) {
       onBlur={() => setIsFocused(false)}
       style={({ pressed }) => [
         styles.categoryPill,
-        isSelected && styles.categoryPillActive,
-        isFocused && styles.categoryPillFocused,
+        {
+          backgroundColor: theme.surface,
+          borderColor: NUVIO_TOKENS.borderDefault,
+        },
+        isSelected && {
+          backgroundColor: theme.accent,
+          borderColor: theme.accent,
+        },
+        isFocused && {
+          borderColor: theme.focusRing,
+          borderWidth: 2,
+          backgroundColor: theme.focusBackground,
+        },
         pressed && styles.categoryPillPressed
       ]}
       onPress={onSelect}
@@ -67,10 +82,23 @@ function CategoryPillItem({ cat, isSelected, onSelect }: CategoryPillProps) {
       <Ionicons
         name={cat.icon as any}
         size={13}
-        color={isFocused ? '#ffffff' : isSelected ? '#ffffff' : '#94a3b8'}
+        color={
+          isFocused
+            ? NUVIO_TOKENS.textPrimary
+            : isSelected
+            ? theme.onAccent
+            : NUVIO_TOKENS.textMuted
+        }
         style={styles.catIcon}
       />
-      <Text style={[styles.catText, isSelected && styles.catTextActive, isFocused && styles.catTextFocused]}>
+      <Text
+        style={[
+          styles.catText,
+          { color: isSelected ? theme.onAccent : NUVIO_TOKENS.textSecondary },
+          isSelected && styles.catTextActive,
+          isFocused && { color: NUVIO_TOKENS.textPrimary },
+        ]}
+      >
         {cat.label}
       </Text>
     </Pressable>
@@ -85,6 +113,7 @@ interface RecentWatchedItemProps {
 
 function RecentWatchedItem({ channel, hasTVPreferredFocus, onPress }: RecentWatchedItemProps) {
   const [isFocused, setIsFocused] = useState(false);
+  const { theme } = useNuvioTheme();
   return (
     <Pressable
       focusable={true}
@@ -94,12 +123,27 @@ function RecentWatchedItem({ channel, hasTVPreferredFocus, onPress }: RecentWatc
       onBlur={() => setIsFocused(false)}
       style={({ pressed }) => [
         styles.recentCard,
-        isFocused && styles.recentCardFocused,
+        {
+          backgroundColor: theme.surfaceCard,
+          borderColor: NUVIO_TOKENS.borderDefault,
+        },
+        isFocused && {
+          borderColor: theme.focusRing,
+          borderWidth: 2,
+          backgroundColor: theme.focusBackground,
+        },
         pressed && styles.recentCardPressed
       ]}
       onPress={onPress}
     >
-      <View style={[styles.recentLogoWrap, isFocused && styles.recentLogoWrapFocused]}>
+      <NuvioCardDepth radius={NUVIO_TOKENS.radius.compactCard} />
+      <View
+        style={[
+          styles.recentLogoWrap,
+          { backgroundColor: theme.surface },
+          isFocused && { backgroundColor: theme.focusBackground },
+        ]}
+      >
         {channel.logo && channel.logo.startsWith('http') ? (
           <Image
             source={{ uri: channel.logo }}
@@ -108,10 +152,20 @@ function RecentWatchedItem({ channel, hasTVPreferredFocus, onPress }: RecentWatc
             transition={200}
           />
         ) : (
-          <Ionicons name="tv-outline" size={18} color={isFocused ? '#38bdf8' : '#e50914'} />
+          <Ionicons
+            name="tv-outline"
+            size={18}
+            color={isFocused ? NUVIO_TOKENS.textPrimary : theme.accent}
+          />
         )}
       </View>
-      <Text style={[styles.recentName, isFocused && styles.recentNameFocused]} numberOfLines={1}>
+      <Text
+        style={[
+          styles.recentName,
+          isFocused && { color: NUVIO_TOKENS.textPrimary, fontWeight: '700' },
+        ]}
+        numberOfLines={1}
+      >
         {channel.name}
       </Text>
     </Pressable>
@@ -126,6 +180,7 @@ function ZappingPillItem({
   onSelect: () => void;
 }) {
   const [isFocused, setIsFocused] = useState(false);
+  const { theme } = useNuvioTheme();
   return (
     <Pressable
       focusable={true}
@@ -135,12 +190,30 @@ function ZappingPillItem({
       onPress={onSelect}
       style={({ pressed }) => [
         styles.zappingPill,
-        isFocused && styles.zappingPillFocused,
+        {
+          backgroundColor: theme.surfaceCard,
+          borderColor: NUVIO_TOKENS.borderDefault,
+        },
+        isFocused && {
+          borderColor: theme.focusRing,
+          borderWidth: 2,
+          backgroundColor: theme.focusBackground,
+        },
         pressed && { opacity: 0.8 }
       ]}
     >
-      <Ionicons name="play" size={10} color={isFocused ? '#38bdf8' : '#e50914'} />
-      <Text style={[styles.zappingPillText, isFocused && styles.zappingPillTextFocused]} numberOfLines={1}>
+      <Ionicons
+        name="play"
+        size={10}
+        color={isFocused ? NUVIO_TOKENS.textPrimary : theme.accent}
+      />
+      <Text
+        style={[
+          styles.zappingPillText,
+          isFocused && { color: NUVIO_TOKENS.textPrimary, fontWeight: '700' },
+        ]}
+        numberOfLines={1}
+      >
         {channel.name}
       </Text>
     </Pressable>
@@ -169,12 +242,12 @@ class PlayerErrorBoundary extends React.Component<
   render() {
     if (this.state.hasError) {
       return (
-        <View style={{ width: '100%', height: 220, backgroundColor: '#090b10', alignItems: 'center', justifyContent: 'center', padding: 20 }}>
-          <Ionicons name="alert-circle" size={32} color="#e50914" />
-          <Text style={{ color: '#fff', fontWeight: '800', fontSize: 14, marginTop: 8, textAlign: 'center' }}>
+        <View style={{ width: '100%', height: 220, backgroundColor: '#0D0D0D', alignItems: 'center', justifyContent: 'center', padding: 20, borderBottomWidth: 1, borderBottomColor: NUVIO_TOKENS.borderDefault }}>
+          <Ionicons name="alert-circle" size={32} color={NUVIO_TOKENS.danger} />
+          <Text style={{ color: NUVIO_TOKENS.textPrimary, fontWeight: '600', fontSize: 15, marginTop: 8, textAlign: 'center' }}>
             Impossible d'ouvrir ce lecteur sur cet appareil
           </Text>
-          <Text style={{ color: '#94a3b8', fontSize: 11.5, marginTop: 4, textAlign: 'center' }}>
+          <Text style={{ color: NUVIO_TOKENS.textMuted, fontSize: 12, marginTop: 4, textAlign: 'center' }}>
             {this.state.errorMsg}
           </Text>
           <TouchableOpacity
@@ -182,9 +255,9 @@ class PlayerErrorBoundary extends React.Component<
               this.setState({ hasError: false, errorMsg: '' });
               this.props.onClose();
             }}
-            style={{ marginTop: 14, backgroundColor: '#e50914', paddingHorizontal: 18, paddingVertical: 8, borderRadius: 8 }}
+            style={{ marginTop: 14, backgroundColor: '#F5F5F5', paddingHorizontal: 20, paddingVertical: 10, borderRadius: NUVIO_TOKENS.radius.button }}
           >
-            <Text style={{ color: '#fff', fontWeight: '700', fontSize: 12 }}>Fermer</Text>
+            <Text style={{ color: NUVIO_TOKENS.textInverse, fontWeight: '600', fontSize: 13 }}>Fermer</Text>
           </TouchableOpacity>
         </View>
       );
@@ -196,6 +269,7 @@ class PlayerErrorBoundary extends React.Component<
 export default function NativeBokkApp() {
   const { width, height } = useWindowDimensions();
   const isTvMode = Platform.isTV || (width >= 850 && width > height);
+  const { theme } = useNuvioTheme();
 
   // État lecteur & chaîne active
   const [activeChannel, setActiveChannel] = useState<Channel | null>(null);
@@ -836,10 +910,24 @@ export default function NativeBokkApp() {
   const keyExtractor = useCallback((item: Channel) => String(item.id), []);
 
   return (
-    <SafeAreaView style={styles.safeArea} edges={isPlayerFullscreen ? [] : ['top', 'left', 'right']}>
+    <SafeAreaView
+      style={[styles.safeArea, { backgroundColor: theme.background }]}
+      edges={isPlayerFullscreen ? [] : ['top', 'left', 'right']}
+    >
       <StatusBar style="light" hidden={isPlayerFullscreen} />
 
-      <View style={isTvMode ? styles.tvRootRow : styles.mobileRootCol}>
+      <View style={[isTvMode ? styles.tvRootRow : styles.mobileRootCol, { backgroundColor: theme.background }]}>
+        {/* ── Dégradé diagonal global discret Nuvio (hors AMOLED pur & hors plein écran) ── */}
+        {!theme.amoledMode && !isPlayerFullscreen && (
+          <LinearGradient
+            colors={[...NUVIO_TOKENS.diagonalGradient]}
+            start={{ x: 0, y: 0 }}
+            end={{ x: 1, y: 1 }}
+            style={styles.globalNuvioWash}
+            pointerEvents="none"
+          />
+        )}
+
         {/* ── SIDEBAR VERTICALE SMART TV (Uniquement sur Smart TV & Écran large, hors plein écran) ── */}
         {isTvMode && !isPlayerFullscreen && (
           <TvSidebar
@@ -858,11 +946,19 @@ export default function NativeBokkApp() {
 
         {/* ── CONTENU PRINCIPAL DE L'APPLICATION ── */}
         <View style={isTvMode ? styles.tvContentArea : styles.mobileContentArea}>
-          {/* ── HEADER PREMIUM BOKK TV ── */}
-          <View style={styles.header}>
+          {/* ── HEADER MINIMALISTE NUVIO ── */}
+          <View
+            style={[
+              styles.header,
+              {
+                backgroundColor: 'transparent',
+                borderBottomColor: NUVIO_TOKENS.borderSubtle,
+              },
+            ]}
+          >
             <View style={styles.logoRow}>
               <View style={styles.logoBadge}>
-                <Text style={styles.logoBold}>BOKK</Text>
+                <Text style={[styles.logoBold, { color: theme.accent }]}>BOKK</Text>
                 <Text style={styles.logoSub}>TV</Text>
               </View>
               <View style={styles.liveIndicator}>
@@ -880,7 +976,12 @@ export default function NativeBokkApp() {
                 onBlur={() => setFocusedHeaderBtn((p) => (p === 'view' ? null : p))}
                 style={({ pressed }) => [
                   styles.headerIconBtn,
-                  focusedHeaderBtn === 'view' && styles.headerIconBtnFocused,
+                  { backgroundColor: theme.surface, borderColor: NUVIO_TOKENS.borderDefault },
+                  focusedHeaderBtn === 'view' && {
+                    borderColor: theme.focusRing,
+                    borderWidth: 2,
+                    backgroundColor: theme.focusBackground,
+                  },
                   pressed && { opacity: 0.7 }
                 ]}
                 onPress={() => setViewMode((m) => (m === 'grid' ? 'list' : 'grid'))}
@@ -888,8 +989,8 @@ export default function NativeBokkApp() {
               >
                 <Ionicons
                   name={viewMode === 'grid' ? 'list' : 'grid'}
-                  size={18}
-                  color={focusedHeaderBtn === 'view' ? '#38bdf8' : '#cbd5e1'}
+                  size={17}
+                  color={focusedHeaderBtn === 'view' ? NUVIO_TOKENS.textPrimary : NUVIO_TOKENS.textSecondary}
                 />
               </Pressable>
 
@@ -901,8 +1002,13 @@ export default function NativeBokkApp() {
                 onBlur={() => setFocusedHeaderBtn((p) => (p === 'search' ? null : p))}
                 style={({ pressed }) => [
                   styles.headerIconBtn,
-                  isSearchOpen && styles.headerIconBtnActive,
-                  focusedHeaderBtn === 'search' && styles.headerIconBtnFocused,
+                  { backgroundColor: theme.surface, borderColor: NUVIO_TOKENS.borderDefault },
+                  isSearchOpen && { backgroundColor: theme.accentSoft, borderColor: theme.accent },
+                  focusedHeaderBtn === 'search' && {
+                    borderColor: theme.focusRing,
+                    borderWidth: 2,
+                    backgroundColor: theme.focusBackground,
+                  },
                   pressed && { opacity: 0.7 }
                 ]}
                 onPress={() => {
@@ -916,8 +1022,14 @@ export default function NativeBokkApp() {
               >
                 <Ionicons
                   name={isSearchOpen ? 'close' : 'search'}
-                  size={18}
-                  color={focusedHeaderBtn === 'search' ? '#38bdf8' : isSearchOpen ? '#e50914' : '#cbd5e1'}
+                  size={17}
+                  color={
+                    focusedHeaderBtn === 'search'
+                      ? NUVIO_TOKENS.textPrimary
+                      : isSearchOpen
+                      ? theme.accent
+                      : NUVIO_TOKENS.textSecondary
+                  }
                 />
               </Pressable>
 
@@ -930,24 +1042,40 @@ export default function NativeBokkApp() {
                 style={({ pressed }) => [
                   styles.accountBtn,
                   isRegisteredUser ? styles.accountBtnVip : styles.accountBtnFree,
-                  focusedHeaderBtn === 'account' && styles.accountBtnFocused,
+                  focusedHeaderBtn === 'account' && {
+                    borderColor: theme.focusRing,
+                    borderWidth: 2,
+                    backgroundColor: theme.focusBackground,
+                  },
                   pressed && { opacity: 0.8 }
                 ]}
                 onPress={() => setIsAccountModalOpen(true)}
               >
                 <Ionicons
                   name={isRegisteredUser ? 'ribbon' : 'person-circle-outline'}
-                  size={16}
-                  color={focusedHeaderBtn === 'account' ? '#38bdf8' : isRegisteredUser ? '#22c55e' : '#f59e0b'}
+                  size={15}
+                  color={
+                    focusedHeaderBtn === 'account'
+                      ? NUVIO_TOKENS.textPrimary
+                      : isRegisteredUser
+                      ? NUVIO_TOKENS.success
+                      : NUVIO_TOKENS.warning
+                  }
                 />
-                <Text style={[styles.accountBtnText, isRegisteredUser && styles.accountBtnTextVip, focusedHeaderBtn === 'account' && { color: '#ffffff' }]}>
+                <Text
+                  style={[
+                    styles.accountBtnText,
+                    isRegisteredUser && styles.accountBtnTextVip,
+                    focusedHeaderBtn === 'account' && { color: NUVIO_TOKENS.textPrimary },
+                  ]}
+                >
                   {subscriber ? subscriber.prenom || subscriber.id : 'Pass VIP'}
                 </Text>
               </Pressable>
             </View>
           </View>
 
-          {/* ── TICKER MATCHS & CHOCS DU JOUR (STYLE SPORT NATIF) ── */}
+          {/* ── TICKER MATCHS & CHOCS DU JOUR ── */}
           {!activeChannel && matches.length > 0 && !searchQuery && activeNavTab !== 'home' && (
             <View style={styles.tickerWrapper}>
               {showMatchTicker && (
@@ -961,7 +1089,12 @@ export default function NativeBokkApp() {
                 onBlur={() => setFocusedHeaderBtn((p) => (p === 'ticker' ? null : p))}
                 style={({ pressed }) => [
                   styles.tickerToggleBtn,
-                  focusedHeaderBtn === 'ticker' && styles.tickerToggleBtnFocused,
+                  { backgroundColor: theme.surface, borderColor: NUVIO_TOKENS.borderDefault },
+                  focusedHeaderBtn === 'ticker' && {
+                    borderColor: theme.focusRing,
+                    borderWidth: 2,
+                    backgroundColor: theme.focusBackground,
+                  },
                   pressed && { opacity: 0.7 }
                 ]}
                 onPress={() => setShowMatchTicker((v) => !v)}
@@ -971,9 +1104,21 @@ export default function NativeBokkApp() {
                 <Ionicons
                   name={showMatchTicker ? 'eye-off-outline' : 'football-outline'}
                   size={13}
-                  color={focusedHeaderBtn === 'ticker' ? '#38bdf8' : showMatchTicker ? '#94a3b8' : '#f59e0b'}
+                  color={
+                    focusedHeaderBtn === 'ticker'
+                      ? NUVIO_TOKENS.textPrimary
+                      : showMatchTicker
+                      ? NUVIO_TOKENS.textMuted
+                      : NUVIO_TOKENS.warning
+                  }
                 />
-                <Text style={[styles.tickerToggleText, !showMatchTicker && styles.tickerToggleTextOn, focusedHeaderBtn === 'ticker' && { color: '#38bdf8' }]}>
+                <Text
+                  style={[
+                    styles.tickerToggleText,
+                    !showMatchTicker && styles.tickerToggleTextOn,
+                    focusedHeaderBtn === 'ticker' && { color: NUVIO_TOKENS.textPrimary },
+                  ]}
+                >
                   {showMatchTicker ? 'Masquer les matchs' : `Afficher les matchs (${matches.length})`}
                 </Text>
               </Pressable>
@@ -982,12 +1127,27 @@ export default function NativeBokkApp() {
 
           {/* ── BARRE DE RECHERCHE FLOTTANTE DÉPLIABLE ── */}
           {isSearchOpen && (
-            <View style={[styles.searchBarContainer, isSearchInputFocused && styles.searchBarContainerFocused]}>
-              <Ionicons name="search" size={18} color={isSearchInputFocused ? '#38bdf8' : '#64748b'} style={styles.searchIcon} />
+            <View
+              style={[
+                styles.searchBarContainer,
+                { backgroundColor: theme.surface, borderColor: NUVIO_TOKENS.borderDefault },
+                isSearchInputFocused && {
+                  borderColor: theme.focusRing,
+                  borderWidth: 2,
+                  backgroundColor: theme.surfaceCard,
+                },
+              ]}
+            >
+              <Ionicons
+                name="search"
+                size={17}
+                color={isSearchInputFocused ? theme.accent : NUVIO_TOKENS.textMuted}
+                style={styles.searchIcon}
+              />
               <TextInput
                 style={styles.searchInput}
                 placeholder="Rechercher une chaîne (Canal+, beIN, RTS, TF1...)"
-                placeholderTextColor="#64748b"
+                placeholderTextColor={NUVIO_TOKENS.textMuted}
                 value={searchInputText}
                 onChangeText={handleSearchTextChange}
                 returnKeyType="search"
@@ -1003,7 +1163,7 @@ export default function NativeBokkApp() {
                   }}
                   hitSlop={10}
                 >
-                  <Ionicons name="close-circle" size={18} color="#94a3b8" />
+                  <Ionicons name="close-circle" size={18} color={NUVIO_TOKENS.textMuted} />
                 </Pressable>
               )}
             </View>
@@ -1030,7 +1190,12 @@ export default function NativeBokkApp() {
 
               {/* ── BANDEAU DE ZAPPING RAPIDE (Masqué en plein écran) ── */}
               {!isPlayerFullscreen && relatedZappingChannels.length > 0 && (
-                <View style={styles.zappingStrip}>
+                <View
+                  style={[
+                    styles.zappingStrip,
+                    { backgroundColor: theme.surface, borderBottomColor: NUVIO_TOKENS.borderSubtle },
+                  ]}
+                >
                   <Text style={styles.zappingLabel}>ZAPPING RAPIDE :</Text>
                   <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.zappingScroll}>
                     {relatedZappingChannels.map((c) => (
@@ -1058,7 +1223,7 @@ export default function NativeBokkApp() {
           ) : (
             <>
               {/* ── BARRE DE CATÉGORIES ── */}
-              <View style={styles.categoryBarWrap}>
+              <View style={[styles.categoryBarWrap, { borderBottomColor: NUVIO_TOKENS.borderSubtle }]}>
                 <ScrollView
                   horizontal
                   showsHorizontalScrollIndicator={false}
@@ -1097,12 +1262,12 @@ export default function NativeBokkApp() {
               {/* ── GRILLE / LISTE DES CHAÎNES (FLATLIST FLUIDE 60 FPS) ── */}
               {!isInitLoaded ? (
                 <View style={styles.centerContainer}>
-                  <ActivityIndicator size="large" color="#e50914" />
+                  <ActivityIndicator size="large" color={theme.accent} />
                   <Text style={styles.loadingText}>Chargement des flux BOKK TV...</Text>
                 </View>
               ) : filteredChannels.length === 0 ? (
                 <View style={styles.emptyContainer}>
-                  <Ionicons name="tv-outline" size={48} color="#334155" />
+                  <Ionicons name="tv-outline" size={46} color={NUVIO_TOKENS.textMuted} />
                   <Text style={styles.emptyTitle}>Aucune chaîne trouvée</Text>
                   <Text style={styles.emptyDesc}>
                     {searchQuery
@@ -1123,13 +1288,13 @@ export default function NativeBokkApp() {
                   ListHeaderComponent={
                     isInitLoaded && showRecentWatched ? (
                       <View style={styles.recentSection}>
-                        <Text style={styles.recentTitle}>▶ Vues récemment</Text>
+                        <Text style={styles.recentTitle}>VUES RÉCEMMENT</Text>
                         <ScrollView
                           horizontal
                           showsHorizontalScrollIndicator={false}
                           contentContainerStyle={styles.recentScroll}
                         >
-                          {recentWatchedChannels.map((ch, idx) => (
+                          {recentWatchedChannels.map((ch) => (
                             <RecentWatchedItem
                               key={`recent-${ch.id}`}
                               channel={ch}
@@ -1140,7 +1305,7 @@ export default function NativeBokkApp() {
                       </View>
                     ) : undefined
                   }
-                  contentContainerStyle={[styles.gridContent, { paddingBottom: isTvMode ? 30 : 100 }]}
+                  contentContainerStyle={[styles.gridContent, { paddingBottom: isTvMode ? 30 : 104 }]}
                   initialNumToRender={isTvMode ? 25 : 18}
                   maxToRenderPerBatch={isTvMode ? 30 : 24}
                   windowSize={isTvMode ? 10 : 7}
@@ -1159,8 +1324,8 @@ export default function NativeBokkApp() {
                       <RefreshControl
                         refreshing={isRefreshing}
                         onRefresh={handleRefresh}
-                        tintColor="#e50914"
-                        colors={['#e50914', '#0070f3']}
+                        tintColor={theme.accent}
+                        colors={[theme.accent, NUVIO_TOKENS.info]}
                       />
                     )
                   }
@@ -1171,91 +1336,62 @@ export default function NativeBokkApp() {
         </View>
       </View>
 
-      {/* ── BARRE DE NAVIGATION FLOTTANTE DU BAS (UNIQUEMENT SUR MOBILE ET HORS PLEIN ÉCRAN) ── */}
+      {/* ── BARRE DE NAVIGATION FLOTTANTE « LIQUID GLASS / JELLY » NUVIO ── */}
       {!isTvMode && !isPlayerFullscreen && (
-        <View style={styles.bottomNavContainer}>
-          <View style={styles.bottomNavPill}>
-            <TouchableOpacity
-              accessible={true}
-              style={[styles.bottomNavItem, activeNavTab === 'tv' && styles.bottomNavItemActive]}
-              onPress={() => handleNavTabPress('tv')}
-              activeOpacity={0.8}
-            >
-              <Ionicons
-                name={activeNavTab === 'tv' ? 'tv' : 'tv-outline'}
-                size={19}
-                color={activeNavTab === 'tv' ? '#ffffff' : '#64748b'}
-              />
-              <Text style={[styles.bottomNavLabel, activeNavTab === 'tv' && styles.bottomNavLabelActive]}>
-                Direct TV
-              </Text>
-            </TouchableOpacity>
-
-            <TouchableOpacity
-              accessible={true}
-              style={[styles.bottomNavItem, activeNavTab === 'sport' && styles.bottomNavItemActive]}
-              onPress={() => handleNavTabPress('sport')}
-              activeOpacity={0.8}
-            >
-              <Ionicons
-                name={activeNavTab === 'sport' ? 'football' : 'football-outline'}
-                size={19}
-                color={activeNavTab === 'sport' ? '#ffffff' : '#64748b'}
-              />
-              <Text style={[styles.bottomNavLabel, activeNavTab === 'sport' && styles.bottomNavLabelActive]}>
-                Sports
-              </Text>
-            </TouchableOpacity>
-
-            <TouchableOpacity
-              accessible={true}
-              style={[styles.bottomNavItem, activeNavTab === 'home' && styles.bottomNavItemActive]}
-              onPress={() => handleNavTabPress('home')}
-              activeOpacity={0.8}
-            >
-              <Ionicons
-                name={activeNavTab === 'home' ? 'film' : 'film-outline'}
-                size={19}
-                color={activeNavTab === 'home' ? '#ffffff' : '#64748b'}
-              />
-              <Text style={[styles.bottomNavLabel, activeNavTab === 'home' && styles.bottomNavLabelActive]}>
-                Films & Séries
-              </Text>
-            </TouchableOpacity>
-
-            <TouchableOpacity
-              accessible={true}
-              style={[styles.bottomNavItem, activeNavTab === 'favoris' && styles.bottomNavItemActive]}
-              onPress={() => handleNavTabPress('favoris')}
-              activeOpacity={0.8}
-            >
-              <Ionicons
-                name={activeNavTab === 'favoris' ? 'star' : 'star-outline'}
-                size={19}
-                color={activeNavTab === 'favoris' ? '#ffffff' : '#64748b'}
-              />
-              <Text style={[styles.bottomNavLabel, activeNavTab === 'favoris' && styles.bottomNavLabelActive]}>
-                Favoris
-              </Text>
-            </TouchableOpacity>
-
-            <TouchableOpacity
-              accessible={true}
-              style={styles.bottomNavItem}
-              onPress={() => setIsAccountModalOpen(true)}
-              activeOpacity={0.8}
-            >
-              <Ionicons
-                name="person-circle-outline"
-                size={20}
-                color={isRegisteredUser ? '#22c55e' : '#f59e0b'}
-              />
-              <Text style={styles.bottomNavLabel}>
-                Mon ID
-              </Text>
-            </TouchableOpacity>
-          </View>
-        </View>
+        <NuvioFloatingNavBar
+          activeIndex={
+            activeNavTab === 'tv'
+              ? 0
+              : activeNavTab === 'sport'
+              ? 1
+              : activeNavTab === 'home'
+              ? 2
+              : 3
+          }
+          items={[
+            {
+              key: 'tv',
+              label: 'Direct TV',
+              icon: 'tv-outline',
+              iconActive: 'tv',
+              isActive: activeNavTab === 'tv',
+              onPress: () => handleNavTabPress('tv'),
+            },
+            {
+              key: 'sport',
+              label: 'Sports',
+              icon: 'football-outline',
+              iconActive: 'football',
+              isActive: activeNavTab === 'sport',
+              onPress: () => handleNavTabPress('sport'),
+            },
+            {
+              key: 'home',
+              label: 'Films & Séries',
+              icon: 'film-outline',
+              iconActive: 'film',
+              isActive: activeNavTab === 'home',
+              onPress: () => handleNavTabPress('home'),
+            },
+            {
+              key: 'favoris',
+              label: 'Favoris',
+              icon: 'star-outline',
+              iconActive: 'star',
+              isActive: activeNavTab === 'favoris',
+              onPress: () => handleNavTabPress('favoris'),
+            },
+            {
+              key: 'account',
+              label: 'Mon ID',
+              icon: isRegisteredUser ? 'ribbon-outline' : 'person-circle-outline',
+              iconActive: isRegisteredUser ? 'ribbon' : 'person-circle',
+              isActive: false,
+              tintColor: isRegisteredUser ? NUVIO_TOKENS.success : NUVIO_TOKENS.warning,
+              onPress: () => setIsAccountModalOpen(true),
+            },
+          ]}
+        />
       )}
 
       {/* ── MODALE COMPTE & PASS VIP ── */}
@@ -1266,21 +1402,27 @@ export default function NativeBokkApp() {
         onSubscriberUpdated={(sub) => setSubscriber(sub)}
       />
 
-      {/* ── POPUP MESSAGE ADMIN ── */}
+      {/* ── POPUP MESSAGE ADMIN (DIALOG NUVIO 28DP) ── */}
       {adminMessage && (
         <View style={styles.msgOverlay}>
-          <View style={styles.msgBox}>
+          <View
+            style={[
+              styles.msgBox,
+              { backgroundColor: theme.surface, borderColor: NUVIO_TOKENS.borderDefault },
+            ]}
+          >
+            <NuvioCardDepth radius={NUVIO_TOKENS.radius.dialog} />
             <View style={styles.msgHeader}>
               <Text style={styles.msgIcon}>📢</Text>
               <Text style={styles.msgTitle}>{adminMessage.title}</Text>
             </View>
             <Text style={styles.msgBody}>{adminMessage.body}</Text>
             <TouchableOpacity
-              style={styles.msgOkBtn}
+              style={[styles.msgOkBtn, { backgroundColor: theme.accent }]}
               onPress={() => setAdminMessage(null)}
               activeOpacity={0.8}
             >
-              <Text style={styles.msgOkText}>OK</Text>
+              <Text style={[styles.msgOkText, { color: theme.onAccent }]}>OK</Text>
             </TouchableOpacity>
           </View>
         </View>
@@ -1292,35 +1434,41 @@ export default function NativeBokkApp() {
 const styles = StyleSheet.create({
   safeArea: {
     flex: 1,
-    backgroundColor: '#07090e',
+    backgroundColor: '#0D0D0D',
   },
   tvRootRow: {
     flex: 1,
     flexDirection: 'row',
-    backgroundColor: '#07090e',
+    backgroundColor: '#0D0D0D',
+    position: 'relative',
   },
   mobileRootCol: {
     flex: 1,
     flexDirection: 'column',
-    backgroundColor: '#07090e',
+    backgroundColor: '#0D0D0D',
+    position: 'relative',
+  },
+  globalNuvioWash: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    right: 0,
+    height: 240,
+    opacity: 0.24,
   },
   tvContentArea: {
     flex: 1,
-    backgroundColor: '#07090e',
   },
   mobileContentArea: {
     flex: 1,
-    backgroundColor: '#07090e',
   },
   header: {
     height: 54,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    paddingHorizontal: 14,
-    backgroundColor: '#0c0f17',
-    borderBottomWidth: 1,
-    borderBottomColor: 'rgba(255, 255, 255, 0.07)',
+    paddingHorizontal: NUVIO_TOKENS.spacing.screenHorizontal,
+    borderBottomWidth: 0.75,
   },
   logoRow: {
     flexDirection: 'row',
@@ -1332,39 +1480,39 @@ const styles = StyleSheet.create({
     alignItems: 'center',
   },
   logoBold: {
-    fontSize: 21,
-    fontWeight: '900',
-    color: '#e50914',
-    letterSpacing: -0.4,
+    fontSize: 20,
+    fontWeight: '700',
+    letterSpacing: -0.6,
   },
   logoSub: {
-    fontSize: 21,
-    fontWeight: '900',
-    color: '#ffffff',
+    fontSize: 20,
+    fontWeight: '700',
+    color: NUVIO_TOKENS.textPrimary,
     marginLeft: 2,
+    letterSpacing: -0.6,
   },
   liveIndicator: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: 'rgba(229, 9, 20, 0.18)',
-    paddingHorizontal: 7,
-    paddingVertical: 2,
-    borderRadius: 10,
-    gap: 4,
-    borderWidth: 1,
-    borderColor: 'rgba(229, 9, 20, 0.3)',
+    backgroundColor: 'rgba(102, 187, 106, 0.14)',
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: NUVIO_TOKENS.radius.pill,
+    gap: 5,
+    borderWidth: 0.75,
+    borderColor: 'rgba(102, 187, 106, 0.35)',
   },
   liveDot: {
     width: 5,
     height: 5,
     borderRadius: 2.5,
-    backgroundColor: '#e50914',
+    backgroundColor: NUVIO_TOKENS.success,
   },
   liveText: {
-    fontSize: 9,
-    fontWeight: '900',
-    color: '#e50914',
-    letterSpacing: 0.5,
+    fontSize: 9.5,
+    fontWeight: '700',
+    color: NUVIO_TOKENS.success,
+    letterSpacing: 0.6,
   },
   headerActions: {
     flexDirection: 'row',
@@ -1372,93 +1520,56 @@ const styles = StyleSheet.create({
     gap: 8,
   },
   headerIconBtn: {
-    width: 36,
-    height: 36,
-    borderRadius: 18,
-    backgroundColor: 'rgba(255, 255, 255, 0.06)',
-    borderWidth: 1,
-    borderColor: 'rgba(255, 255, 255, 0.08)',
+    width: 38,
+    height: 38,
+    borderRadius: 19,
+    borderWidth: 0.75,
     alignItems: 'center',
     justifyContent: 'center',
-  },
-  headerIconBtnActive: {
-    backgroundColor: 'rgba(229, 9, 20, 0.2)',
-    borderColor: '#e50914',
-  },
-  headerIconBtnFocused: {
-    borderColor: '#38bdf8',
-    borderWidth: 2.5,
-    backgroundColor: 'rgba(56, 189, 248, 0.25)',
-    transform: [{ scale: 1.12 }],
-    shadowColor: '#38bdf8',
-    shadowOpacity: 0.9,
-    shadowRadius: 8,
-    elevation: 8,
   },
   accountBtn: {
     flexDirection: 'row',
     alignItems: 'center',
-    paddingHorizontal: 11,
-    paddingVertical: 6,
-    borderRadius: 18,
+    paddingHorizontal: 12,
+    paddingVertical: 7,
+    borderRadius: NUVIO_TOKENS.radius.pill,
     gap: 5,
   },
   accountBtnFree: {
-    backgroundColor: 'rgba(245, 158, 11, 0.12)',
-    borderWidth: 1,
-    borderColor: 'rgba(245, 158, 11, 0.35)',
+    backgroundColor: 'rgba(255, 200, 87, 0.12)',
+    borderWidth: 0.75,
+    borderColor: 'rgba(255, 200, 87, 0.35)',
   },
   accountBtnVip: {
-    backgroundColor: 'rgba(34, 197, 94, 0.14)',
-    borderWidth: 1,
-    borderColor: 'rgba(34, 197, 94, 0.4)',
-  },
-  accountBtnFocused: {
-    borderColor: '#38bdf8',
-    borderWidth: 2.5,
-    backgroundColor: 'rgba(56, 189, 248, 0.25)',
-    transform: [{ scale: 1.06 }],
-    shadowColor: '#38bdf8',
-    shadowOpacity: 0.9,
-    shadowRadius: 10,
-    elevation: 8,
+    backgroundColor: 'rgba(102, 187, 106, 0.14)',
+    borderWidth: 0.75,
+    borderColor: 'rgba(102, 187, 106, 0.4)',
   },
   accountBtnText: {
-    fontSize: 11.5,
-    fontWeight: '700',
-    color: '#f8fafc',
+    fontSize: 12,
+    fontWeight: '600',
+    color: NUVIO_TOKENS.textPrimary,
   },
   accountBtnTextVip: {
-    color: '#22c55e',
+    color: NUVIO_TOKENS.success,
   },
   searchBarContainer: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: '#111522',
-    marginHorizontal: 12,
+    marginHorizontal: NUVIO_TOKENS.spacing.screenHorizontal,
     marginTop: 8,
-    paddingHorizontal: 12,
-    height: 40,
-    borderRadius: 10,
+    paddingHorizontal: 14,
+    height: 44,
+    borderRadius: NUVIO_TOKENS.radius.button,
     borderWidth: 1,
-    borderColor: 'rgba(255, 255, 255, 0.1)',
-  },
-  searchBarContainerFocused: {
-    borderColor: '#38bdf8',
-    borderWidth: 2.5,
-    backgroundColor: '#0f172a',
-    shadowColor: '#38bdf8',
-    shadowOpacity: 0.8,
-    shadowRadius: 8,
-    elevation: 6,
   },
   searchIcon: {
     marginRight: 8,
   },
   searchInput: {
     flex: 1,
-    color: '#ffffff',
-    fontSize: 13,
+    color: NUVIO_TOKENS.textPrimary,
+    fontSize: 14,
     paddingVertical: 0,
   },
   playerWrapper: {
@@ -1479,90 +1590,54 @@ const styles = StyleSheet.create({
   zappingStrip: {
     flexDirection: 'row',
     alignItems: 'center',
-    paddingHorizontal: 12,
-    paddingVertical: 8,
-    backgroundColor: '#0a0d14',
-    borderBottomWidth: 1,
-    borderBottomColor: 'rgba(255, 255, 255, 0.06)',
+    paddingHorizontal: NUVIO_TOKENS.spacing.screenHorizontal,
+    paddingVertical: 9,
+    borderBottomWidth: 0.75,
     gap: 8,
   },
   zappingLabel: {
-    color: '#64748b',
-    fontSize: 9.5,
-    fontWeight: '800',
-    letterSpacing: 0.4,
+    color: NUVIO_TOKENS.textMuted,
+    fontSize: 10.5,
+    fontWeight: '600',
+    letterSpacing: 0.6,
   },
   zappingScroll: {
-    gap: 6,
+    gap: 7,
   },
   zappingPill: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: 'rgba(255, 255, 255, 0.07)',
-    borderWidth: 1,
-    borderColor: 'rgba(255, 255, 255, 0.12)',
-    paddingHorizontal: 9,
-    paddingVertical: 4,
-    borderRadius: 14,
+    borderWidth: 0.75,
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: NUVIO_TOKENS.radius.pill,
     gap: 5,
   },
-  zappingPillFocused: {
-    borderColor: '#38bdf8',
-    borderWidth: 2,
-    backgroundColor: '#0c2238',
-    transform: [{ scale: 1.08 }],
-    shadowColor: '#38bdf8',
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.8,
-    shadowRadius: 6,
-    elevation: 6,
-  },
   zappingPillText: {
-    color: '#cbd5e1',
-    fontSize: 11,
+    color: NUVIO_TOKENS.textSecondary,
+    fontSize: 11.5,
     fontWeight: '600',
     maxWidth: 120,
-  },
-  zappingPillTextFocused: {
-    color: '#ffffff',
-    fontWeight: '800',
   },
 
   // ── Catégories ──
   categoryBarWrap: {
-    height: 44,
-    marginTop: 6,
-    borderBottomWidth: 1,
-    borderBottomColor: 'rgba(255, 255, 255, 0.05)',
+    height: 48,
+    marginTop: 4,
+    borderBottomWidth: 0.75,
   },
   categoryScroll: {
-    paddingHorizontal: 12,
+    paddingHorizontal: NUVIO_TOKENS.spacing.screenHorizontal,
     alignItems: 'center',
-    gap: 6,
+    gap: 8,
   },
   categoryPill: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: '#10141f',
-    paddingHorizontal: 12,
-    paddingVertical: 6,
-    borderRadius: 16,
-    borderWidth: 1,
-    borderColor: 'rgba(255, 255, 255, 0.08)',
-  },
-  categoryPillActive: {
-    backgroundColor: '#e50914',
-    borderColor: '#e50914',
-  },
-  categoryPillFocused: {
-    borderColor: '#38bdf8',
-    borderWidth: 2,
-    backgroundColor: 'rgba(56, 189, 248, 0.22)',
-    transform: [{ scale: 1.08 }],
-    shadowColor: '#38bdf8',
-    shadowOpacity: 0.9,
-    shadowRadius: 10,
-    elevation: 10,
+    paddingHorizontal: 13,
+    paddingVertical: 7,
+    borderRadius: NUVIO_TOKENS.radius.pill,
+    borderWidth: 0.75,
   },
   categoryPillPressed: {
     transform: [{ scale: 0.96 }],
@@ -1571,69 +1646,53 @@ const styles = StyleSheet.create({
     marginRight: 5,
   },
   catText: {
-    fontSize: 11.5,
+    fontSize: 12,
     fontWeight: '600',
-    color: '#94a3b8',
   },
   catTextActive: {
-    color: '#ffffff',
-    fontWeight: '800',
-  },
-  catTextFocused: {
-    color: '#38bdf8',
-    fontWeight: '900',
+    fontWeight: '700',
   },
   metaRow: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    paddingHorizontal: 14,
-    paddingVertical: 6,
+    paddingHorizontal: NUVIO_TOKENS.spacing.screenHorizontal,
+    paddingVertical: 8,
   },
   metaText: {
-    fontSize: 11,
-    color: '#64748b',
+    fontSize: 12,
+    color: NUVIO_TOKENS.textMuted,
     fontWeight: '600',
   },
   metaModeHint: {
-    fontSize: 11,
-    color: '#475569',
+    fontSize: 11.5,
+    color: NUVIO_TOKENS.textMuted,
   },
   // ── Historique Vues Récemment ──
   recentSection: {
-    paddingHorizontal: 14,
-    paddingTop: 8,
-    paddingBottom: 6,
+    paddingHorizontal: NUVIO_TOKENS.spacing.screenHorizontal,
+    paddingTop: 6,
+    paddingBottom: 10,
   },
   recentTitle: {
-    fontSize: 12.5,
-    fontWeight: '800',
-    color: '#f8fafc',
-    marginBottom: 8,
-    letterSpacing: 0.3,
+    fontSize: 12,
+    fontWeight: '600',
+    color: NUVIO_TOKENS.textSecondary,
+    marginBottom: 10,
+    letterSpacing: 0.8,
   },
   recentScroll: {
     gap: 10,
-    paddingRight: 14,
+    paddingRight: 16,
   },
   recentCard: {
-    width: 78,
-    backgroundColor: '#111522',
-    borderRadius: 12,
+    width: 82,
+    borderRadius: NUVIO_TOKENS.radius.compactCard,
     padding: 8,
     alignItems: 'center',
-    borderWidth: 1.5,
-    borderColor: 'rgba(255, 255, 255, 0.08)',
-  },
-  recentCardFocused: {
-    borderColor: '#38bdf8',
-    borderWidth: 2.5,
-    backgroundColor: '#0f172a',
-    transform: [{ scale: 1.08 }],
-    shadowColor: '#38bdf8',
-    shadowOpacity: 0.9,
-    shadowRadius: 12,
-    elevation: 12,
+    borderWidth: 0.75,
+    overflow: 'hidden',
+    elevation: 0,
   },
   recentCardPressed: {
     transform: [{ scale: 0.96 }],
@@ -1641,34 +1700,25 @@ const styles = StyleSheet.create({
   recentLogoWrap: {
     width: 44,
     height: 44,
-    borderRadius: 8,
-    backgroundColor: '#171d2c',
+    borderRadius: 10,
     alignItems: 'center',
     justifyContent: 'center',
-    marginBottom: 5,
+    marginBottom: 6,
     overflow: 'hidden',
-  },
-  recentLogoWrapFocused: {
-    borderColor: '#38bdf8',
-    backgroundColor: '#13283c',
   },
   recentLogo: {
     width: '80%',
     height: '80%',
   },
   recentName: {
-    color: '#cbd5e1',
-    fontSize: 10.5,
+    color: NUVIO_TOKENS.textSecondary,
+    fontSize: 11,
     fontWeight: '600',
     textAlign: 'center',
     width: '100%',
   },
-  recentNameFocused: {
-    color: '#38bdf8',
-    fontWeight: '800',
-  },
   gridContent: {
-    paddingHorizontal: 7,
+    paddingHorizontal: 10,
     paddingTop: 4,
   },
   centerContainer: {
@@ -1678,8 +1728,8 @@ const styles = StyleSheet.create({
     gap: 12,
   },
   loadingText: {
-    color: '#94a3b8',
-    fontSize: 13,
+    color: NUVIO_TOKENS.textMuted,
+    fontSize: 13.5,
   },
   emptyContainer: {
     flex: 1,
@@ -1689,83 +1739,37 @@ const styles = StyleSheet.create({
     gap: 10,
   },
   emptyTitle: {
-    fontSize: 16,
-    fontWeight: '800',
-    color: '#f8fafc',
+    fontSize: 17,
+    fontWeight: '600',
+    color: NUVIO_TOKENS.textPrimary,
   },
   emptyDesc: {
-    fontSize: 12.5,
-    color: '#64748b',
+    fontSize: 13,
+    color: NUVIO_TOKENS.textMuted,
     textAlign: 'center',
-    lineHeight: 18,
+    lineHeight: 19,
   },
-
-  // ── Navigation Bar Flottante ──
-  bottomNavContainer: {
-    position: 'absolute',
-    bottom: 12,
-    left: 16,
-    right: 16,
-    alignItems: 'center',
-    zIndex: 100,
-  },
-  bottomNavPill: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-around',
-    backgroundColor: 'rgba(12, 16, 26, 0.94)',
-    borderWidth: 1,
-    borderColor: 'rgba(255, 255, 255, 0.12)',
-    borderRadius: 30,
-    paddingVertical: 6,
-    paddingHorizontal: 10,
-    width: '100%',
-    maxWidth: 420,
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 10 },
-    shadowOpacity: 0.65,
-    shadowRadius: 20,
-    elevation: 12,
-  },
-  bottomNavItem: {
-    alignItems: 'center',
-    justifyContent: 'center',
-    paddingVertical: 4,
-    paddingHorizontal: 8,
-    borderRadius: 18,
-    minWidth: 54,
-    gap: 2,
-  },
-  bottomNavItemActive: {
-    backgroundColor: 'rgba(229, 9, 20, 0.25)',
-  },
-  bottomNavLabel: {
-    fontSize: 10,
-    fontWeight: '600',
-    color: '#64748b',
-  },
-  bottomNavLabelActive: {
-    color: '#ffffff',
-    fontWeight: '800',
-  },
-  // ── Popup Message Admin ──
+  // ── Popup Message Admin (Dialog Nuvio 28dp) ──
   msgOverlay: {
     position: 'absolute' as const,
-    top: 0, left: 0, right: 0, bottom: 0,
-    backgroundColor: 'rgba(0,0,0,0.78)',
+    top: 0,
+    left: 0,
+    right: 0,
+    bottom: 0,
+    backgroundColor: NUVIO_TOKENS.scrimStrong,
     alignItems: 'center' as const,
     justifyContent: 'center' as const,
     zIndex: 99999,
-    padding: 24,
+    padding: 20,
   },
   msgBox: {
-    backgroundColor: '#12141c',
-    borderRadius: 20,
-    padding: 24,
+    borderRadius: NUVIO_TOKENS.radius.dialog,
+    padding: 22,
     width: '100%' as const,
-    maxWidth: 420,
+    maxWidth: 440,
     borderWidth: 1,
-    borderColor: 'rgba(229,9,20,0.35)',
+    overflow: 'hidden',
+    elevation: 0,
   },
   msgHeader: {
     flexDirection: 'row' as const,
@@ -1774,31 +1778,29 @@ const styles = StyleSheet.create({
     gap: 10,
   },
   msgIcon: {
-    fontSize: 26,
+    fontSize: 24,
   },
   msgTitle: {
-    fontSize: 17,
-    fontWeight: '800' as const,
-    color: '#ffffff',
+    fontSize: 18,
+    fontWeight: '600' as const,
+    color: NUVIO_TOKENS.textPrimary,
     flex: 1,
   },
   msgBody: {
-    fontSize: 14,
+    fontSize: 14.5,
     lineHeight: 22,
-    color: '#c8cdd8',
+    color: NUVIO_TOKENS.textSecondary,
     marginBottom: 22,
   },
   msgOkBtn: {
-    backgroundColor: '#e50914',
-    borderRadius: 12,
-    paddingVertical: 13,
+    borderRadius: NUVIO_TOKENS.radius.button,
+    height: 50,
     alignItems: 'center' as const,
+    justifyContent: 'center' as const,
   },
   msgOkText: {
-    color: '#ffffff',
     fontSize: 15,
-    fontWeight: '800' as const,
-    letterSpacing: 0.5,
+    fontWeight: '600' as const,
   },
   // ── Ticker Matchs toggle ──
   tickerWrapper: {
@@ -1808,29 +1810,21 @@ const styles = StyleSheet.create({
     flexDirection: 'row' as const,
     alignItems: 'center' as const,
     alignSelf: 'flex-end' as const,
-    paddingHorizontal: 10,
-    paddingVertical: 4,
+    paddingHorizontal: 11,
+    paddingVertical: 5,
     marginTop: 2,
-    marginRight: 12,
-    marginBottom: 2,
-    borderRadius: 20,
-    backgroundColor: 'rgba(15, 23, 42, 0.85)',
-    borderWidth: 1,
-    borderColor: 'rgba(100, 116, 139, 0.3)',
+    marginRight: NUVIO_TOKENS.spacing.screenHorizontal,
+    marginBottom: 4,
+    borderRadius: NUVIO_TOKENS.radius.pill,
+    borderWidth: 0.75,
     gap: 5,
   },
-  tickerToggleBtnFocused: {
-    borderColor: '#38bdf8',
-    borderWidth: 2,
-    backgroundColor: 'rgba(56, 189, 248, 0.25)',
-    transform: [{ scale: 1.05 }],
-  },
   tickerToggleText: {
-    color: '#64748b',
+    color: NUVIO_TOKENS.textMuted,
     fontSize: 11,
     fontWeight: '600' as const,
   },
   tickerToggleTextOn: {
-    color: '#f59e0b',
+    color: NUVIO_TOKENS.warning,
   },
 });
