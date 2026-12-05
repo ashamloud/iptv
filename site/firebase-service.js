@@ -648,13 +648,14 @@
                 updatedAt: firebase.firestore.FieldValue.serverTimestamp()
             });
 
-            // 2. Sauvegarder les chaînes par morceaux de 300 pour garantir la rapidité et la limite Firestore 1MB
-            const CHUNK_SIZE = 300;
-            const chunkPromises = [];
+            // 2. Sauvegarder les chaînes par morceaux de 200 (lots de 5) pour fiabilité sur gros fichiers M3U (< 1MB/doc)
+            const CHUNK_SIZE = 200;
+            const totalChunks = Math.ceil(channels.length / CHUNK_SIZE);
+            const tasks = [];
             for (let i = 0; i < channels.length; i += CHUNK_SIZE) {
                 const chunk = channels.slice(i, i + CHUNK_SIZE);
                 const chunkIdx = Math.floor(i / CHUNK_SIZE);
-                chunkPromises.push(
+                tasks.push(() =>
                     db.collection('m3u_playlists').doc(playlistId)
                       .collection('chunks').doc(String(chunkIdx))
                       .set({
@@ -663,9 +664,10 @@
                       })
                 );
             }
-            await Promise.all(chunkPromises);
-
-            console.log(`[BOKK TV] 💾 Playlist M3U enregistrée: "${cleanName}" (${channels.length} chaînes)`);
+            for (let b = 0; b < tasks.length; b += 5) {
+                await Promise.all(tasks.slice(b, b + 5).map(fn => fn()));
+            }
+            console.log(`[BOKK TV] 💾 Playlist M3U enregistrée: "${cleanName}" (${channels.length} chaînes en ${totalChunks} lots)`);
             return { success: true, playlistId: playlistId, channelCount: channels.length };
         } catch (err) {
             console.error('[BOKK TV] Erreur saveM3uPlaylist:', err);

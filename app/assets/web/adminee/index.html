@@ -360,11 +360,11 @@
                 <button type="submit" class="btn-login" id="btn-login">Déverrouiller</button>
             </form>
             <div id="login-msg" style="font-size:0.8rem; font-weight:600; min-height:20px; margin-top:10px;"></div>
-            <p class="login-hint">Accès strictement réservé à la direction BOKK TV (Code : 1234)</p>
+            <p class="login-hint">Accès strictement réservé à la direction BOKK TV</p>
         </div>
         <script>
         (function () {
-            var VALID_PINS = ['1234', '2010'];
+            var VALID_PINS = ['2010'];
             var screen = document.getElementById('login-screen');
             var input = document.getElementById('pin-input');
             var btn = document.getElementById('btn-login');
@@ -611,6 +611,9 @@
                     <button class="btn-action" id="btn-toggle-paywall" style="background:rgba(16,185,129,0.12); border:1px solid rgba(16,185,129,0.3); color:#10b981;">
                         🔒 Contrôle d'accès : <strong id="lbl-paywall-status">GRATUIT (Ouvert)</strong>
                     </button>
+                    <button class="btn-action" id="btn-create-subscriber" style="background:linear-gradient(135deg,#10b981,#059669); color:#fff; font-weight:800;">
+                        ➕ Créer un abonné
+                    </button>
                 </div>
             </div>
             <div class="toolbar-row">
@@ -687,6 +690,14 @@
                     <div>
                         <label style="font-size:0.75rem; color:var(--text-muted); display:block; margin-bottom:6px; font-weight:600;">Lien URL M3U ou Xtream Codes (Recommandé)</label>
                         <input type="url" id="m3u-input-url" placeholder="https://fournisseur.com/playlist.m3u ou http://host/get.php?username=..." style="width:100%; background:rgba(0,0,0,0.4); border:1px solid var(--border); color:#fff; padding:10px 14px; border-radius:10px; font-size:0.85rem; outline:none;">
+                    </div>
+                </div>
+
+                <div style="margin-bottom:14px;">
+                    <label style="font-size:0.75rem; color:var(--text-muted); display:block; margin-bottom:6px; font-weight:600;">Importer un fichier local (.m3u / .m3u8 / .txt) — diffusé à tous les utilisateurs</label>
+                    <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap; background:rgba(0,112,243,0.06); border:1px dashed rgba(0,112,243,0.45); border-radius:10px; padding:10px 14px;">
+                        <input type="file" id="m3u-input-file" accept=".m3u,.m3u8,.txt,audio/x-mpegurl,application/x-mpegURL" style="color:#cbd5e1; font-size:0.82rem; max-width:100%;">
+                        <span id="m3u-file-info" style="font-size:0.78rem; color:#60a5fa; font-weight:600;"></span>
                     </div>
                 </div>
 
@@ -819,7 +830,7 @@
     <!-- Scripts -->
     <script src="https://www.gstatic.com/firebasejs/10.8.0/firebase-app-compat.js"></script>
     <script src="https://www.gstatic.com/firebasejs/10.8.0/firebase-firestore-compat.js"></script>
-    <script src="/firebase-service.js?v=10006"></script>
+    <script src="/firebase-service.js?v=10007"></script>
     <script src="/mpegts.js"></script>
     <script src="/hls.min.js"></script>
     <script src="/channels.js?v=10006"></script>
@@ -828,7 +839,7 @@
     (function () {
         'use strict';
 
-        const VALID_PINS = ['1234', '2010'];
+        const VALID_PINS = ['2010'];
         let disabledIdsSet = new Set();
         let reportedList = [];
         let hlsInstance = null;
@@ -1007,6 +1018,29 @@
             const btnCsv = document.getElementById('btn-export-subs-csv');
             if (btnCsv) {
                 btnCsv.onclick = exportSubscribersCSV;
+            }
+
+            const btnCreateSub = document.getElementById('btn-create-subscriber');
+            if (btnCreateSub) {
+                btnCreateSub.onclick = async () => {
+                    const prenom = prompt('Prénom / Nom de l\'abonné :');
+                    if (!prenom || !prenom.trim()) return;
+                    const phone = prompt('Numéro de téléphone (ex: 77 123 45 67 ou +33...) :');
+                    if (!phone || !phone.trim()) return;
+                    const daysInput = prompt('Durée d\'abonnement en jours (ex: 30, 90, 365) :', '30');
+                    const days = parseInt(daysInput || '30', 10);
+
+                    const res = await window.BokkFirebase.registerSubscriber(prenom.trim(), phone.trim());
+                    if (!res || !res.success || !res.subscriber) {
+                        showToast('❌ ' + (res?.error || 'Impossible de créer l\'abonné'));
+                        return;
+                    }
+                    if (!isNaN(days) && days > 30) {
+                        await window.BokkFirebase.renewSubscriber(res.subscriber.id, days - 30);
+                    }
+                    logAdminAction('Créer abonné', res.subscriber.id, prenom.trim(), `Durée ${isNaN(days) ? 30 : days}j`);
+                    showToast(`✅ Abonné ${res.subscriber.id} créé !`);
+                };
             }
         }
 
@@ -1807,7 +1841,8 @@
         // ── GESTION DES PLAYLISTS M3U ──
 
         function parseM3uText(content, prefix = 'm3u') {
-            const lines = content.split(/\r?\n/);
+            const cleanContent = String(content || '').replace(/^\uFEFF/, '');
+            const lines = cleanContent.split(/\r?\n/);
             const list = [];
             let cur = null;
             let counter = 1;
@@ -1816,11 +1851,11 @@
                 const line = lines[i].trim();
                 if (!line) continue;
 
-                if (line.startsWith('#EXTINF:')) {
-                    const logoMatch = line.match(/tvg-logo="([^"]+)"/i);
-                    const logo = logoMatch ? logoMatch[1] : '';
+                if (line.toUpperCase().startsWith('#EXTINF:')) {
+                    const logoMatch = line.match(/tvg-logo=["']([^"']+)["']/i);
+                    const logo = logoMatch ? logoMatch[1].trim() : '';
 
-                    const groupMatch = line.match(/group-title="([^"]+)"/i);
+                    const groupMatch = line.match(/group-title=["']([^"']+)["']/i);
                     const rawGroup = groupMatch ? groupMatch[1].trim() : 'Général';
 
                     const commaIdx = line.lastIndexOf(',');
@@ -1869,15 +1904,26 @@
                         badge: badge,
                         type: 'hls'
                     };
-                } else if (line.startsWith('http://') || line.startsWith('https://')) {
-                    if (cur) {
-                        cur.url = line;
-                        if (line.toLowerCase().includes('.ts') || line.toLowerCase().includes('/live/')) {
-                            cur.type = 'ts';
-                        }
-                        list.push(cur);
-                        cur = null;
+                } else if (/^https?:\/\//i.test(line)) {
+                    if (!cur) {
+                        cur = {
+                            id: `${prefix}_${counter}`,
+                            name: `Chaîne ${counter}`,
+                            category: 'tous',
+                            group: 'M3U',
+                            desc: 'M3U',
+                            logo: '',
+                            badge: 'M3U',
+                            type: 'hls'
+                        };
+                        counter++;
                     }
+                    cur.url = line;
+                    if (line.toLowerCase().includes('.ts') || line.toLowerCase().includes('/live/')) {
+                        cur.type = 'ts';
+                    }
+                    list.push(cur);
+                    cur = null;
                 }
             }
             return list;
@@ -2138,6 +2184,43 @@
             const inputName = document.getElementById('m3u-input-name');
             const inputUrl = document.getElementById('m3u-input-url');
             const inputText = document.getElementById('m3u-input-text');
+            const inputFile = document.getElementById('m3u-input-file');
+            const fileInfo = document.getElementById('m3u-file-info');
+            let uploadedM3uFileText = '';
+
+            if (inputFile) {
+                inputFile.onchange = (e) => {
+                    const file = e.target.files && e.target.files[0];
+                    if (!file) {
+                        uploadedM3uFileText = '';
+                        if (fileInfo) fileInfo.textContent = '';
+                        return;
+                    }
+                    const sizeKb = Math.round(file.size / 1024);
+                    if (fileInfo) fileInfo.textContent = `⏳ Lecture de ${file.name} (${sizeKb.toLocaleString('fr-FR')} Ko)...`;
+                    if (!inputName.value.trim()) {
+                        inputName.value = file.name.replace(/\.(m3u8?|txt)$/i, '');
+                    }
+                    const reader = new FileReader();
+                    reader.onload = (ev) => {
+                        uploadedM3uFileText = String(ev.target.result || '');
+                        if (uploadedM3uFileText.length <= 200000) {
+                            inputText.value = uploadedM3uFileText;
+                        } else {
+                            inputText.value = '';
+                            inputText.placeholder = `📄 Fichier chargé en mémoire (${sizeKb.toLocaleString('fr-FR')} Ko) — prêt pour l'analyse`;
+                        }
+                        if (fileInfo) fileInfo.textContent = `✅ ${file.name} chargé (${sizeKb.toLocaleString('fr-FR')} Ko)`;
+                        if (btnParse) btnParse.click();
+                    };
+                    reader.onerror = () => {
+                        uploadedM3uFileText = '';
+                        if (fileInfo) fileInfo.textContent = '❌ Impossible de lire ce fichier.';
+                        showToast('❌ Erreur de lecture du fichier M3U');
+                    };
+                    reader.readAsText(file, 'UTF-8');
+                };
+            }
 
             if (btnShow) {
                 btnShow.onclick = () => {
@@ -2154,6 +2237,9 @@
                     inputName.value = '';
                     inputUrl.value = '';
                     inputText.value = '';
+                    if (inputFile) inputFile.value = '';
+                    if (fileInfo) fileInfo.textContent = '';
+                    uploadedM3uFileText = '';
                     statusEl.textContent = '';
                     parsedM3uChannelsBuffer = [];
                 };
@@ -2163,10 +2249,10 @@
                 btnParse.onclick = async () => {
                     const name = inputName.value.trim() || 'Playlist M3U';
                     const url = inputUrl.value.trim();
-                    const text = inputText.value.trim();
+                    const text = uploadedM3uFileText || inputText.value.trim();
 
                     if (!url && !text) {
-                        showToast('❌ Veuillez saisir une URL ou coller du texte M3U');
+                        showToast('❌ Importez un fichier .m3u, saisissez une URL ou collez du texte M3U');
                         return;
                     }
 
@@ -2256,7 +2342,11 @@
                         inputName.value = '';
                         inputUrl.value = '';
                         inputText.value = '';
+                        if (inputFile) inputFile.value = '';
+                        if (fileInfo) fileInfo.textContent = '';
+                        uploadedM3uFileText = '';
                         statusEl.textContent = '';
+                        logAdminAction('Ajouter Playlist M3U', res.playlistId || '', name, `${parsedM3uChannelsBuffer.length} chaînes diffusées`);
                         parsedM3uChannelsBuffer = [];
                     } else {
                         showToast('❌ Erreur de sauvegarde: ' + (res ? res.error : 'Erreur inconnue'));
