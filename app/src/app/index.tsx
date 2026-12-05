@@ -147,6 +147,52 @@ function ZappingPillItem({
   );
 }
 
+class PlayerErrorBoundary extends React.Component<
+  { channelId: string; onClose: () => void; children: React.ReactNode },
+  { hasError: boolean; errorMsg: string }
+> {
+  constructor(props: { channelId: string; onClose: () => void; children: React.ReactNode }) {
+    super(props);
+    this.state = { hasError: false, errorMsg: '' };
+  }
+  static getDerivedStateFromError(error: any) {
+    return { hasError: true, errorMsg: error?.message || 'Erreur du lecteur vidéo' };
+  }
+  componentDidUpdate(prevProps: { channelId: string }) {
+    if (this.state.hasError && prevProps.channelId !== this.props.channelId) {
+      this.setState({ hasError: false, errorMsg: '' });
+    }
+  }
+  componentDidCatch(error: any) {
+    console.warn('[BOKK TV] PlayerErrorBoundary caught:', error);
+  }
+  render() {
+    if (this.state.hasError) {
+      return (
+        <View style={{ width: '100%', height: 220, backgroundColor: '#090b10', alignItems: 'center', justifyContent: 'center', padding: 20 }}>
+          <Ionicons name="alert-circle" size={32} color="#e50914" />
+          <Text style={{ color: '#fff', fontWeight: '800', fontSize: 14, marginTop: 8, textAlign: 'center' }}>
+            Impossible d'ouvrir ce lecteur sur cet appareil
+          </Text>
+          <Text style={{ color: '#94a3b8', fontSize: 11.5, marginTop: 4, textAlign: 'center' }}>
+            {this.state.errorMsg}
+          </Text>
+          <TouchableOpacity
+            onPress={() => {
+              this.setState({ hasError: false, errorMsg: '' });
+              this.props.onClose();
+            }}
+            style={{ marginTop: 14, backgroundColor: '#e50914', paddingHorizontal: 18, paddingVertical: 8, borderRadius: 8 }}
+          >
+            <Text style={{ color: '#fff', fontWeight: '700', fontSize: 12 }}>Fermer</Text>
+          </TouchableOpacity>
+        </View>
+      );
+    }
+    return this.props.children;
+  }
+}
+
 export default function NativeBokkApp() {
   const { width, height } = useWindowDimensions();
   const isTvMode = Platform.isTV || (width >= 850 && width > height);
@@ -966,19 +1012,21 @@ export default function NativeBokkApp() {
           {/* ── LECTEUR VIDÉO NATIF (DOCKÉ / PLEIN ÉCRAN) ── */}
           {activeChannel ? (
             <View style={[styles.playerWrapper, isPlayerFullscreen && styles.playerWrapperFullscreen]}>
-              <NativePlayer
-                channel={activeChannel}
-                onClose={handleClosePlayer}
-                onPreviewLockTriggered={handlePreviewLock}
-                isRegistered={isRegisteredUser}
-                subscriber={subscriber}
-                onNextChannel={handleNextChannel}
-                onPrevChannel={handlePrevChannel}
-                isFavorite={favorites.includes(String(activeChannel.id))}
-                onToggleFavorite={() => handleToggleFavorite(activeChannel.id)}
-                isFullscreen={isPlayerFullscreen}
-                onToggleFullscreen={(fs) => setIsPlayerFullscreen(fs)}
-              />
+              <PlayerErrorBoundary channelId={String(activeChannel.id)} onClose={handleClosePlayer}>
+                <NativePlayer
+                  channel={activeChannel}
+                  onClose={handleClosePlayer}
+                  onPreviewLockTriggered={handlePreviewLock}
+                  isRegistered={isRegisteredUser}
+                  subscriber={subscriber}
+                  onNextChannel={handleNextChannel}
+                  onPrevChannel={handlePrevChannel}
+                  isFavorite={favorites.includes(String(activeChannel.id))}
+                  onToggleFavorite={() => handleToggleFavorite(activeChannel.id)}
+                  isFullscreen={isPlayerFullscreen}
+                  onToggleFullscreen={(fs) => setIsPlayerFullscreen(fs)}
+                />
+              </PlayerErrorBoundary>
 
               {/* ── BANDEAU DE ZAPPING RAPIDE (Masqué en plein écran) ── */}
               {!isPlayerFullscreen && relatedZappingChannels.length > 0 && (

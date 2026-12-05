@@ -23,7 +23,7 @@ import { LinearGradient } from 'expo-linear-gradient';
 import { Image } from 'expo-image';
 import { Ionicons } from '@expo/vector-icons';
 import { Channel } from '../data/channels';
-import { resolveStreamUrlAsync, buildStreamHeaders } from '../services/stream';
+import { resolveStreamUrl, resolveStreamUrlAsync, buildStreamHeaders, RTS_IDS } from '../services/stream';
 import { FirebaseService, Subscriber } from '../services/firebase';
 import { StorageService } from '../services/storage';
 
@@ -195,8 +195,9 @@ export function NativePlayer({
   const [candidateIndex, setCandidateIndex] = useState<number>(0);
   const activeCandidate = candidateChannels[candidateIndex] || channel;
 
+  const isVodItem = String(channel.id || '').startsWith('vod_') || channel.category === 'cinema';
   const [useProxy, setUseProxy] = useState<boolean>(false);
-  const [qualityPreset, setQualityPreset] = useState<QualityPreset>('eco');
+  const [qualityPreset, setQualityPreset] = useState<QualityPreset>(isVodItem ? 'max' : 'eco');
   const [isReported, setIsReported] = useState<boolean>(false);
   const [hasError, setHasError] = useState<boolean>(false);
   const [statusMessage, setStatusMessage] = useState<string>('');
@@ -226,18 +227,36 @@ export function NativePlayer({
   const isRegisteredRef = useRef<boolean>(isRegistered);
   isRegisteredRef.current = isRegistered;
 
-  const isVodItem = String(channel.id || '').startsWith('vod_') || channel.category === 'cinema';
+  const isFirstMountRef = useRef<boolean>(true);
+  const initialSourceRef = useRef<any>(undefined);
+  if (initialSourceRef.current === undefined) {
+    const raw = (channel?.url || '').trim();
+    const isAcanKey = Boolean(raw && RTS_IDS[raw.toLowerCase()]);
+    if (!raw || isAcanKey) {
+      initialSourceRef.current = null;
+    } else {
+      const resolved = resolveStreamUrl(raw, channel, false, false);
+      initialSourceRef.current = {
+        uri: resolved,
+        headers: buildStreamHeaders(channel, resolved),
+        useCaching: false,
+        contentType: (isStreamHls(resolved, channel, false) ? 'hls' : 'auto') as 'hls' | 'auto',
+      };
+    }
+  }
 
-  // Source initiale sécurisée (évite le crash native NullPointerException sur Android TV)
-  const initialSource = channel?.url ? { uri: channel.url } : '';
+  // Source initiale stabilisée (évite double connexion et race condition replaceAsync au montage)
   const player = useVideoPlayer(
-    initialSource as any,
+    initialSourceRef.current as any,
     (p) => {
-      p.loop = false;
-      p.staysActiveInBackground = true;
       try {
+        p.loop = false;
+        p.staysActiveInBackground = false;
         p.bufferOptions = OPTIMAL_BUFFER_CONFIG;
-        p.maxResolution = getResolutionCap('eco');
+        p.maxResolution = getResolutionCap(isVodItem ? 'max' : 'eco');
+        if (initialSourceRef.current) {
+          p.play();
+        }
       } catch { }
     },
     {
@@ -695,7 +714,13 @@ export function NativePlayer({
 
     async function initChannelPlayback() {
       if (isCancelled) return;
-      await applySourceToPlayer(channel, { useProxy: false });
+      const shouldSkipReplace = isFirstMountRef.current && initialSourceRef.current !== null;
+      isFirstMountRef.current = false;
+      if (shouldSkipReplace) {
+        try { player.play(); } catch { }
+      } else {
+        await applySourceToPlayer(channel, { useProxy: false });
+      }
       if (isCancelled) return;
       setIsPlaying(true);
       resetControlsTimeout();

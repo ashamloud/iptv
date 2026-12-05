@@ -31,6 +31,7 @@
     },
     "plugins": [
       "./plugins/withAndroidTvBanner",
+      "./plugins/withVideoProguard",
       "expo-router",
       [
         "expo-splash-screen",
@@ -40,7 +41,12 @@
           "imageWidth": 76
         }
       ],
-      "expo-video",
+      [
+        "expo-video",
+        {
+          "supportsPictureInPicture": true
+        }
+      ],
       "expo-status-bar"
     ],
     "experiments": {
