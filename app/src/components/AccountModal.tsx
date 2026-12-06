@@ -23,6 +23,7 @@ import {
   AuthSessionState,
   AuthConfigResponse,
   PairingCodeResponse,
+  RenewalRequestResponse,
 } from '../services/auth';
 import { StorageService } from '../services/storage';
 import {
@@ -65,6 +66,10 @@ export function AccountModal({
   const [pairingError, setPairingError] = useState<string | null>(null);
   const [isPairingLoading, setIsPairingLoading] = useState(false);
   const [remainingSeconds, setRemainingSeconds] = useState<number>(300);
+
+  // État Renouvellement Wave semi-automatique (QR Code -> /renew)
+  const [activeRenewal, setActiveRenewal] = useState<RenewalRequestResponse | null>(null);
+  const [isRenewLoading, setIsRenewLoading] = useState(false);
 
   // Détection Smart TV & TV Box (Android TV ou grand écran paysage)
   const { width, height } = useWindowDimensions();
@@ -206,21 +211,84 @@ export function AccountModal({
     }
   };
 
-  const handleSelectWavePlan = (planKey: '1m' | '3m' | '12m', amount: number, days: number) => {
-    const subId =
-      subscriber?.id ||
-      authSession?.user?.id ||
-      (subscriber?.phone ? `BK-${subscriber.phone}` : (phone ? `BK-${phone.replace(/\D/g, '')}` : ''));
-    const subName = subscriber?.prenom || authSession?.user?.fullName || prenom || 'Abonné';
-    const payerPhone = subscriber?.phone || authSession?.user?.email || phone || '';
-
-    if (!subId || !payerPhone) {
-      Alert.alert('Compte Requis', 'Connectez-vous d’abord pour associer votre renouvellement à votre compte.');
+  // Polling du statut de renouvellement Wave (attente -> à vérifier -> approuvé)
+  useEffect(() => {
+    if (!visible || !activeRenewal) return;
+    if (
+      activeRenewal.status === 'approved' ||
+      activeRenewal.status === 'rejected' ||
+      activeRenewal.status === 'expired'
+    ) {
       return;
     }
 
+    const timer = setInterval(async () => {
+      const updated = await AuthService.getRenewalStatus(activeRenewal.token);
+      if (!updated) return;
+      setActiveRenewal(updated);
+
+      if (updated.status === 'approved') {
+        clearInterval(timer);
+        setTvQrPlan(null);
+        const freshSession = await AuthService.refreshProfile();
+        if (freshSession && onAuthSessionUpdated) {
+          onAuthSessionUpdated(freshSession);
+        }
+        Alert.alert(
+          'Abonnement renouvelé !',
+          `Votre paiement Wave a été approuvé ! Votre accès Premium est prolongé (+${updated.durationDays} jours).`
+        );
+      }
+    }, 4000);
+
+    return () => clearInterval(timer);
+  }, [visible, activeRenewal, onAuthSessionUpdated]);
+
+  const handleStartRenewalQr = async (days: 30 | 90 | 365 = 30) => {
+    if (!authSession) {
+      Alert.alert('Connexion requise', 'Connectez-vous d’abord avec Google pour renouveler votre abonnement.');
+      return;
+    }
+    setIsRenewLoading(true);
+    const res = await AuthService.createRenewalRequest(days);
+    setIsRenewLoading(false);
+
+    if (res.error || !res.data) {
+      Alert.alert('Erreur', res.error || 'Impossible de préparer le renouvellement Wave.');
+      return;
+    }
+
+    const r = res.data;
+    setActiveRenewal(r);
+    const targetUrl = r.renewUrl || `https://bokktv.vercel.app/renew?token=${encodeURIComponent(r.token)}`;
+    const label = `Demande ${r.requestId} • ${r.durationDays} jours – ${Number(r.expectedAmountFcfa).toLocaleString('fr-FR')} F`;
+
+    if (isTvDevice) {
+      setTvQrPlan({ url: targetUrl, label });
+    } else {
+      Linking.openURL(targetUrl).catch(() => {
+        setTvQrPlan({ url: targetUrl, label });
+      });
+    }
+  };
+
+  const handleSelectWavePlan = (planKey: '1m' | '3m' | '12m', amount: number, days: number) => {
+    // Nouveau flux sécurisé QR Code /renew si compte Google Firebase actif
     if (authSession) {
-      AuthService.submitWaveClaim(planKey, amount, payerPhone).catch(() => {});
+      const d: 30 | 90 | 365 = days === 365 ? 365 : days === 90 ? 90 : 30;
+      handleStartRenewalQr(d);
+      return;
+    }
+
+    const subId =
+      subscriber?.id ||
+      (subscriber?.phone ? `BK-${subscriber.phone}` : (phone ? `BK-${phone.replace(/\D/g, '')}` : ''));
+    const subName = subscriber?.prenom || prenom || 'Abonné';
+    const payerPhone = subscriber?.phone || phone || '';
+
+    if (!subId || !payerPhone) {
+      Alert.alert('Numéro Requis', 'Veuillez saisir votre numéro de téléphone pour associer votre règlement à votre compte.');
+      return;
     }
 
     // 1. Notification automatique à l'administrateur dans Firestore
@@ -537,6 +605,88 @@ export function AccountModal({
                         </Text>
                       </View>
                     </View>
+
+                    {/* Bouton TV / Mobile "Renouveler mon abonnement (30 jours • 3 000 F)" */}
+                    <Pressable
+                      focusable={true}
+                      accessible={true}
+                      onFocus={() => setFocusedActionBtn('renew30')}
+                      onBlur={() => setFocusedActionBtn((p) => (p === 'renew30' ? null : p))}
+                      style={({ pressed }) => [
+                        styles.primaryBtn,
+                        { backgroundColor: theme.accent, marginBottom: 12 },
+                        focusedActionBtn === 'renew30' && {
+                          borderWidth: 2,
+                          borderColor: theme.focusRing,
+                        },
+                        pressed && { opacity: 0.85 },
+                      ]}
+                      onPress={() => handleStartRenewalQr(30)}
+                      disabled={isRenewLoading}
+                    >
+                      {isRenewLoading ? (
+                        <ActivityIndicator color={theme.onAccent} size="small" />
+                      ) : (
+                        <>
+                          <Ionicons name="qr-code-outline" size={18} color={theme.onAccent} />
+                          <Text style={[styles.primaryBtnText, { color: theme.onAccent }]}>
+                            Renouveler mon abonnement (30j • 3 000 F)
+                          </Text>
+                        </>
+                      )}
+                    </Pressable>
+
+                    {activeRenewal && (
+                      <View
+                        style={[
+                          styles.ruleNotice,
+                          {
+                            backgroundColor:
+                              activeRenewal.status === 'approved'
+                                ? 'rgba(102, 187, 106, 0.14)'
+                                : activeRenewal.status === 'rejected'
+                                ? 'rgba(227, 106, 138, 0.14)'
+                                : 'rgba(255, 200, 87, 0.12)',
+                            borderColor:
+                              activeRenewal.status === 'approved'
+                                ? NUVIO_TOKENS.success
+                                : activeRenewal.status === 'rejected'
+                                ? NUVIO_TOKENS.danger
+                                : NUVIO_TOKENS.warning,
+                          },
+                        ]}
+                      >
+                        <Ionicons
+                          name={
+                            activeRenewal.status === 'approved'
+                              ? 'checkmark-circle'
+                              : activeRenewal.status === 'rejected'
+                              ? 'close-circle'
+                              : 'time-outline'
+                          }
+                          size={18}
+                          color={
+                            activeRenewal.status === 'approved'
+                              ? NUVIO_TOKENS.success
+                              : activeRenewal.status === 'rejected'
+                              ? NUVIO_TOKENS.danger
+                              : NUVIO_TOKENS.warning
+                          }
+                        />
+                        <Text style={styles.ruleNoticeText}>
+                          Demande {activeRenewal.requestId} :{' '}
+                          {activeRenewal.status === 'awaiting_payment'
+                            ? 'En attente de paiement sur Wave'
+                            : activeRenewal.status === 'pending_verification'
+                            ? 'Paiement en cours de vérification par l’admin...'
+                            : activeRenewal.status === 'approved'
+                            ? 'Paiement approuvé ! Abonnement activé (+30 jours).'
+                            : activeRenewal.status === 'rejected'
+                            ? `Refusé : ${activeRenewal.rejectionReason || 'contactez le support'}`
+                            : 'Demande expirée'}
+                        </Text>
+                      </View>
+                    )}
 
                     {/* Gestion des appareils TV associés & révocation à distance */}
                     <View
@@ -1108,8 +1258,29 @@ export function AccountModal({
                   />
                 </View>
                 <Text style={styles.tvQrInstruction}>
-                  Pointez l'appareil photo ou l'application Wave de votre smartphone vers ce QR code pour valider votre Pass.
+                  {activeRenewal
+                    ? "Scannez ce QR Code avec votre téléphone, entrez votre nom + numéro Wave et réglez sur Wave. L'écran s'actualisera automatiquement après validation."
+                    : "Pointez l'appareil photo ou l'application Wave de votre smartphone vers ce QR code pour valider votre Pass."}
                 </Text>
+                {activeRenewal && (
+                  <Text
+                    style={[
+                      styles.countdownText,
+                      {
+                        marginTop: 8,
+                        color:
+                          activeRenewal.status === 'pending_verification'
+                            ? NUVIO_TOKENS.warning
+                            : NUVIO_TOKENS.info,
+                      },
+                    ]}
+                  >
+                    Statut :{' '}
+                    {activeRenewal.status === 'pending_verification'
+                      ? 'Paiement à vérifier par l’admin...'
+                      : 'En attente de scan & paiement Wave'}
+                  </Text>
+                )}
                 <Pressable
                   focusable={true}
                   hasTVPreferredFocus={true}

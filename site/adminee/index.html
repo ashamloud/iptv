@@ -661,6 +661,34 @@
             <div id="payments-list" style="max-height:600px; overflow-y:auto; padding:10px 0;">
                 <p style="text-align:center; color:var(--text-muted); padding:30px;">Chargement des déclarations de paiement...</p>
             </div>
+
+            <!-- ══ DEMANDES DE RENOUVELLEMENT WAVE (QR CODE TV + VÉRIFICATION ADMIN SÉCURISÉE) ══ -->
+            <div style="margin-top:26px; padding-top:22px; border-top:1px solid rgba(255,255,255,0.1);">
+                <div class="admin-card-header" style="flex-wrap:wrap; gap:12px; margin-bottom:14px;">
+                    <div>
+                        <h3 class="admin-card-title">🌊 Renouvellements Wave (QR Code TV & Comptes Google)</h3>
+                        <p style="font-size:0.78rem; color:var(--text-muted); margin-top:2px;">
+                            Vérifiez le paiement sur Wave Business puis cliquez sur « Approuver le paiement » (+30j automatiques). Wave peut masquer une partie du nom/numéro lors de paiements répétés : vérifiez bien l’ID de transaction ou demandez un reçu en cas de doute.
+                        </p>
+                    </div>
+                    <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
+                        <input type="password" id="admin-api-secret-input" placeholder="Clé ADMIN_API_SECRET Vercel" style="background:rgba(0,0,0,0.45); border:1px solid var(--border); color:#fff; padding:8px 12px; border-radius:8px; font-size:0.78rem; width:210px;">
+                        <button class="btn-action btn-action-primary" id="btn-load-renewals" style="height:36px; font-size:0.78rem;">🔄 Charger les demandes</button>
+                    </div>
+                </div>
+
+                <div class="sub-filter-bar" id="renewals-filter-bar">
+                    <button class="sub-filter-btn active" data-rnwfilter="pending_verification">🔎 Paiement à vérifier (<span id="rnw-count-verify">0</span>)</button>
+                    <button class="sub-filter-btn" data-rnwfilter="awaiting_payment">⏳ En attente (<span id="rnw-count-await">0</span>)</button>
+                    <button class="sub-filter-btn" data-rnwfilter="approved">✅ Approuvés (<span id="rnw-count-approved">0</span>)</button>
+                    <button class="sub-filter-btn" data-rnwfilter="rejected">✕ Refusés (<span id="rnw-count-rejected">0</span>)</button>
+                    <button class="sub-filter-btn" data-rnwfilter="all">Tous (<span id="rnw-count-all">0</span>)</button>
+                </div>
+
+                <div id="renewals-list" style="max-height:600px; overflow-y:auto; padding:10px 0;">
+                    <p style="text-align:center; color:var(--text-muted); padding:24px;">Entrez votre clé ADMIN_API_SECRET et cliquez sur « Charger les demandes ».</p>
+                </div>
+            </div>
         </section>
 
         <!-- ONGLET 5 : PLAYLISTS M3U & CATALOGUE ÉTENDU -->
@@ -1340,6 +1368,168 @@
                     renderPaymentClaims();
                 };
             });
+
+            // ── Demandes de Renouvellement QR Wave (/api/auth/admin) ──
+            let adminRenewals = [];
+            let currentRnwFilter = 'pending_verification';
+            const secretInput = document.getElementById('admin-api-secret-input');
+            const savedSecret = sessionStorage.getItem('bokk_admin_api_secret') || '';
+            if (secretInput && savedSecret) secretInput.value = savedSecret;
+
+            const RNW_STATUS_MAP = {
+                awaiting_payment: { label: '⏳ En attente de paiement', color: '#94a3b8', bg: 'rgba(148,163,184,0.16)' },
+                pending_verification: { label: '🔎 Paiement à vérifier', color: '#f59e0b', bg: 'rgba(245,158,11,0.18)' },
+                approved: { label: '✅ Paiement approuvé', color: '#22c55e', bg: 'rgba(34,197,94,0.18)' },
+                rejected: { label: '✕ Paiement refusé', color: '#e63946', bg: 'rgba(230,57,70,0.18)' },
+                expired: { label: '⌛ Demande expirée', color: '#64748b', bg: 'rgba(100,116,139,0.16)' },
+            };
+
+            async function loadAdminRenewals() {
+                const secret = (secretInput?.value || '').trim();
+                const container = document.getElementById('renewals-list');
+                if (!secret) {
+                    showToast('Saisissez la clé ADMIN_API_SECRET configurée sur Vercel.');
+                    return;
+                }
+                sessionStorage.setItem('bokk_admin_api_secret', secret);
+                if (container) container.innerHTML = '<p style="text-align:center; color:var(--text-muted); padding:24px;">Chargement des renouvellements...</p>';
+
+                try {
+                    const res = await fetch('/api/auth/admin', {
+                        headers: { 'x-admin-secret': secret },
+                    });
+                    const data = await res.json();
+                    if (!res.ok) {
+                        if (container) container.innerHTML = `<p style="text-align:center; color:var(--red); padding:20px;">${data.message || 'Clé ADMIN_API_SECRET invalide.'}</p>`;
+                        return;
+                    }
+                    adminRenewals = Array.isArray(data.renewalRequests) ? data.renewalRequests : [];
+                    renderAdminRenewals();
+                } catch {
+                    if (container) container.innerHTML = '<p style="text-align:center; color:var(--red); padding:20px;">Erreur réseau lors du chargement.</p>';
+                }
+            }
+
+            function renderAdminRenewals() {
+                const container = document.getElementById('renewals-list');
+                if (!container) return;
+
+                const counts = {
+                    pending_verification: adminRenewals.filter(r => r.status === 'pending_verification').length,
+                    awaiting_payment: adminRenewals.filter(r => r.status === 'awaiting_payment').length,
+                    approved: adminRenewals.filter(r => r.status === 'approved').length,
+                    rejected: adminRenewals.filter(r => r.status === 'rejected').length,
+                    all: adminRenewals.length,
+                };
+                document.getElementById('rnw-count-verify').textContent = counts.pending_verification;
+                document.getElementById('rnw-count-await').textContent = counts.awaiting_payment;
+                document.getElementById('rnw-count-approved').textContent = counts.approved;
+                document.getElementById('rnw-count-rejected').textContent = counts.rejected;
+                document.getElementById('rnw-count-all').textContent = counts.all;
+
+                const filtered = adminRenewals.filter(r => currentRnwFilter === 'all' ? true : r.status === currentRnwFilter);
+                if (filtered.length === 0) {
+                    container.innerHTML = '<p style="text-align:center; color:var(--text-muted); padding:24px;">Aucune demande dans cette catégorie.</p>';
+                    return;
+                }
+
+                container.innerHTML = '';
+                filtered.forEach((reqItem) => {
+                    const stInfo = RNW_STATUS_MAP[reqItem.status] || RNW_STATUS_MAP.awaiting_payment;
+                    const canDecide = reqItem.status === 'pending_verification' || reqItem.status === 'awaiting_payment';
+                    const amt = Number(reqItem.expectedAmountFcfa || 3000).toLocaleString('fr-FR');
+                    const createdFmt = reqItem.createdAt ? new Date(reqItem.createdAt).toLocaleString('fr-FR') : '';
+
+                    const card = document.createElement('div');
+                    card.className = 'channel-row';
+                    card.style.flexDirection = 'column';
+                    card.style.alignItems = 'stretch';
+                    card.style.borderLeft = `3px solid ${stInfo.color}`;
+
+                    card.innerHTML = `
+                        <div style="display:flex; justify-content:space-between; align-items:flex-start; gap:12px; flex-wrap:wrap;">
+                            <div>
+                                <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+                                    <span class="ch-id">${reqItem.requestId || reqItem.id}</span>
+                                    <strong>${reqItem.fullName || 'Nom non saisi'}</strong>
+                                    <span style="font-size:0.72rem; background:${stInfo.bg}; color:${stInfo.color}; padding:3px 9px; border-radius:999px; font-weight:700;">${stInfo.label}</span>
+                                </div>
+                                <div class="ch-group" style="display:flex; gap:12px; flex-wrap:wrap; margin-top:6px;">
+                                    <span>Compte : <strong>${reqItem.userEmail || reqItem.userId}</strong></span>
+                                    <span style="color:#38bdf8;">🌊 Wave : <strong>${reqItem.payerPhone || 'En attente'}</strong></span>
+                                    <span>Montant attendu : <strong>${amt} F</strong></span>
+                                    <span>Durée : <strong>${reqItem.durationDays || 30} jours</strong></span>
+                                    <span>Date : ${createdFmt}</span>
+                                    ${reqItem.waveTxId ? `<span>ID Wave : <code>${reqItem.waveTxId}</code></span>` : ''}
+                                </div>
+                            </div>
+                            ${canDecide ? `
+                                <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
+                                    <input type="text" class="rnw-tx-input" placeholder="ID transaction Wave (optionnel)" style="background:rgba(0,0,0,0.45); border:1px solid var(--border); color:#fff; padding:6px 10px; border-radius:8px; font-size:0.75rem; width:190px;">
+                                    <button class="btn-icon rnw-approve-btn" style="background:#22c55e; color:#fff; font-weight:800; padding:7px 14px;">✅ Approuver le paiement</button>
+                                    <button class="btn-icon rnw-reject-btn" style="background:rgba(230,57,70,0.2); color:#e63946; border:1px solid rgba(230,57,70,0.4); padding:7px 12px;">✕ Refuser</button>
+                                </div>
+                            ` : `
+                                <div style="font-size:0.76rem; color:var(--text-muted);">
+                                    ${reqItem.status === 'approved' && reqItem.newExpiresAt ? `Actif jusqu'au ${new Date(reqItem.newExpiresAt).toLocaleDateString('fr-FR')}` : (reqItem.rejectionReason || '')}
+                                </div>
+                            `}
+                        </div>
+                    `;
+
+                    if (canDecide) {
+                        card.querySelector('.rnw-approve-btn')?.addEventListener('click', async () => {
+                            const secret = (secretInput?.value || '').trim();
+                            const txVal = (card.querySelector('.rnw-tx-input')?.value || '').trim();
+                            if (!confirm(`Approuver le paiement de ${amt} F pour ${reqItem.userEmail || reqItem.userId} (+${reqItem.durationDays || 30} jours) ?`)) return;
+                            const res = await fetch('/api/auth/admin', {
+                                method: 'POST',
+                                headers: { 'Content-Type': 'application/json', 'x-admin-secret': secret },
+                                body: JSON.stringify({
+                                    action: 'approve_payment',
+                                    token: reqItem.id,
+                                    waveTxId: txVal,
+                                    receivedAmount: reqItem.expectedAmountFcfa || 3000,
+                                }),
+                            });
+                            const out = await res.json();
+                            if (res.ok) {
+                                showToast(`✅ Paiement approuvé ! Abonnement prolongé de ${reqItem.durationDays || 30} jours.`);
+                                loadAdminRenewals();
+                            } else {
+                                showToast(`❌ ${out.message || 'Erreur approbation'}`);
+                            }
+                        });
+
+                        card.querySelector('.rnw-reject-btn')?.addEventListener('click', async () => {
+                            const secret = (secretInput?.value || '').trim();
+                            const reason = prompt('Motif du refus (ex: Paiement non trouvé sur Wave, merci d’envoyer le reçu) :', 'Paiement non retrouvé sur Wave Business.');
+                            if (reason === null) return;
+                            const res = await fetch('/api/auth/admin', {
+                                method: 'POST',
+                                headers: { 'Content-Type': 'application/json', 'x-admin-secret': secret },
+                                body: JSON.stringify({ action: 'reject_payment', token: reqItem.id, reason }),
+                            });
+                            if (res.ok) {
+                                showToast('Paiement refusé.');
+                                loadAdminRenewals();
+                            }
+                        });
+                    }
+                    container.appendChild(card);
+                });
+            }
+
+            document.getElementById('btn-load-renewals')?.addEventListener('click', loadAdminRenewals);
+            document.querySelectorAll('#renewals-filter-bar .sub-filter-btn').forEach(btn => {
+                btn.onclick = () => {
+                    document.querySelectorAll('#renewals-filter-bar .sub-filter-btn').forEach(b => b.classList.remove('active'));
+                    btn.classList.add('active');
+                    currentRnwFilter = btn.dataset.rnwfilter;
+                    renderAdminRenewals();
+                };
+            });
+            if (savedSecret) loadAdminRenewals();
         });
 
         function updatePaywallButtonUI() {

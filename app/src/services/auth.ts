@@ -65,6 +65,32 @@ export interface PairingCodeResponse {
   expiresInSeconds: number;
 }
 
+export type RenewalStatus =
+  | 'awaiting_payment'
+  | 'pending_verification'
+  | 'approved'
+  | 'rejected'
+  | 'expired';
+
+export interface RenewalRequestResponse {
+  token: string;
+  requestId: string;
+  userId: string;
+  userEmail: string;
+  fullName: string;
+  payerPhone: string;
+  planCode: string;
+  durationDays: number;
+  expectedAmountFcfa: number;
+  status: RenewalStatus;
+  rejectionReason?: string;
+  waveUrl: string;
+  renewUrl?: string;
+  expiresAt: string;
+  newExpiresAt?: string | null;
+  createdAt: string;
+}
+
 export function getChannelTier(channel: Channel): 'free' | 'premium' {
   const explicit = (channel as any)?.tier;
   if (explicit === 'free' || explicit === 'premium') return explicit;
@@ -341,6 +367,45 @@ export const AuthService = {
       return res.ok;
     } catch {
       return false;
+    }
+  },
+
+  async createRenewalRequest(
+    durationDays: 30 | 90 | 365 = 30
+  ): Promise<{ data?: RenewalRequestResponse; error?: string }> {
+    const existing = await this.getStoredSession();
+    if (!existing?.sessionToken) {
+      return { error: 'Connectez-vous d’abord avec Google pour renouveler.' };
+    }
+    try {
+      const res = await fetch(`${AUTH_API_BASE}/renew/create`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${existing.sessionToken}`,
+        },
+        body: JSON.stringify({ durationDays }),
+      });
+      const json = await res.json();
+      if (!res.ok) {
+        return { error: json?.message || 'Impossible de créer la demande de renouvellement.' };
+      }
+      return { data: json as RenewalRequestResponse };
+    } catch {
+      return { error: 'Erreur réseau lors de la création de la demande Wave.' };
+    }
+  },
+
+  async getRenewalStatus(token: string): Promise<RenewalRequestResponse | null> {
+    try {
+      const res = await fetch(
+        `${AUTH_API_BASE}/renew/status?token=${encodeURIComponent(token)}&_t=${Date.now()}`,
+        { headers: { 'Cache-Control': 'no-cache' } }
+      );
+      if (!res.ok) return null;
+      return (await res.json()) as RenewalRequestResponse;
+    } catch {
+      return null;
     }
   },
 

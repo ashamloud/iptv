@@ -27,6 +27,14 @@ const CODE_TTL_SECONDS = 300; // 5 minutes exactement
 const SESSION_TTL_DAYS = 30;
 const STREAM_HEARTBEAT_STALE_MS = 95 * 1000;
 const MAX_CODE_ATTEMPTS = 5;
+const RENEW_QR_TTL_SECONDS = 1800; // QR renouvellement valable 30 minutes
+const WAVE_BUSINESS_BASE_URL = 'https://pay.wave.com/m/M_sn_cop5B9UJYF8P/c/sn/';
+
+const RENEW_PLANS = {
+  '30': { planCode: '1m', durationDays: 30, amountFcfa: 3000, label: '30 jours' },
+  '90': { planCode: '3m', durationDays: 90, amountFcfa: 7500, label: '3 mois (90 jours)' },
+  '365': { planCode: '12m', durationDays: 365, amountFcfa: 25000, label: '12 mois (365 jours)' },
+};
 
 let saTokenCache = { accessToken: '', expiresAt: 0 };
 let firebaseCertsCache = { certs: {}, expiresAt: 0 };
@@ -1299,6 +1307,213 @@ async function handlePaymentClaim(req, res) {
   return sendJson(res, 200, { success: true, payment });
 }
 
+// ── Renouvellement semi-automatique Wave Business (QR Code TV -> Téléphone -> Admin) ──
+
+function buildPublicRenewPayload(reqDoc) {
+  const waveUrl = `${WAVE_BUSINESS_BASE_URL}?amount=${reqDoc.expectedAmountFcfa || 3000}`;
+  return {
+    token: reqDoc.id,
+    requestId: reqDoc.requestId,
+    userId: reqDoc.userId,
+    userEmail: reqDoc.userEmail || '',
+    fullName: reqDoc.fullName || '',
+    payerPhone: reqDoc.payerPhone || '',
+    planCode: reqDoc.planCode || '1m',
+    durationDays: reqDoc.durationDays || 30,
+    expectedAmountFcfa: reqDoc.expectedAmountFcfa || 3000,
+    status: reqDoc.status,
+    rejectionReason: reqDoc.rejectionReason || '',
+    waveTxId: reqDoc.waveTxId || '',
+    waveUrl,
+    expiresAt: reqDoc.expiresAt,
+    newExpiresAt: reqDoc.newExpiresAt || null,
+    createdAt: reqDoc.createdAt,
+  };
+}
+
+async function handleRenewCreate(req, res) {
+  if (!isFirebaseAdminConfigured()) {
+    return sendJson(res, 503, { error: 'SERVER_NOT_CONFIGURED' });
+  }
+  const auth = await authenticateBearer(req);
+  if (auth.error) {
+    return sendJson(res, auth.status, { error: 'UNAUTHORIZED', message: auth.error });
+  }
+
+  const ip = getClientIp(req);
+  const rl = await checkRateLimit(`renew_create:${auth.user.id}`, 'renew_create', 8, 900, 600);
+  if (!rl.allowed) {
+    return sendJson(res, 429, {
+      error: 'RATE_LIMITED',
+      message: `Trop de demandes de renouvellement. Réessayez dans ${rl.retryAfterSec}s.`,
+    });
+  }
+
+  const body = await readJsonBody(req);
+  const planCfg = RENEW_PLANS[String(body.durationDays || '30')] || RENEW_PLANS['30'];
+  const now = new Date();
+
+  // Empêcher les doubles demandes actives pour le même compte
+  const existingUserReqs = await fsQueryEquals('renewal_requests', 'userId', auth.user.id, 30);
+  const activeReq = existingUserReqs.find(
+    (r) =>
+      (r.status === 'awaiting_payment' || r.status === 'pending_verification') &&
+      r.expiresAt &&
+      new Date(r.expiresAt) > now &&
+      Number(r.durationDays) === planCfg.durationDays
+  );
+
+  const limits = getLimits();
+  if (activeReq) {
+    return sendJson(res, 200, {
+      ...buildPublicRenewPayload(activeReq),
+      renewUrl: `${limits.publicBaseUrl}/renew?token=${encodeURIComponent(activeReq.id)}`,
+      reused: true,
+    });
+  }
+
+  const token = `rnw_${generateRandomToken(20)}`;
+  const requestId = `REN-${crypto.randomBytes(3).toString('hex').toUpperCase()}`;
+  const expiresAt = new Date(now.getTime() + RENEW_QR_TTL_SECONDS * 1000);
+
+  const created = await fsSetDoc('renewal_requests', token, {
+    requestId,
+    userId: auth.user.id,
+    userEmail: auth.user.email || '',
+    fullName: auth.user.fullName || '',
+    payerPhone: '',
+    deviceId: auth.device.id,
+    deviceName: auth.device.deviceName || 'TV',
+    planCode: planCfg.planCode,
+    durationDays: planCfg.durationDays,
+    expectedAmountFcfa: planCfg.amountFcfa,
+    status: 'awaiting_payment',
+    waveTxId: '',
+    receivedAmount: 0,
+    rejectionReason: '',
+    newExpiresAt: null,
+    ipAddress: ip,
+    expiresAt,
+    submittedAt: null,
+    returnedAt: null,
+    approvedAt: null,
+    rejectedAt: null,
+    createdAt: now,
+  });
+
+  return sendJson(res, 200, {
+    ...buildPublicRenewPayload(created),
+    renewUrl: `${limits.publicBaseUrl}/renew?token=${encodeURIComponent(token)}`,
+  });
+}
+
+async function handleRenewStatus(req, res, urlObj) {
+  if (!isFirebaseAdminConfigured()) {
+    return sendJson(res, 503, { error: 'SERVER_NOT_CONFIGURED' });
+  }
+  const token = String(urlObj.searchParams.get('token') || '').trim();
+  if (!token) {
+    return sendJson(res, 400, { error: 'TOKEN_REQUIRED', message: 'Jeton de renouvellement manquant.' });
+  }
+
+  let doc = await fsGetDoc('renewal_requests', token);
+  if (!doc) {
+    return sendJson(res, 404, { error: 'NOT_FOUND', message: 'Demande introuvable ou expirée.' });
+  }
+
+  if (doc.status === 'awaiting_payment' && doc.expiresAt && new Date(doc.expiresAt) <= new Date()) {
+    doc = await fsPatchDoc('renewal_requests', token, { status: 'expired' });
+  }
+
+  return sendJson(res, 200, buildPublicRenewPayload(doc));
+}
+
+async function handleRenewSubmit(req, res) {
+  if (!isFirebaseAdminConfigured()) {
+    return sendJson(res, 503, { error: 'SERVER_NOT_CONFIGURED' });
+  }
+  const ip = getClientIp(req);
+  const rl = await checkRateLimit(`renew_submit:${ip}`, 'renew_submit', 20, 600, 600);
+  if (!rl.allowed) {
+    return sendJson(res, 429, {
+      error: 'RATE_LIMITED',
+      message: `Trop de tentatives. Réessayez dans ${rl.retryAfterSec}s.`,
+    });
+  }
+
+  const body = await readJsonBody(req);
+  if (body.website || body.hp_field) {
+    return sendJson(res, 400, { error: 'BOT_DETECTED' });
+  }
+
+  const token = String(body.token || '').trim();
+  const fullName = String(body.fullName || '').trim().slice(0, 80);
+  const payerPhone = String(body.payerPhone || '').trim().slice(0, 32);
+
+  if (!token) return sendJson(res, 400, { error: 'TOKEN_REQUIRED', message: 'Lien de renouvellement invalide.' });
+  if (fullName.length < 2) {
+    return sendJson(res, 400, { error: 'INVALID_NAME', message: 'Veuillez entrer votre nom complet.' });
+  }
+  const phoneDigits = payerPhone.replace(/\D/g, '');
+  if (phoneDigits.length < 7) {
+    return sendJson(res, 400, { error: 'INVALID_PHONE', message: 'Veuillez entrer un numéro Wave valide.' });
+  }
+
+  const doc = await fsGetDoc('renewal_requests', token);
+  if (!doc) {
+    return sendJson(res, 404, { error: 'NOT_FOUND', message: 'Demande de renouvellement introuvable.' });
+  }
+  if (doc.status === 'approved') {
+    return sendJson(res, 409, { error: 'ALREADY_APPROVED', message: 'Ce paiement a déjà été approuvé.' });
+  }
+  if (doc.status === 'rejected') {
+    return sendJson(res, 409, { error: 'REJECTED', message: 'Cette demande a été refusée. Générez un nouveau QR code.' });
+  }
+  if (doc.status === 'expired' || (doc.status === 'awaiting_payment' && doc.expiresAt && new Date(doc.expiresAt) <= new Date())) {
+    await fsPatchDoc('renewal_requests', token, { status: 'expired' });
+    return sendJson(res, 410, { error: 'EXPIRED', message: 'Ce QR code a expiré. Générez-en un nouveau sur votre TV.' });
+  }
+
+  const updated = await fsPatchDoc('renewal_requests', token, {
+    fullName,
+    payerPhone,
+    submittedAt: new Date(),
+  });
+
+  return sendJson(res, 200, {
+    success: true,
+    ...buildPublicRenewPayload(updated),
+  });
+}
+
+async function handleRenewMarkReturned(req, res) {
+  if (!isFirebaseAdminConfigured()) {
+    return sendJson(res, 503, { error: 'SERVER_NOT_CONFIGURED' });
+  }
+  const body = await readJsonBody(req);
+  const token = String(body.token || '').trim();
+  if (!token) return sendJson(res, 400, { error: 'TOKEN_REQUIRED' });
+
+  const doc = await fsGetDoc('renewal_requests', token);
+  if (!doc) return sendJson(res, 404, { error: 'NOT_FOUND' });
+
+  // Ne jamais modifier une demande déjà approuvée, refusée ou expirée
+  if (doc.status === 'approved' || doc.status === 'rejected' || doc.status === 'expired') {
+    return sendJson(res, 200, buildPublicRenewPayload(doc));
+  }
+  if (doc.status === 'awaiting_payment' && doc.expiresAt && new Date(doc.expiresAt) <= new Date()) {
+    const exp = await fsPatchDoc('renewal_requests', token, { status: 'expired' });
+    return sendJson(res, 200, buildPublicRenewPayload(exp));
+  }
+
+  const updated = await fsPatchDoc('renewal_requests', token, {
+    status: 'pending_verification',
+    returnedAt: new Date(),
+  });
+
+  return sendJson(res, 200, buildPublicRenewPayload(updated));
+}
+
 async function handleLogout(req, res) {
   if (!isFirebaseAdminConfigured()) {
     return sendJson(res, 200, { success: true });
@@ -1321,25 +1536,147 @@ async function handleAdmin(req, res, urlObj) {
   }
 
   if (req.method === 'GET') {
-    const [users, subscriptions, devices, payments] = await Promise.all([
+    const [users, subscriptions, devices, payments, renewalRequests] = await Promise.all([
       fsListCollection('users', 100),
       fsListCollection('subscriptions', 100),
       fsListCollection('devices', 150),
       fsListCollection('payments', 100),
+      fsListCollection('renewal_requests', 120),
     ]);
+    const now = Date.now();
+    const normalizedRenewals = renewalRequests
+      .map((r) => {
+        if (r.status === 'awaiting_payment' && r.expiresAt && new Date(r.expiresAt).getTime() <= now) {
+          return { ...r, status: 'expired' };
+        }
+        return r;
+      })
+      .sort((a, b) => new Date(b.createdAt || 0).getTime() - new Date(a.createdAt || 0).getTime());
+
     return sendJson(res, 200, {
       users,
       subscriptions,
       devices: devices.filter((d) => !d.revokedAt),
       payments,
+      renewalRequests: normalizedRenewals,
     });
   }
 
   const body = await readJsonBody(req);
   const action = String(body.action || '');
   const userId = String(body.userId || '');
-  if (!userId && action !== 'revoke_device') {
+  if (!userId && !['revoke_device', 'approve_payment', 'reject_payment'].includes(action)) {
     return sendJson(res, 400, { error: 'userId requis' });
+  }
+
+  if (action === 'approve_payment') {
+    const token = String(body.token || '').trim();
+    if (!token) return sendJson(res, 400, { error: 'Jeton de demande manquant.' });
+
+    const reqDoc = await fsGetDoc('renewal_requests', token);
+    if (!reqDoc) return sendJson(res, 404, { error: 'Demande introuvable.' });
+
+    if (reqDoc.status === 'approved') {
+      return sendJson(res, 409, { error: 'ALREADY_APPROVED', message: 'Cette demande a déjà été approuvée.' });
+    }
+    if (reqDoc.status === 'rejected') {
+      return sendJson(res, 409, { error: 'ALREADY_REJECTED', message: 'Cette demande a déjà été refusée.' });
+    }
+    if (reqDoc.status === 'expired' || (reqDoc.status === 'awaiting_payment' && reqDoc.expiresAt && new Date(reqDoc.expiresAt) <= new Date())) {
+      await fsPatchDoc('renewal_requests', token, { status: 'expired' });
+      return sendJson(res, 410, { error: 'EXPIRED', message: 'Cette demande est expirée.' });
+    }
+
+    const expectedAmount = Number(reqDoc.expectedAmountFcfa || 3000);
+    if (body.receivedAmount !== undefined && body.receivedAmount !== null && body.receivedAmount !== '') {
+      const received = Number(body.receivedAmount);
+      if (received !== expectedAmount) {
+        return sendJson(res, 400, {
+          error: 'AMOUNT_MISMATCH',
+          message: `Le montant reçu (${received} F) ne correspond pas au montant attendu (${expectedAmount} F).`,
+        });
+      }
+    }
+
+    const durationDays = Math.max(1, Number(reqDoc.durationDays || 30));
+    const currentSub = await fsGetDoc('subscriptions', reqDoc.userId);
+    const now = new Date();
+    const hasActiveTime =
+      currentSub &&
+      currentSub.plan === 'premium' &&
+      currentSub.status === 'active' &&
+      currentSub.expiresAt &&
+      new Date(currentSub.expiresAt).getTime() > now.getTime();
+
+    const baseTime = hasActiveTime ? new Date(currentSub.expiresAt).getTime() : now.getTime();
+    const newExpiresAt = new Date(baseTime + durationDays * 86400 * 1000);
+    const limits = getLimits();
+    const maxDevices = Math.max(
+      Number(currentSub?.maxDevices || limits.premiumMaxDevices),
+      limits.premiumMaxDevices
+    );
+
+    await fsSetDoc('subscriptions', reqDoc.userId, {
+      userId: reqDoc.userId,
+      plan: 'premium',
+      status: 'active',
+      maxDevices,
+      maxConcurrentStreams: Math.max(
+        Number(currentSub?.maxConcurrentStreams || limits.premiumMaxStreams),
+        limits.premiumMaxStreams
+      ),
+      startedAt: currentSub?.startedAt ? new Date(currentSub.startedAt) : now,
+      expiresAt: newExpiresAt,
+      updatedAt: now,
+    });
+
+    const waveTxId = String(body.waveTxId || '').trim().slice(0, 80);
+    await fsPatchDoc('renewal_requests', token, {
+      status: 'approved',
+      waveTxId,
+      receivedAmount: expectedAmount,
+      approvedAt: now,
+      newExpiresAt,
+    });
+
+    const paymentId = `pay_${Date.now()}_${generateRandomToken(6)}`;
+    await fsSetDoc('payments', paymentId, {
+      userId: reqDoc.userId,
+      userEmail: reqDoc.userEmail || '',
+      requestId: reqDoc.requestId,
+      provider: 'wave',
+      planCode: reqDoc.planCode || '1m',
+      amountFcfa: expectedAmount,
+      currency: 'XOF',
+      payerPhone: reqDoc.payerPhone || '',
+      externalTxId: waveTxId,
+      status: 'paid',
+      createdAt: reqDoc.createdAt ? new Date(reqDoc.createdAt) : now,
+      paidAt: now,
+    });
+
+    return sendJson(res, 200, {
+      success: true,
+      requestId: reqDoc.requestId,
+      newExpiresAt: newExpiresAt.toISOString(),
+    });
+  }
+
+  if (action === 'reject_payment') {
+    const token = String(body.token || '').trim();
+    if (!token) return sendJson(res, 400, { error: 'Jeton de demande manquant.' });
+    const reqDoc = await fsGetDoc('renewal_requests', token);
+    if (!reqDoc) return sendJson(res, 404, { error: 'Demande introuvable.' });
+    if (reqDoc.status === 'approved') {
+      return sendJson(res, 409, { error: 'ALREADY_APPROVED', message: 'Impossible de refuser un paiement déjà approuvé.' });
+    }
+    const reason = String(body.reason || 'Paiement non retrouvé sur Wave Business. Merci d’envoyer votre reçu.').slice(0, 200);
+    await fsPatchDoc('renewal_requests', token, {
+      status: 'rejected',
+      rejectionReason: reason,
+      rejectedAt: new Date(),
+    });
+    return sendJson(res, 200, { success: true });
   }
 
   if (action === 'set_status') {
@@ -1423,6 +1760,10 @@ module.exports = async (req, res) => {
     if (route === 'stream/authorize' && req.method === 'POST') return await handleStreamAuthorize(req, res);
     if (route === 'stream/release' && req.method === 'POST') return await handleStreamRelease(req, res);
     if (route === 'payments/claim' && req.method === 'POST') return await handlePaymentClaim(req, res);
+    if (route === 'renew/create' && req.method === 'POST') return await handleRenewCreate(req, res);
+    if (route === 'renew/status' && req.method === 'GET') return await handleRenewStatus(req, res, urlObj);
+    if (route === 'renew/submit' && req.method === 'POST') return await handleRenewSubmit(req, res);
+    if (route === 'renew/mark-returned' && req.method === 'POST') return await handleRenewMarkReturned(req, res);
     if (route === 'logout' && req.method === 'POST') return await handleLogout(req, res);
     if (route === 'admin') return await handleAdmin(req, res, urlObj);
 

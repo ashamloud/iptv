@@ -21,6 +21,9 @@ service cloud.firestore {
     match /payments/{docId} {
       allow read, write: if false;
     }
+    match /renewal_requests/{docId} {
+      allow read, write: if false;
+    }
     match /auth_rate_limits/{docId} {
       allow read, write: if false;
     }

@@ -1,0 +1,468 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0" />
+  <title>BOKK TV — Renouveler mon abonnement</title>
+  <link rel="icon" type="image/png" href="/favicon.png" />
+  <style>
+    :root {
+      --bg: #0D0D0D;
+      --surface: #1A1A1A;
+      --card: #222222;
+      --border: #252A2A;
+      --border-strong: #3A4040;
+      --text: #F5F7F8;
+      --text-sec: #B8BEC5;
+      --text-muted: #969CA3;
+      --accent: #F5F5F5;
+      --on-accent: #111111;
+      --wave: #1DC4FF;
+      --success: #66BB6A;
+      --warning: #FFC857;
+      --danger: #E36A8A;
+    }
+
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, sans-serif;
+      background: radial-gradient(circle at top, rgba(29, 196, 255, 0.14), transparent 55%), var(--bg);
+      color: var(--text);
+      min-height: 100vh;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 18px 14px;
+    }
+
+    .card {
+      width: 100%;
+      max-width: 480px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 28px;
+      padding: 26px 20px;
+    }
+
+    .top-bar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      margin-bottom: 18px;
+    }
+
+    .brand {
+      font-size: 20px;
+      font-weight: 800;
+      letter-spacing: -0.4px;
+    }
+
+    .status-pill {
+      font-size: 13px;
+      font-weight: 700;
+      padding: 6px 12px;
+      border-radius: 999px;
+      background: rgba(255, 255, 255, 0.1);
+      color: var(--text);
+    }
+    .status-pill.pending_verification {
+      background: rgba(255, 200, 87, 0.16);
+      color: var(--warning);
+      border: 1px solid rgba(255, 200, 87, 0.4);
+    }
+    .status-pill.approved {
+      background: rgba(102, 187, 106, 0.18);
+      color: var(--success);
+      border: 1px solid rgba(102, 187, 106, 0.45);
+    }
+    .status-pill.rejected, .status-pill.expired {
+      background: rgba(227, 106, 138, 0.16);
+      color: var(--danger);
+      border: 1px solid rgba(227, 106, 138, 0.4);
+    }
+
+    h1 {
+      font-size: 26px;
+      line-height: 32px;
+      font-weight: 700;
+      margin-bottom: 8px;
+    }
+
+    .lead {
+      font-size: 16px;
+      line-height: 23px;
+      color: var(--text-sec);
+      margin-bottom: 18px;
+    }
+
+    .price-box {
+      background: var(--card);
+      border: 1px solid var(--border-strong);
+      border-radius: 20px;
+      padding: 18px;
+      margin-bottom: 18px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+    }
+
+    .price-duration {
+      font-size: 18px;
+      font-weight: 700;
+    }
+    .price-account {
+      font-size: 13px;
+      color: var(--text-muted);
+      margin-top: 4px;
+    }
+    .price-amount {
+      font-size: 26px;
+      font-weight: 800;
+      color: var(--wave);
+      white-space: nowrap;
+    }
+
+    .field-group {
+      margin-bottom: 16px;
+    }
+
+    label {
+      display: block;
+      font-size: 16px;
+      font-weight: 600;
+      color: var(--text);
+      margin-bottom: 8px;
+    }
+
+    input[type="text"],
+    input[type="tel"] {
+      width: 100%;
+      height: 56px;
+      background: var(--bg);
+      border: 1.5px solid var(--border-strong);
+      border-radius: 16px;
+      color: var(--text);
+      font-size: 18px;
+      font-weight: 600;
+      padding: 0 16px;
+      outline: none;
+    }
+    input:focus {
+      border-color: var(--wave);
+    }
+
+    .btn-wave {
+      width: 100%;
+      height: 60px;
+      background: var(--wave);
+      color: #061826;
+      border: none;
+      border-radius: 18px;
+      font-size: 18px;
+      font-weight: 800;
+      cursor: pointer;
+      margin-top: 6px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+    }
+    .btn-wave:disabled { opacity: 0.55; cursor: not-allowed; }
+
+    .btn-secondary {
+      width: 100%;
+      height: 54px;
+      background: var(--card);
+      color: var(--text);
+      border: 1.5px solid var(--border-strong);
+      border-radius: 16px;
+      font-size: 16px;
+      font-weight: 700;
+      cursor: pointer;
+      margin-top: 12px;
+    }
+
+    .status-panel {
+      display: none;
+      border-radius: 20px;
+      padding: 18px;
+      margin-bottom: 16px;
+      font-size: 16px;
+      line-height: 24px;
+    }
+    .status-panel.show { display: block; }
+    .status-panel.info {
+      background: rgba(255, 200, 87, 0.12);
+      border: 1px solid rgba(255, 200, 87, 0.4);
+      color: #FFF3D1;
+    }
+    .status-panel.success {
+      background: rgba(102, 187, 106, 0.16);
+      border: 1px solid rgba(102, 187, 106, 0.45);
+      color: #E3F9E4;
+    }
+    .status-panel.error {
+      background: rgba(227, 106, 138, 0.14);
+      border: 1px solid rgba(227, 106, 138, 0.45);
+      color: #FCE5EC;
+    }
+
+    .hp-field {
+      position: absolute;
+      left: -9999px;
+      opacity: 0;
+    }
+
+    .help-text {
+      margin-top: 14px;
+      font-size: 13.5px;
+      line-height: 20px;
+      color: var(--text-muted);
+      text-align: center;
+    }
+  </style>
+</head>
+<body>
+  <main class="card">
+    <div class="top-bar">
+      <div class="brand">BOKK TV</div>
+      <span id="status-pill" class="status-pill">Chargement...</span>
+    </div>
+
+    <h1 id="page-title">Renouveler mon abonnement</h1>
+    <p id="page-lead" class="lead">
+      Entrez votre nom et le numéro Wave qui va payer, puis appuyez sur le bouton bleu.
+    </p>
+
+    <div class="price-box" id="price-box">
+      <div>
+        <div class="price-duration" id="duration-label">Durée : 30 jours</div>
+        <div class="price-account" id="account-label">Compte BOKK TV</div>
+      </div>
+      <div class="price-amount" id="amount-label">3 000 F</div>
+    </div>
+
+    <div id="status-panel" class="status-panel"></div>
+
+    <form id="renew-form" onsubmit="handleContinueToWave(event)">
+      <input type="text" id="hp-website" class="hp-field" tabindex="-1" autocomplete="off" />
+
+      <div class="field-group">
+        <label for="full-name">Votre nom complet</label>
+        <input id="full-name" type="text" placeholder="Ex : Moussa Diop" required />
+      </div>
+
+      <div class="field-group">
+        <label for="payer-phone">Numéro Wave utilisé pour payer</label>
+        <input id="payer-phone" type="tel" inputmode="tel" placeholder="Ex : 77 123 45 67" required />
+      </div>
+
+      <button type="submit" id="btn-continue" class="btn-wave">
+        Continuer vers Wave (3 000 F)
+      </button>
+    </form>
+
+    <button id="btn-returned" class="btn-secondary" style="display:none;" onclick="markReturnedFromWave()">
+      J'ai payé sur Wave — Vérifier mon paiement
+    </button>
+
+    <p class="help-text" id="footer-help">
+      Après paiement sur Wave, revenez ici. L'administrateur vérifiera et activera votre TV en quelques instants.
+    </p>
+  </main>
+
+  <script>
+    const STATUS_LABELS = {
+      awaiting_payment: 'En attente de paiement',
+      pending_verification: 'Paiement à vérifier',
+      approved: 'Paiement approuvé',
+      rejected: 'Paiement refusé',
+      expired: 'Demande expirée',
+    };
+
+    const params = new URLSearchParams(window.location.search);
+    const token = (params.get('token') || '').trim();
+    let currentData = null;
+    let pollTimer = null;
+
+    const formEl = document.getElementById('renew-form');
+    const fullNameEl = document.getElementById('full-name');
+    const payerPhoneEl = document.getElementById('payer-phone');
+    const continueBtn = document.getElementById('btn-continue');
+    const returnedBtn = document.getElementById('btn-returned');
+    const statusPill = document.getElementById('status-pill');
+    const statusPanel = document.getElementById('status-panel');
+
+    function setPanel(type, html) {
+      statusPanel.className = `status-panel show ${type}`;
+      statusPanel.innerHTML = html;
+    }
+
+    function escapeHtml(s) {
+      return String(s || '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;');
+    }
+
+    function applyStatusUI(data) {
+      currentData = data;
+      const st = data.status || 'awaiting_payment';
+      statusPill.className = `status-pill ${st}`;
+      statusPill.textContent = STATUS_LABELS[st] || st;
+
+      const amt = Number(data.expectedAmountFcfa || 3000).toLocaleString('fr-FR');
+      const days = Number(data.durationDays || 30);
+      document.getElementById('duration-label').textContent = `Durée : ${days} jours`;
+      document.getElementById('amount-label').textContent = `${amt} F`;
+      document.getElementById('account-label').textContent = `Compte : ${data.userEmail || data.userId} • Demande ${data.requestId}`;
+      continueBtn.textContent = `Continuer vers Wave (${amt} F)`;
+
+      if (!fullNameEl.value && data.fullName) fullNameEl.value = data.fullName;
+      if (!payerPhoneEl.value && data.payerPhone) payerPhoneEl.value = data.payerPhone;
+
+      if (st === 'approved') {
+        formEl.style.display = 'none';
+        returnedBtn.style.display = 'none';
+        document.getElementById('page-title').textContent = 'Abonnement renouvelé !';
+        document.getElementById('page-lead').textContent = 'Votre paiement Wave a bien été vérifié et approuvé.';
+        const expDate = data.newExpiresAt
+          ? new Date(data.newExpiresAt).toLocaleDateString('fr-FR', { day: '2-digit', month: 'long', year: 'numeric' })
+          : '';
+        setPanel(
+          'success',
+          `<strong>Confirmé !</strong> Votre abonnement BOKK TV Premium est actif${expDate ? ` jusqu'au <b>${escapeHtml(expDate)}</b>` : ''}. Vous pouvez maintenant regarder sur votre télévision.`
+        );
+        if (pollTimer) clearInterval(pollTimer);
+        return;
+      }
+
+      if (st === 'rejected') {
+        formEl.style.display = 'none';
+        returnedBtn.style.display = 'none';
+        document.getElementById('page-title').textContent = 'Paiement refusé';
+        setPanel(
+          'error',
+          `<strong>Demande refusée :</strong> ${escapeHtml(data.rejectionReason || 'Paiement introuvable sur Wave. Générez un nouveau QR code depuis votre TV ou contactez le support.')}`
+        );
+        if (pollTimer) clearInterval(pollTimer);
+        return;
+      }
+
+      if (st === 'expired') {
+        formEl.style.display = 'none';
+        returnedBtn.style.display = 'none';
+        document.getElementById('page-title').textContent = 'QR Code expiré';
+        setPanel('error', 'Cette demande a expiré. Retournez sur votre télévision pour afficher un nouveau QR code.');
+        if (pollTimer) clearInterval(pollTimer);
+        return;
+      }
+
+      if (st === 'pending_verification') {
+        formEl.style.display = 'none';
+        returnedBtn.style.display = 'none';
+        document.getElementById('page-title').textContent = 'Paiement en cours de vérification';
+        document.getElementById('page-lead').textContent =
+          'Merci ! Votre demande a bien été transmise. L’administrateur vérifie votre transfert sur Wave Business.';
+        setPanel(
+          'info',
+          `<b>Statut : Paiement à vérifier</b><br/>Montant attendu : <b>${amt} F</b> • Numéro Wave : <b>${escapeHtml(data.payerPhone || '')}</b><br/>Cette page se mettra à jour automatiquement dès la validation.`
+        );
+        return;
+      }
+
+      // awaiting_payment : si déjà redirigé vers Wave sur cet appareil, montrer le bouton de retour
+      if (sessionStorage.getItem(`bokk_wave_opened_${token}`) === '1') {
+        returnedBtn.style.display = 'block';
+      }
+    }
+
+    async function loadRenewStatus() {
+      if (!token) {
+        statusPill.textContent = 'Lien invalide';
+        formEl.style.display = 'none';
+        setPanel('error', 'Aucun code de renouvellement détecté. Scannez le QR code affiché sur votre télévision.');
+        return;
+      }
+      try {
+        const res = await fetch(`/api/auth/renew/status?token=${encodeURIComponent(token)}&_t=${Date.now()}`);
+        const data = await res.json();
+        if (!res.ok) {
+          formEl.style.display = 'none';
+          statusPill.textContent = 'Introuvable';
+          setPanel('error', escapeHtml(data.message || 'Demande introuvable.'));
+          return;
+        }
+        applyStatusUI(data);
+      } catch {
+        setPanel('error', 'Connexion impossible. Vérifiez votre réseau.');
+      }
+    }
+
+    async function handleContinueToWave(e) {
+      e.preventDefault();
+      if (!token) return;
+      continueBtn.disabled = true;
+
+      try {
+        const res = await fetch('/api/auth/renew/submit', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            token,
+            fullName: fullNameEl.value.trim(),
+            payerPhone: payerPhoneEl.value.trim(),
+            website: document.getElementById('hp-website').value || '',
+          }),
+        });
+        const data = await res.json();
+        if (!res.ok) {
+          setPanel('error', escapeHtml(data.message || 'Vérifiez votre nom et votre numéro Wave.'));
+          continueBtn.disabled = false;
+          return;
+        }
+        applyStatusUI(data);
+        sessionStorage.setItem(`bokk_wave_opened_${token}`, '1');
+        returnedBtn.style.display = 'block';
+        window.location.href = data.waveUrl;
+      } catch {
+        setPanel('error', 'Erreur réseau. Réessayez.');
+      } finally {
+        continueBtn.disabled = false;
+      }
+    }
+
+    async function markReturnedFromWave() {
+      if (!token) return;
+      try {
+        const res = await fetch('/api/auth/renew/mark-returned', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ token }),
+        });
+        const data = await res.json();
+        if (res.ok) applyStatusUI(data);
+      } catch {}
+    }
+
+    // Quand le client revient de l'application Wave sur le téléphone, passer automatiquement à "Paiement en cours de vérification"
+    document.addEventListener('visibilitychange', () => {
+      if (
+        document.visibilityState === 'visible' &&
+        token &&
+        sessionStorage.getItem(`bokk_wave_opened_${token}`) === '1' &&
+        currentData &&
+        currentData.status === 'awaiting_payment'
+      ) {
+        markReturnedFromWave();
+      }
+    });
+
+    loadRenewStatus();
+    pollTimer = setInterval(loadRenewStatus, 4000);
+  </script>
+</body>
+</html>
+

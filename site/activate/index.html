@@ -484,8 +484,11 @@
           await firebase.auth().signInWithRedirect(provider);
           return;
         }
-        if (err && err.code === 'auth/operation-not-allowed') {
-          showAlert('warning', 'Activez le fournisseur <strong>Google</strong> dans Firebase Console → Authentication → Sign-in method.');
+        if (err && (err.code === 'auth/configuration-not-found' || err.code === 'auth/operation-not-allowed')) {
+          showAlert(
+            'warning',
+            '<strong>Firebase Auth non initialisé :</strong> ouvrez <b>Firebase Console → bokk-tv → Authentication</b>, cliquez sur <b>Commencer</b> (Get started), puis activez le fournisseur <b>Google</b> dans <i>Sign-in method</i> et vérifiez que <code>bokktv.vercel.app</code> est dans <i>Authorized domains</i>.'
+          );
         } else if (err && err.code !== 'auth/popup-closed-by-user') {
           showAlert('error', escapeHtml(err.message || 'Erreur lors de la connexion Google.'));
         }

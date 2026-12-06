@@ -17,6 +17,8 @@
     { "source": "/api/auth/(.*)", "destination": "/api/auth?route=$1" },
     { "source": "/activate", "destination": "/activate/index.html" },
     { "source": "/activate/", "destination": "/activate/index.html" },
+    { "source": "/renew", "destination": "/renew/index.html" },
+    { "source": "/renew/", "destination": "/renew/index.html" },
     { "source": "/tv", "destination": "/tv/index.html" },
     { "source": "/tv/", "destination": "/tv/index.html" },
     { "source": "/adminee", "destination": "/adminee/index.html" },
