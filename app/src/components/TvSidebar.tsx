@@ -16,11 +16,12 @@ import { Subscriber } from '../services/firebase';
 import { NUVIO_TOKENS, useNuvioTheme } from '../constants/nuvioTheme';
 
 interface TvSidebarProps {
-  activeTab: 'home' | 'tv' | 'sport' | 'favoris';
-  onSelectTab: (tab: 'home' | 'tv' | 'sport' | 'favoris') => void;
+  activeTab: 'home' | 'tv' | 'sport' | 'favoris' | 'account';
+  onSelectTab: (tab: 'home' | 'tv' | 'sport' | 'favoris' | 'account') => void;
   onOpenAccount: () => void;
   isRegistered: boolean;
   subscriber: Subscriber | null;
+  accountLabel?: string;
   isSearchOpen: boolean;
   onToggleSearch: () => void;
 }
@@ -94,6 +95,7 @@ export const TvSidebar = memo(function TvSidebar({
   onOpenAccount,
   isRegistered,
   subscriber,
+  accountLabel,
   isSearchOpen,
   onToggleSearch
 }: TvSidebarProps) {
@@ -155,17 +157,17 @@ export const TvSidebar = memo(function TvSidebar({
         />
       </View>
 
-      {/* ── FOOTER : MON COMPTE / PASS VIP ── */}
+      {/* ── FOOTER : MON COMPTE / ID (VRAIE PAGE DÉDIÉE) ── */}
       <View style={styles.footerSection}>
         <SidebarItem
           icon="person-circle-outline"
           iconActive="person-circle"
-          label={subscriber ? subscriber.prenom || 'Mon Compte' : 'Pass VIP'}
-          isActive={false}
+          label={accountLabel || (subscriber ? subscriber.prenom || 'Mon ID' : 'Mon ID')}
+          isActive={activeTab === 'account'}
           onPress={onOpenAccount}
           isVip={isRegistered}
-          badge={isRegistered ? 'VIP' : undefined}
-          badgeColor="#22c55e"
+          badge={isRegistered ? 'OK' : undefined}
+          badgeColor="#66BB6A"
         />
       </View>
     </View>

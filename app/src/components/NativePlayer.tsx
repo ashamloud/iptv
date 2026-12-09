@@ -13,6 +13,7 @@ import {
   ActivityIndicator,
   Alert,
   Dimensions,
+  useWindowDimensions,
   TouchableWithoutFeedback,
   BackHandler,
   Platform,
@@ -196,6 +197,9 @@ export function NativePlayer({
 }: NativePlayerProps) {
   const [internalFullscreen, setInternalFullscreen] = useState<boolean>(false);
   const isPlayerFullscreen = isFullscreen !== undefined ? isFullscreen : internalFullscreen;
+  const { width: winWidth } = useWindowDimensions();
+  const dynamicDockHeight = Math.min(Math.round(winWidth * (9 / 16)), 250);
+  const isWideControls = isPlayerFullscreen || winWidth >= 560;
   const { theme } = useNuvioTheme();
 
   // ── Chaînes de secours & multi-flux (regroupement des chaînes de même nom) ──
@@ -772,7 +776,13 @@ export function NativePlayer({
       : null;
 
   return (
-    <View style={[styles.container, isPlayerFullscreen && styles.containerFullscreen]}>
+    <View
+      style={[
+        styles.container,
+        !isPlayerFullscreen && { height: dynamicDockHeight },
+        isPlayerFullscreen && styles.containerFullscreen,
+      ]}
+    >
       {/* ── Surface Vidéo Plein Écran (Cliquable avec télécommande OK pour afficher contrôles) ── */}
       <Pressable
         onPress={toggleControls}
@@ -804,28 +814,49 @@ export function NativePlayer({
       )}
 
       {/* ═══════════════════════════════════════════════════════════════ */}
-      {/* ── OVERLAY DES CONTRÔLES (STYLE NUVIO GLASS) ── */}
+      {/* ── OVERLAY DES CONTRÔLES NUVIO TV (AÉRÉ & SANS CHEVAUCHEMENT) ── */}
       {/* ═══════════════════════════════════════════════════════════════ */}
       {showControls && !hasError && !concurrencyError && (
         <View style={StyleSheet.absoluteFill} pointerEvents="box-none">
-          {/* ── 1. HEADER SUPÉRIEUR DISCRET (Retour, Statut flux & Fermer) ── */}
+          {/* ── 1. BARRE SUPÉRIEURE NUVIO (Retour + Titre + 2-3 Actions) ── */}
           <LinearGradient
-            colors={[NUVIO_TOKENS.playerControlsBackground, 'rgba(0,0,0,0.32)', 'transparent']}
+            colors={[NUVIO_TOKENS.playerControlsBackground, 'rgba(0,0,0,0.3)', 'transparent']}
             style={styles.topGradient}
             pointerEvents="box-none"
           >
             <View style={styles.topBar}>
-              <PlayerButton
-                style={styles.backCircleBtn}
-                onPress={onClose}
-                hitSlop={10}
-                accessibilityLabel="Fermer ou quitter le lecteur"
-              >
-                <Ionicons name="chevron-back" size={20} color={NUVIO_TOKENS.textPrimary} />
-              </PlayerButton>
+              <View style={styles.topLeftGroup}>
+                <PlayerButton
+                  style={styles.backCircleBtn}
+                  onPress={onClose}
+                  hitSlop={10}
+                  accessibilityLabel="Fermer ou quitter le lecteur"
+                >
+                  <Ionicons name="chevron-back" size={20} color={NUVIO_TOKENS.textPrimary} />
+                </PlayerButton>
+
+                {logoUri ? (
+                  <Image
+                    source={{ uri: logoUri }}
+                    style={styles.topMiniLogo}
+                    contentFit="contain"
+                  />
+                ) : null}
+
+                <View style={styles.topTitleCol}>
+                  <Text style={styles.topChannelTitle} numberOfLines={1}>
+                    {activeCandidate.name}
+                  </Text>
+                  <View style={styles.topMetaRow}>
+                    <View style={styles.liveGreenDot} />
+                    <Text style={styles.topMetaSub} numberOfLines={1}>
+                      DIRECT • {(activeCandidate.category || activeCandidate.group || 'TV').toUpperCase()} • {activeCandidate.badge || 'FHD'}
+                    </Text>
+                  </View>
+                </View>
+              </View>
 
               <View style={styles.topRightActions}>
-                {/* Plafond Qualité Anti-Calage (Éco 1.5M 480p / HD 720p / Max) */}
                 <PlayerButton
                   style={styles.streamModePill}
                   onPress={handleCycleQuality}
@@ -843,148 +874,58 @@ export function NativePlayer({
                     }
                   />
                   <Text style={styles.streamModeText}>
-                    {qualityPreset === 'eco' ? 'Éco 1.5M' : qualityPreset === 'hd' ? '720p' : 'Auto Max'}
+                    {qualityPreset === 'eco' ? 'Éco' : qualityPreset === 'hd' ? '720p' : 'Max'}
                   </Text>
                 </PlayerButton>
 
-                {/* Mode Secours / Direct */}
-                <PlayerButton
-                  style={styles.streamModePill}
-                  onPress={() => {
-                    resetControlsTimeout();
-                    if (useProxy) handleRetryDirect();
-                    else handleRetryWithProxy();
-                  }}
-                >
-                  <Ionicons
-                    name={useProxy ? 'shield-checkmark' : 'flash'}
-                    size={12}
-                    color={useProxy ? NUVIO_TOKENS.info : NUVIO_TOKENS.success}
-                  />
-                  <Text style={styles.streamModeText}>
-                    {useProxy ? 'Secours Actif' : 'Direct'}
-                  </Text>
-                </PlayerButton>
+                {isWideControls && (
+                  <PlayerButton
+                    style={styles.streamModePill}
+                    onPress={() => {
+                      resetControlsTimeout();
+                      if (useProxy) handleRetryDirect();
+                      else handleRetryWithProxy();
+                    }}
+                  >
+                    <Ionicons
+                      name={useProxy ? 'shield-checkmark' : 'flash'}
+                      size={12}
+                      color={useProxy ? NUVIO_TOKENS.info : NUVIO_TOKENS.success}
+                    />
+                    <Text style={styles.streamModeText}>
+                      {useProxy ? 'Secours' : 'Direct'}
+                    </Text>
+                  </PlayerButton>
+                )}
 
-                {/* Bouton Signaler */}
                 <PlayerButton
                   style={[styles.reportBtn, isReported && styles.reportBtnDone]}
                   onPress={handleReport}
+                  accessibilityLabel="Signaler un flux HS"
                 >
                   <Ionicons
                     name={isReported ? 'checkmark-circle' : 'warning-outline'}
                     size={14}
                     color={isReported ? NUVIO_TOKENS.success : NUVIO_TOKENS.textSecondary}
                   />
-                  <Text style={[styles.reportText, isReported && styles.reportTextDone]}>
-                    {isReported ? 'Signalé' : 'Signaler'}
-                  </Text>
-                </PlayerButton>
-
-                {/* Bouton Fermer */}
-                <PlayerButton
-                  style={styles.closeBtn}
-                  onPress={onClose}
-                  hitSlop={10}
-                >
-                  <Ionicons name="close" size={18} color={NUVIO_TOKENS.textPrimary} />
+                  {isWideControls && (
+                    <Text style={[styles.reportText, isReported && styles.reportTextDone]}>
+                      {isReported ? 'Signalé' : 'Signaler'}
+                    </Text>
+                  )}
                 </PlayerButton>
               </View>
             </View>
           </LinearGradient>
 
-          {/* ── 2. DOCK INFÉRIEUR COMPLET (VERRE DÉPOLI NUVIO) ── */}
+          {/* ── 2. DOCK INFÉRIEUR ÉPURÉ (1 LIGNE DE CONTRÔLES ORDONNÉS) ── */}
           <LinearGradient
             colors={['transparent', NUVIO_TOKENS.playerControlsBackground, 'rgba(0,0,0,0.92)']}
             style={styles.bottomDock}
             pointerEvents="box-none"
           >
-            {/* LIGNE 1 DU DOCK : LOGO, NOM DE CHAÎNE, BADGES & ÉTOILE FAVORI */}
-            <View style={styles.dockTopRow}>
-              <View style={styles.dockMetaLeft}>
-                {logoUri ? (
-                  <Image
-                    source={{ uri: logoUri }}
-                    style={styles.dockLogo}
-                    contentFit="contain"
-                  />
-                ) : (
-                  <View style={[styles.dockLogoFallback, { backgroundColor: theme.accentSoft }]}>
-                    <Ionicons name="tv" size={16} color={theme.accent} />
-                  </View>
-                )}
-
-                <View style={styles.dockMetaTextCol}>
-                  <Text style={styles.dockChannelName} numberOfLines={1}>
-                    {activeCandidate.name}
-                  </Text>
-                  <View style={styles.dockBadgesRow}>
-                    {/* Badge Catégorie (ex: FRANCOPHONE, SPORT, SÉNÉGAL) */}
-                    <View
-                      style={[
-                        styles.badgeCategory,
-                        { backgroundColor: theme.accentSoft, borderColor: theme.accentBorder },
-                      ]}
-                    >
-                      <Text style={styles.badgeCategoryText}>
-                        {(activeCandidate.category || activeCandidate.group || 'GÉNÉRAL').toUpperCase()}
-                      </Text>
-                    </View>
-
-                    {/* Badge Qualité (ex: FHD, 1080p, HD) */}
-                    <View style={styles.badgeQuality}>
-                      <Text style={styles.badgeQualityText}>
-                        {activeCandidate.badge || 'FHD'}
-                      </Text>
-                    </View>
-
-                    {/* Badge Direct avec point vert */}
-                    <View style={styles.badgeLive}>
-                      <View style={styles.liveGreenDot} />
-                      <Text style={styles.badgeLiveText}>DIRECT</Text>
-                    </View>
-
-                    {/* BOUTON TESTER LE SECOURS (Si plusieurs flux pour ce même nom) */}
-                    {candidateChannels.length > 1 && (
-                      <PlayerButton
-                        style={styles.backupStreamBtn}
-                        onPress={handleSwitchBackupStream}
-                        hitSlop={8}
-                        accessibilityLabel="Tester le flux de secours"
-                      >
-                        <Ionicons name="swap-horizontal" size={12} color={NUVIO_TOKENS.info} />
-                        <Text style={styles.backupStreamBtnText}>
-                          Flux {candidateIndex + 1}/{candidateChannels.length} (Secours)
-                        </Text>
-                      </PlayerButton>
-                    )}
-                  </View>
-                </View>
-              </View>
-
-              {/* Bouton Favori Étoile à droite */}
-              {onToggleFavorite && (
-                <PlayerButton
-                  style={[styles.dockFavBtn, isFavorite && styles.dockFavBtnActive]}
-                  onPress={() => {
-                    resetControlsTimeout();
-                    onToggleFavorite();
-                  }}
-                  hitSlop={10}
-                  accessibilityLabel="Ajouter aux favoris"
-                >
-                  <Ionicons
-                    name={isFavorite ? 'star' : 'star-outline'}
-                    size={19}
-                    color={isFavorite ? NUVIO_TOKENS.warning : NUVIO_TOKENS.textPrimary}
-                  />
-                </PlayerButton>
-              )}
-            </View>
-
-            {/* LIGNE 2 DU DOCK : CONTRÔLES (PREV, PLAY/PAUSE ACCENT NUVIO, NEXT, MUTE, PIP & PLEIN ÉCRAN) */}
             <View style={styles.dockControlsRow}>
-              {/* Groupe Gauche : Zapping Prev, Play/Pause, Zapping Next, Mute */}
+              {/* Groupe Gauche : Précédent, Play/Pause, Suivant, Son */}
               <View style={styles.dockControlsLeft}>
                 {onPrevChannel && (
                   <PlayerButton
@@ -1000,7 +941,6 @@ export function NativePlayer({
                   </PlayerButton>
                 )}
 
-                {/* Bouton Play/Pause Pill Accent Nuvio */}
                 <PlayerButton
                   style={[styles.mainPlayPauseBtn, { backgroundColor: theme.accent }]}
                   onPress={handleTogglePlayPause}
@@ -1028,7 +968,6 @@ export function NativePlayer({
                   </PlayerButton>
                 )}
 
-                {/* Bouton Son Mute / Unmute */}
                 <PlayerButton
                   style={styles.circleCtrlBtn}
                   onPress={handleToggleMute}
@@ -1043,30 +982,53 @@ export function NativePlayer({
                 </PlayerButton>
               </View>
 
-              {/* Centre : Direct TV — Pas de barre de progression trompeuse */}
-              <View style={styles.dockLiveCenterWrap}>
-                <View style={styles.dockLiveBadge}>
-                  <View style={styles.dockLiveDot} />
-                  <Text style={styles.dockLiveText}>EN DIRECT</Text>
-                </View>
-                <Text style={styles.dockChannelNameText} numberOfLines={1}>
-                  {activeCandidate.name}
-                </Text>
-              </View>
-
-              {/* Groupe Droite : PiP & BOUTON PLEIN ÉCRAN */}
+              {/* Groupe Droite : Flux Secours (si dispo), Favori, PiP, Plein Écran */}
               <View style={styles.dockControlsRight}>
-                {/* Bouton PiP (Picture-in-Picture) */}
-                <PlayerButton
-                  style={styles.circleCtrlBtn}
-                  onPress={handleTogglePiP}
-                  hitSlop={8}
-                  accessibilityLabel="Picture in Picture"
-                >
-                  <Ionicons name="albums-outline" size={18} color={NUVIO_TOKENS.textPrimary} />
-                </PlayerButton>
+                {candidateChannels.length > 1 && (
+                  <PlayerButton
+                    style={styles.backupStreamBtn}
+                    onPress={handleSwitchBackupStream}
+                    hitSlop={8}
+                    accessibilityLabel="Tester le flux de secours"
+                  >
+                    <Ionicons name="swap-horizontal" size={13} color={NUVIO_TOKENS.info} />
+                    {isWideControls && (
+                      <Text style={styles.backupStreamBtnText}>
+                        Flux {candidateIndex + 1}/{candidateChannels.length}
+                      </Text>
+                    )}
+                  </PlayerButton>
+                )}
 
-                {/* ── BOUTON PLEIN ÉCRAN (FOCUS PAR DÉFAUT SUR TÉLÉCOMMANDE TV) ── */}
+                {onToggleFavorite && (
+                  <PlayerButton
+                    style={[styles.circleCtrlBtn, isFavorite && styles.dockFavBtnActive]}
+                    onPress={() => {
+                      resetControlsTimeout();
+                      onToggleFavorite();
+                    }}
+                    hitSlop={8}
+                    accessibilityLabel="Ajouter aux favoris"
+                  >
+                    <Ionicons
+                      name={isFavorite ? 'star' : 'star-outline'}
+                      size={18}
+                      color={isFavorite ? NUVIO_TOKENS.warning : NUVIO_TOKENS.textPrimary}
+                    />
+                  </PlayerButton>
+                )}
+
+                {isWideControls && (
+                  <PlayerButton
+                    style={styles.circleCtrlBtn}
+                    onPress={handleTogglePiP}
+                    hitSlop={8}
+                    accessibilityLabel="Picture in Picture"
+                  >
+                    <Ionicons name="albums-outline" size={18} color={NUVIO_TOKENS.textPrimary} />
+                  </PlayerButton>
+                )}
+
                 <PlayerButton
                   hasTVPreferredFocus={true}
                   style={[
@@ -1250,6 +1212,41 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
+    gap: 10,
+  },
+  topLeftGroup: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    flex: 1,
+    minWidth: 0,
+  },
+  topMiniLogo: {
+    width: 30,
+    height: 30,
+    borderRadius: 7,
+    backgroundColor: 'rgba(255, 255, 255, 0.08)',
+  },
+  topTitleCol: {
+    flex: 1,
+    minWidth: 0,
+  },
+  topChannelTitle: {
+    color: NUVIO_TOKENS.textPrimary,
+    fontSize: 15,
+    fontWeight: '700',
+    letterSpacing: -0.2,
+  },
+  topMetaRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    marginTop: 1,
+  },
+  topMetaSub: {
+    color: NUVIO_TOKENS.textSecondary,
+    fontSize: 10,
+    fontWeight: '600',
   },
   backCircleBtn: {
     width: 38,

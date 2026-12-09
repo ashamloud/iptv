@@ -1338,8 +1338,8 @@
         return channels
             .map((ch, index) => ({ ...ch, index }))
             .filter(ch => {
-                // Masquer automatiquement les flux désactivés par l'administrateur dans Firebase
-                if (window.BokkFirebase && window.BokkFirebase.isDisabled(ch.id)) {
+                // Masquer automatiquement les flux désactivés OU signalés par les utilisateurs/admin dans Firebase
+                if (window.BokkFirebase && (window.BokkFirebase.isHidden ? window.BokkFirebase.isHidden(ch) : window.BokkFirebase.isDisabled(ch.id))) {
                     return false;
                 }
 
@@ -3025,7 +3025,7 @@
         for (let i = 0; i < channels.length && count < max; i++) {
             const ch = channels[i];
             if (ch.name.startsWith('###')) continue;
-            if (window.BokkFirebase && window.BokkFirebase.isDisabled(ch.id)) continue;
+            if (window.BokkFirebase && (window.BokkFirebase.isHidden ? window.BokkFirebase.isHidden(ch) : window.BokkFirebase.isDisabled(ch.id))) continue;
             if (filterFn(ch)) {
                 track.appendChild(createCarouselCard(ch, i));
                 count++;
@@ -4323,6 +4323,13 @@
             if (typeof window.BokkFirebase.listenReports === 'function') {
                 window.BokkFirebase.listenReports((reports) => {
                     updateReportsBadge(reports);
+                    renderChannelList(false);
+                    renderHomeCarousels();
+                    if (typeof renderLiveLogosRow === 'function') renderLiveLogosRow();
+                    if (currentIndex !== -1 && channels[currentIndex] && window.BokkFirebase.isHidden && window.BokkFirebase.isHidden(channels[currentIndex])) {
+                        destroyActivePlayer();
+                        showPlayerError('Cette chaîne a été signalée comme indisponible.');
+                    }
                 });
             }
             if (typeof window.BokkFirebase.listenDisabledChannels === 'function') {
@@ -4333,7 +4340,7 @@
                     if (typeof renderLiveLogosRow === 'function') renderLiveLogosRow();
 
                     // Si la chaîne en cours est masquée par l'administrateur, arrêt immédiat
-                    if (currentIndex !== -1 && channels[currentIndex] && window.BokkFirebase.isDisabled(channels[currentIndex].id)) {
+                    if (currentIndex !== -1 && channels[currentIndex] && (window.BokkFirebase.isHidden ? window.BokkFirebase.isHidden(channels[currentIndex]) : window.BokkFirebase.isDisabled(channels[currentIndex].id))) {
                         destroyActivePlayer();
                         showPlayerError('Cette chaîne a été temporairement désactivée par l\'administrateur.');
                     }

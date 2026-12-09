@@ -1703,10 +1703,13 @@ async function handleAdmin(req, res, urlObj) {
     );
     const expiresAt = plan === 'premium' ? new Date(Date.now() + days * 86400 * 1000) : null;
 
-    await fsPatchDoc('subscriptions', userId, {
+    await fsSetDoc('subscriptions', userId, {
+      userId,
       plan,
       status: 'active',
       maxDevices,
+      maxConcurrentStreams: plan === 'premium' ? limits.premiumMaxStreams : limits.freeMaxStreams,
+      startedAt: new Date(),
       expiresAt,
       updatedAt: new Date(),
     });
@@ -1715,6 +1718,49 @@ async function handleAdmin(req, res, urlObj) {
       plan,
       expiresAt: expiresAt ? expiresAt.toISOString() : null,
       maxDevices,
+    });
+  }
+
+  if (action === 'adjust_days') {
+    const deltaDays = parseInt(body.days || '0', 10);
+    if (!deltaDays || isNaN(deltaDays)) {
+      return sendJson(res, 400, { error: 'Nombre de jours invalide' });
+    }
+    const now = new Date();
+    const currentSub = await fsGetDoc('subscriptions', userId);
+    const limits = getLimits();
+    let baseTime = now.getTime();
+    if (currentSub?.expiresAt) {
+      const curMs = new Date(currentSub.expiresAt).getTime();
+      if (!isNaN(curMs) && (curMs > now.getTime() || deltaDays < 0)) {
+        baseTime = curMs;
+      }
+    }
+    const newExpiresAt = new Date(baseTime + deltaDays * 86400 * 1000);
+    const stillActive = newExpiresAt.getTime() > now.getTime();
+    const nextPlan = stillActive ? 'premium' : 'free';
+
+    await fsSetDoc('subscriptions', userId, {
+      userId,
+      plan: nextPlan,
+      status: stillActive ? 'active' : 'expired',
+      maxDevices:
+        nextPlan === 'premium'
+          ? Math.max(Number(currentSub?.maxDevices || limits.premiumMaxDevices), limits.premiumMaxDevices)
+          : limits.freeMaxDevices,
+      maxConcurrentStreams:
+        nextPlan === 'premium'
+          ? Math.max(Number(currentSub?.maxConcurrentStreams || limits.premiumMaxStreams), limits.premiumMaxStreams)
+          : limits.freeMaxStreams,
+      startedAt: currentSub?.startedAt ? new Date(currentSub.startedAt) : now,
+      expiresAt: newExpiresAt,
+      updatedAt: now,
+    });
+    return sendJson(res, 200, {
+      success: true,
+      plan: nextPlan,
+      status: stillActive ? 'active' : 'expired',
+      expiresAt: newExpiresAt.toISOString(),
     });
   }
 

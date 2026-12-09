@@ -102,24 +102,24 @@ function streamToBuffer(stream) {
     });
 }
 
-async function smartFetch(targetUrl, extraHeaders) {
+async function smartFetch(targetUrl, extraHeaders, allowGenericRelay = false) {
     try {
         const res = await nodeFetch(targetUrl, extraHeaders);
-        if (isMegaTvUrl(targetUrl) && res.statusCode >= 400) {
+        if ((isMegaTvUrl(targetUrl) || allowGenericRelay) && res.statusCode >= 400) {
             res.resume();
             throw new Error(`HTTP ${res.statusCode}`);
         }
         return res;
     } catch (e) {
-        if (!isMegaTvUrl(targetUrl)) throw e;
-        console.log(`[Proxy] Direct MegaTV echoue (${e.message}), essai relay...`);
+        if (!isMegaTvUrl(targetUrl) && !allowGenericRelay) throw e;
+        console.log(`[Proxy] Direct echoue (${e.message}), essai relay...`);
     }
     for (const buildRelay of MEGATV_RELAYS) {
         const relayUrl = buildRelay(targetUrl);
         try {
-            const res = await nodeFetch(relayUrl, {});
+            const res = await nodeFetch(relayUrl, { "User-Agent": "Mozilla/5.0" });
             if (res.statusCode < 400) {
-                console.log("[Proxy] MegaTV OK via relay");
+                console.log("[Proxy] OK via relay");
                 return res;
             }
             res.resume();
@@ -127,7 +127,7 @@ async function smartFetch(targetUrl, extraHeaders) {
             console.warn(`[Proxy] Relay echoue: ${e2.message}`);
         }
     }
-    throw new Error("Tous les proxies MegaTV ont echoue.");
+    throw new Error("Source IPTV injoignable (direct et relays echoues).");
 }
 
 async function resolveRtsUrl(channelKey) {
@@ -188,7 +188,8 @@ module.exports = async function handler(req, res) {
         else if (targetUrl.includes("radio2m.ma")) extraHeaders["Referer"] = "http://www.radio2m.ma/";
         if (req.headers.range) extraHeaders["Range"] = req.headers.range;
 
-        const upstream = await smartFetch(targetUrl, extraHeaders);
+        const isRawMode = req.query && (req.query.raw === "1" || req.query.raw === "true");
+        const upstream = await smartFetch(targetUrl, extraHeaders, isRawMode);
 
         if (upstream.statusCode >= 400) {
             upstream.resume();
@@ -199,8 +200,21 @@ module.exports = async function handler(req, res) {
         const finalBase = upstream.finalUrl || targetUrl;
         const contentType = (upstream.headers["content-type"] || "").toLowerCase();
         const lowerTarget = targetUrl.toLowerCase().split("?")[0];
-        const isM3u8 = contentType.includes("mpegurl") || contentType.includes("m3u") ||
-                       lowerTarget.endsWith(".m3u8") || lowerTarget.endsWith(".m3u");
+        const isM3u8 = !isRawMode && (
+            contentType.includes("mpegurl") ||
+            contentType.includes("m3u") ||
+            lowerTarget.endsWith(".m3u8") ||
+            lowerTarget.endsWith(".m3u")
+        );
+
+        if (isRawMode) {
+            const buf = await streamToBuffer(upstream);
+            res.statusCode = 200;
+            res.setHeader("Content-Type", "text/plain; charset=utf-8");
+            res.setHeader("Content-Length", buf.length);
+            res.setHeader("Cache-Control", "no-cache, no-store, must-revalidate");
+            return res.end(buf);
+        }
 
         if (isM3u8) {
             const buf  = await streamToBuffer(upstream);

@@ -19,6 +19,8 @@
     let isInitialized = false;
     let reportedChannelsCache = new Set();
     let disabledChannelsCache = new Set();
+    let reportedChannelNamesCache = new Set();
+    let disabledChannelNamesCache = new Set();
 
     try {
         if (typeof firebase !== 'undefined' && !firebase.apps.length) {
@@ -165,8 +167,15 @@
         try {
             return db.collection('disabled_channels').onSnapshot(snapshot => {
                 const disabledIds = new Set();
-                snapshot.forEach(doc => disabledIds.add(String(doc.id)));
+                const disabledNames = new Set();
+                snapshot.forEach(doc => {
+                    const d = doc.data() || {};
+                    disabledIds.add(String(doc.id));
+                    if (d.channelId !== undefined && d.channelId !== null) disabledIds.add(String(d.channelId));
+                    if (d.name) disabledNames.add(String(d.name).toLowerCase().trim());
+                });
                 disabledChannelsCache = disabledIds;
+                disabledChannelNamesCache = disabledNames;
                 if (typeof callback === 'function') {
                     callback(Array.from(disabledIds));
                 }
@@ -183,10 +192,17 @@
         try {
             return db.collection('reported_channels').onSnapshot(snapshot => {
                 const reports = [];
+                const repIds = new Set();
+                const repNames = new Set();
                 snapshot.forEach(doc => {
-                    reports.push({ id: doc.id, ...doc.data() });
-                    reportedChannelsCache.add(String(doc.id));
+                    const d = doc.data() || {};
+                    reports.push({ id: doc.id, ...d });
+                    repIds.add(String(doc.id));
+                    if (d.channelId !== undefined && d.channelId !== null) repIds.add(String(d.channelId));
+                    if (d.name) repNames.add(String(d.name).toLowerCase().trim());
                 });
+                reportedChannelsCache = repIds;
+                reportedChannelNamesCache = repNames;
                 if (typeof callback === 'function') callback(reports);
             }, err => console.warn(err));
         } catch (e) {
@@ -496,19 +512,20 @@
             let baseDate = new Date();
             if (data.expiresAt) {
                 const curExp = (typeof data.expiresAt.toDate === 'function') ? data.expiresAt.toDate() : new Date(data.expiresAt);
-                if (curExp.getTime() > Date.now()) {
+                if (!isNaN(curExp.getTime()) && (curExp.getTime() > Date.now() || days < 0)) {
                     baseDate = curExp;
                 }
             }
-            const newExpiry = new Date(baseDate.getTime() + days * 24 * 60 * 60 * 1000);
+            const newExpiry = new Date(baseDate.getTime() + Number(days) * 24 * 60 * 60 * 1000);
+            const nextStatus = newExpiry.getTime() <= Date.now() ? 'expired' : 'active';
 
             await docRef.update({
                 expiresAt: firebase.firestore.Timestamp.fromDate(newExpiry),
-                status: 'active',
+                status: nextStatus,
                 lastRenewedAt: firebase.firestore.FieldValue.serverTimestamp()
             });
 
-            return { success: true, newExpiry: newExpiry.toISOString() };
+            return { success: true, newExpiry: newExpiry.toISOString(), status: nextStatus };
         } catch (e) {
             return { success: false, error: e.message };
         }
@@ -913,6 +930,13 @@
         listenDisabledChannels: listenDisabledChannels,
         isDisabled: (id) => disabledChannelsCache.has(String(id)),
         isReported: (id) => reportedChannelsCache.has(String(id)),
+        isHidden: (chOrId, optName) => {
+            const idStr = chOrId && typeof chOrId === 'object' ? String(chOrId.id) : String(chOrId || '');
+            const cleanName = String((chOrId && typeof chOrId === 'object' ? chOrId.name : optName) || '').toLowerCase().trim();
+            if (disabledChannelsCache.has(idStr) || reportedChannelsCache.has(idStr)) return true;
+            if (cleanName && (disabledChannelNamesCache.has(cleanName) || reportedChannelNamesCache.has(cleanName))) return true;
+            return false;
+        },
 
         // Gestion des abonnés & ID
         validatePhone: validateAndFormatPhone,

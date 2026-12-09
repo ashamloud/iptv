@@ -23,6 +23,8 @@ import {
   AppState,
   RefreshControl,
   DeviceEventEmitter,
+  Animated,
+  Easing,
 } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { StatusBar } from 'expo-status-bar';
@@ -276,8 +278,9 @@ export default function NativeBokkApp() {
   const [activeChannel, setActiveChannel] = useState<Channel | null>(null);
   const [isPlayerFullscreen, setIsPlayerFullscreen] = useState<boolean>(false);
 
-  // Vue active de navigation (tv, sport, home=VOD, favoris)
-  const [activeNavTab, setActiveNavTab] = useState<'home' | 'tv' | 'sport' | 'favoris'>('tv');
+  // Vue active de navigation (tv, sport, home=VOD, favoris, account=Page Compte dédiée)
+  const [activeNavTab, setActiveNavTab] = useState<'home' | 'tv' | 'sport' | 'favoris' | 'account'>('tv');
+  const pageFadeAnim = useRef(new Animated.Value(1)).current;
 
   // Affichage : Grille moderne ou Liste compacte
   const [viewMode, setViewMode] = useState<'grid' | 'list'>('grid');
@@ -308,7 +311,6 @@ export default function NativeBokkApp() {
   const [m3uChannels, setM3uChannels] = useState<Channel[]>([]);
   const [matches, setMatches] = useState<MatchItem[]>([]);
   const [isRefreshing, setIsRefreshing] = useState<boolean>(false);
-  const [isAccountModalOpen, setIsAccountModalOpen] = useState<boolean>(false);
   const [isInitLoaded, setIsInitLoaded] = useState<boolean>(false);
   // Ticker matchs : masquable par l'utilisateur
   const [showMatchTicker, setShowMatchTicker] = useState<boolean>(true);
@@ -430,25 +432,27 @@ export default function NativeBokkApp() {
 
     async function initApp() {
       try {
-        // Essayer d'abord le cache des chaînes désactivées (< 5 min)
+        // Toujours récupérer les chaînes masquées / signalées & playlists M3U à jour dès le lancement
         const cachedDisabled = await StorageService.getCachedDisabledIds();
 
-        const [favs, sub, storedAuth, lastWatchedIds, cloudM3u, liveMatches] = await Promise.all([
+        const [favs, sub, storedAuth, lastWatchedIds, cloudM3u, liveMatches, freshDisabled] = await Promise.all([
           StorageService.getFavorites(),
           StorageService.getSubscriber(),
           AuthService.getStoredSession(),
           StorageService.getLastWatched(),
           FirebaseService.getM3uChannels(),
-          MatchesService.getLiveAndUpcomingMatches()
+          MatchesService.getLiveAndUpcomingMatches(),
+          FirebaseService.getDisabledChannels(),
         ]);
 
-        let disabledData: { ids: string[]; names: string[] };
-        if (cachedDisabled) {
-          disabledData = { ids: cachedDisabled.ids, names: cachedDisabled.names };
-        } else {
-          disabledData = await FirebaseService.getDisabledChannels();
-          await StorageService.setCachedDisabledIds(disabledData.ids, disabledData.names);
-        }
+        const disabledData =
+          freshDisabled && (freshDisabled.ids.length > 0 || freshDisabled.names.length > 0)
+            ? freshDisabled
+            : cachedDisabled
+            ? { ids: cachedDisabled.ids, names: cachedDisabled.names }
+            : { ids: [], names: [] };
+
+        await StorageService.setCachedDisabledIds(disabledData.ids, disabledData.names);
 
         if (isMounted) {
           setFavorites(favs);
@@ -612,7 +616,7 @@ export default function NativeBokkApp() {
               check.message ||
                 'Votre compte Gratuit donne accès aux chaînes gratuites. Passez en Premium pour débloquer cette chaîne.',
               [
-                { text: 'Passer en Premium', onPress: () => setIsAccountModalOpen(true) },
+                { text: 'Passer en Premium', onPress: () => handleNavTabPress('account') },
                 { text: 'Fermer', style: 'cancel' },
               ]
             );
@@ -640,19 +644,19 @@ export default function NativeBokkApp() {
           }
           if (check.code === 'UNAUTHORIZED') {
             setAuthSession(null);
-            setIsAccountModalOpen(true);
+            handleNavTabPress('account');
             return;
           }
         }
       } else if (getChannelTier(channel) === 'premium') {
-        // Vérifier discrètement si le système Google/Supabase est activé côté serveur
+        // Vérifier discrètement si le système Google/Firebase est activé côté serveur
         const cfg = await AuthService.getConfig();
         if (cfg?.configured && !subscriber) {
           Alert.alert(
             'Compte requis pour cette chaîne',
             'Scannez le QR Code avec votre téléphone pour vous connecter gratuitement avec Google et profiter de BOKK TV.',
             [
-              { text: 'Se connecter (QR / Google)', onPress: () => setIsAccountModalOpen(true) },
+              { text: 'Se connecter (QR / Google)', onPress: () => handleNavTabPress('account') },
               { text: 'Annuler', style: 'cancel' },
             ]
           );
@@ -711,19 +715,19 @@ export default function NativeBokkApp() {
 
   // Déclenchement de la restriction / expiration de visionnage
   const handlePreviewLock = useCallback(() => {
-    setIsAccountModalOpen(true);
-    if (!subscriber) {
-      // Utilisateur non connecté : invitation à s'inscrire GRATUITEMENT (zéro bouton Wave)
+    setIsPlayerFullscreen(false);
+    setActiveChannel(null);
+    handleNavTabPress('account');
+    if (!subscriber && !authSession) {
       Alert.alert(
         'Créez votre compte gratuit',
-        'Inscrivez-vous gratuitement avec votre numéro de téléphone pour profiter de 30 jours offerts et débloquer toutes vos chaînes en direct.',
+        'Connectez-vous gratuitement via QR Code & Google pour profiter de BOKK TV.',
         [
-          { text: 'Créer mon compte (Gratuit)', onPress: () => setIsAccountModalOpen(true) },
+          { text: 'Se connecter', onPress: () => handleNavTabPress('account') },
           { text: 'Fermer', style: 'cancel' }
         ]
       );
-    } else {
-      // Utilisateur DÉJÀ connecté mais expiré : proposition de renouvellement Wave
+    } else if (subscriber) {
       Alert.alert(
         'Abonnement expiré',
         `Votre période d'abonnement pour le compte ${subscriber.phone || subscriber.id} est terminée. Renouvelez votre accès (3 000 F / mois) via Wave pour continuer à regarder vos chaînes.`,
@@ -744,31 +748,50 @@ export default function NativeBokkApp() {
         ]
       );
     }
-  }, [subscriber]);
+  }, [subscriber, authSession]);
 
-  // Navigation via la barre flottante du bas
-  const handleNavTabPress = (tab: 'home' | 'tv' | 'sport' | 'favoris') => {
-    setActiveNavTab(tab);
-    if (tab === 'home' || tab === 'tv') {
-      setSelectedCategory('tous');
-    } else if (tab === 'sport') {
-      setSelectedCategory('sport');
-    } else if (tab === 'favoris') {
-      setSelectedCategory('favoris');
-    }
-  };
+  // Navigation fluide entre VRAIES pages Nuvio (Direct TV, Sports, Films & Séries, Favoris, Mon ID)
+  const handleNavTabPress = useCallback(
+    (tab: 'home' | 'tv' | 'sport' | 'favoris' | 'account') => {
+      setIsPlayerFullscreen(false);
+      if (tab === 'account' && activeChannel) {
+        setActiveChannel(null);
+      }
+      setActiveNavTab(tab);
+      if (tab === 'home' || tab === 'tv' || tab === 'account') {
+        setSelectedCategory('tous');
+      } else if (tab === 'sport') {
+        setSelectedCategory('sport');
+      } else if (tab === 'favoris') {
+        setSelectedCategory('favoris');
+      }
+      pageFadeAnim.setValue(0.35);
+      Animated.timing(pageFadeAnim, {
+        toValue: 1,
+        duration: 220,
+        easing: Easing.bezier(0.2, 0.0, 0.0, 1.0),
+        useNativeDriver: true,
+      }).start();
+    },
+    [activeChannel, pageFadeAnim]
+  );
+
+  // Liste de base toujours débarrassée des chaînes masquées / signalées
+  const visibleBaseChannels = useMemo(() => {
+    const disabledSet = new Set(disabledIds.map((id) => String(id)));
+    const disabledNameSet = new Set(disabledNames.map((n) => n.toLowerCase().trim()));
+    return allChannels.filter((ch) => {
+      if (disabledSet.has(String(ch.id))) return false;
+      if (disabledNameSet.has(ch.name.toLowerCase().trim())) return false;
+      return true;
+    });
+  }, [allChannels, disabledIds, disabledNames]);
 
   // Filtrage ultra-rapide des chaînes
   const filteredChannels = useMemo(() => {
     const query = searchQuery.trim().toLowerCase();
-    const disabledSet = new Set(disabledIds);
-    const disabledNameSet = new Set(disabledNames);
 
-    return allChannels.filter((ch) => {
-      // Exclure chaînes désactivées par l'admin (par ID ou par nom)
-      if (disabledSet.has(String(ch.id))) return false;
-      if (disabledNameSet.has(ch.name.toLowerCase().trim())) return false;
-
+    return visibleBaseChannels.filter((ch) => {
       // Filtre catégorie
       if (selectedCategory === 'favoris') {
         if (!favorites.includes(String(ch.id))) return false;
@@ -790,16 +813,16 @@ export default function NativeBokkApp() {
 
       return true;
     });
-  }, [allChannels, disabledIds, disabledNames, selectedCategory, favorites, searchQuery]);
+  }, [visibleBaseChannels, selectedCategory, favorites, searchQuery]);
 
   // Chaînes similaires pour le zapping rapide quand le lecteur est ouvert
   const relatedZappingChannels = useMemo(() => {
     if (!activeChannel) return [];
     const cat = (activeChannel.category || '').toLowerCase();
-    return allChannels
+    return visibleBaseChannels
       .filter((c) => String(c.id) !== String(activeChannel.id) && (c.category || '').toLowerCase() === cat)
       .slice(0, 16);
-  }, [activeChannel, allChannels]);
+  }, [activeChannel, visibleBaseChannels]);
 
   // Zapping suivant / précédent
   const handleNextChannel = useCallback(() => {
@@ -1016,9 +1039,10 @@ export default function NativeBokkApp() {
           <TvSidebar
             activeTab={activeNavTab}
             onSelectTab={handleNavTabPress}
-            onOpenAccount={() => setIsAccountModalOpen(true)}
+            onOpenAccount={() => handleNavTabPress('account')}
             isRegistered={isRegisteredUser}
             subscriber={subscriber}
+            accountLabel={authSession?.user?.fullName || (subscriber ? subscriber.prenom : 'Mon ID')}
             isSearchOpen={isSearchOpen}
             onToggleSearch={() => {
               setIsSearchOpen((prev) => !prev);
@@ -1132,7 +1156,7 @@ export default function NativeBokkApp() {
                   },
                   pressed && { opacity: 0.8 }
                 ]}
-                onPress={() => setIsAccountModalOpen(true)}
+                onPress={() => handleNavTabPress('account')}
               >
                 <Ionicons
                   name={isRegisteredUser ? 'ribbon' : 'person-circle-outline'}
@@ -1163,7 +1187,7 @@ export default function NativeBokkApp() {
           </View>
 
           {/* ── TICKER MATCHS & CHOCS DU JOUR ── */}
-          {!activeChannel && matches.length > 0 && !searchQuery && activeNavTab !== 'home' && (
+          {!activeChannel && matches.length > 0 && !searchQuery && activeNavTab !== 'home' && activeNavTab !== 'account' && (
             <View style={styles.tickerWrapper}>
               {showMatchTicker && (
                 <MatchHeaderTicker matches={matches} onSelectMatch={handleSelectMatch} />
@@ -1256,9 +1280,9 @@ export default function NativeBokkApp() {
             </View>
           )}
 
-          {/* ── LECTEUR VIDÉO NATIF (DOCKÉ / PLEIN ÉCRAN) ── */}
-          {activeChannel ? (
-            <View style={[styles.playerWrapper, isPlayerFullscreen && styles.playerWrapperFullscreen]}>
+          {/* ── LECTEUR VIDÉO DOCKÉ MOBILE (uniquement hors plein écran ; plein écran rendu au niveau racine) ── */}
+          {activeChannel && !isPlayerFullscreen ? (
+            <View style={styles.playerWrapper}>
               <PlayerErrorBoundary channelId={String(activeChannel.id)} onClose={handleClosePlayer}>
                 <NativePlayer
                   channel={activeChannel}
@@ -1270,20 +1294,20 @@ export default function NativeBokkApp() {
                   onPrevChannel={handlePrevChannel}
                   isFavorite={favorites.includes(String(activeChannel.id))}
                   onToggleFavorite={() => handleToggleFavorite(activeChannel.id)}
-                  isFullscreen={isPlayerFullscreen}
+                  isFullscreen={false}
                   onToggleFullscreen={(fs) => setIsPlayerFullscreen(fs)}
                 />
               </PlayerErrorBoundary>
 
-              {/* ── BANDEAU DE ZAPPING RAPIDE (Masqué en plein écran) ── */}
-              {!isPlayerFullscreen && relatedZappingChannels.length > 0 && (
+              {/* ── BANDEAU DE ZAPPING RAPIDE ── */}
+              {relatedZappingChannels.length > 0 && (
                 <View
                   style={[
                     styles.zappingStrip,
                     { backgroundColor: theme.surface, borderBottomColor: NUVIO_TOKENS.borderSubtle },
                   ]}
                 >
-                  <Text style={styles.zappingLabel}>ZAPPING RAPIDE :</Text>
+                  <Text style={styles.zappingLabel}>ZAPPING :</Text>
                   <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.zappingScroll}>
                     {relatedZappingChannels.map((c) => (
                       <ZappingPillItem
@@ -1298,10 +1322,21 @@ export default function NativeBokkApp() {
             </View>
           ) : null}
 
-          {/* ── SECTION PRINCIPALE : VOD CINÉMA OU DIRECT TV ── */}
-          {activeNavTab === 'home' && !searchQuery ? (
+          {/* ── CONTENU PRINCIPAL PAR PAGES FLUIDES (ZÉRO POP-UP SUPERPOSÉ) ── */}
+          <Animated.View style={{ flex: 1, opacity: pageFadeAnim }}>
+          {activeNavTab === 'account' ? (
+            <AccountModal
+              visible={true}
+              embedded={true}
+              subscriber={subscriber}
+              authSession={authSession}
+              onClose={() => handleNavTabPress('tv')}
+              onSubscriberUpdated={(sub) => setSubscriber(sub)}
+              onAuthSessionUpdated={(sess) => setAuthSession(sess)}
+            />
+          ) : activeNavTab === 'home' && !searchQuery ? (
             <VodSection
-              channels={allChannels}
+              channels={visibleBaseChannels}
               onPlayChannel={handleSelectChannel}
               onPlayVod={handlePlayVod}
               onNavigateToTv={() => handleNavTabPress('tv')}
@@ -1420,8 +1455,30 @@ export default function NativeBokkApp() {
               )}
             </>
           )}
+          </Animated.View>
         </View>
       </View>
+
+      {/* ── LECTEUR PLEIN ÉCRAN NUVIO AU NIVEAU RACINE (AU-DESSUS DE LA SIDEBAR & NAV BAR) ── */}
+      {activeChannel && isPlayerFullscreen && (
+        <View style={styles.playerWrapperFullscreen}>
+          <PlayerErrorBoundary channelId={String(activeChannel.id)} onClose={handleClosePlayer}>
+            <NativePlayer
+              channel={activeChannel}
+              onClose={handleClosePlayer}
+              onPreviewLockTriggered={handlePreviewLock}
+              isRegistered={isRegisteredUser}
+              subscriber={subscriber}
+              onNextChannel={handleNextChannel}
+              onPrevChannel={handlePrevChannel}
+              isFavorite={favorites.includes(String(activeChannel.id))}
+              onToggleFavorite={() => handleToggleFavorite(activeChannel.id)}
+              isFullscreen={true}
+              onToggleFullscreen={(fs) => setIsPlayerFullscreen(fs)}
+            />
+          </PlayerErrorBoundary>
+        </View>
+      )}
 
       {/* ── BARRE DE NAVIGATION FLOTTANTE « LIQUID GLASS / JELLY » NUVIO ── */}
       {!isTvMode && !isPlayerFullscreen && (
@@ -1433,7 +1490,9 @@ export default function NativeBokkApp() {
               ? 1
               : activeNavTab === 'home'
               ? 2
-              : 3
+              : activeNavTab === 'favoris'
+              ? 3
+              : 4
           }
           items={[
             {
@@ -1473,23 +1532,13 @@ export default function NativeBokkApp() {
               label: 'Mon ID',
               icon: isRegisteredUser ? 'ribbon-outline' : 'person-circle-outline',
               iconActive: isRegisteredUser ? 'ribbon' : 'person-circle',
-              isActive: false,
+              isActive: activeNavTab === 'account',
               tintColor: isRegisteredUser ? NUVIO_TOKENS.success : NUVIO_TOKENS.warning,
-              onPress: () => setIsAccountModalOpen(true),
+              onPress: () => handleNavTabPress('account'),
             },
           ]}
         />
       )}
-
-      {/* ── MODALE COMPTE & PASS VIP ── */}
-      <AccountModal
-        visible={isAccountModalOpen}
-        subscriber={subscriber}
-        authSession={authSession}
-        onClose={() => setIsAccountModalOpen(false)}
-        onSubscriberUpdated={(sub) => setSubscriber(sub)}
-        onAuthSessionUpdated={(sess) => setAuthSession(sess)}
-      />
 
       {/* ── POPUP MESSAGE ADMIN (DIALOG NUVIO 28DP) ── */}
       {adminMessage && (

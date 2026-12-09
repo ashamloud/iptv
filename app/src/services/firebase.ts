@@ -160,7 +160,11 @@ export const FirebaseService = {
             const parts = doc.name.split('/');
             const docId = parts[parts.length - 1];
             if (docId) allIds.push(String(docId));
-            const chId = doc.fields?.channelId?.stringValue || doc.fields?.id?.stringValue;
+            const chId =
+              doc.fields?.channelId?.stringValue ||
+              doc.fields?.channelId?.integerValue ||
+              doc.fields?.id?.stringValue ||
+              doc.fields?.id?.integerValue;
             if (chId) allIds.push(String(chId));
             const name = doc.fields?.name?.stringValue;
             if (name) allNames.push(name.toLowerCase().trim());
@@ -187,7 +191,11 @@ export const FirebaseService = {
             const parts = doc.name.split('/');
             const docId = parts[parts.length - 1];
             if (docId) allIds.push(String(docId));
-            const chId = doc.fields?.id?.stringValue || doc.fields?.channelId?.stringValue;
+            const chId =
+              doc.fields?.id?.stringValue ||
+              doc.fields?.id?.integerValue ||
+              doc.fields?.channelId?.stringValue ||
+              doc.fields?.channelId?.integerValue;
             if (chId) allIds.push(String(chId));
             const name = doc.fields?.name?.stringValue;
             if (name) allNames.push(name.toLowerCase().trim());
@@ -458,21 +466,29 @@ export const FirebaseService = {
     } catch {}
   },
 
-  // ── 5. Chaînes M3U Cloud synchronisées (avec anti-cache) ──
+  // ── 5. Chaînes M3U Cloud synchronisées (avec anti-cache + préfixe HTTPS complet) ──
   async getM3uChannels(): Promise<Channel[]> {
     try {
-      const url = `${FIRESTORE_BASE}/m3u_playlists?pageSize=100&_t=${Date.now()}`;
-      const res = await fetch(url, {
-        headers: {
-          'Cache-Control': 'no-cache, no-store, must-revalidate',
-          'Pragma': 'no-cache'
-        }
-      });
-      if (!res.ok) return [];
-      const data = await res.json();
-      if (!data.documents) return [];
+      const playlistDocs: any[] = [];
+      let plPageToken = '';
+      do {
+        const tokenParam = plPageToken ? `&pageToken=${encodeURIComponent(plPageToken)}` : '';
+        const url = `${FIRESTORE_BASE}/m3u_playlists?pageSize=100&_t=${Date.now()}${tokenParam}`;
+        const res = await fetch(url, {
+          headers: {
+            'Cache-Control': 'no-cache, no-store, must-revalidate',
+            'Pragma': 'no-cache'
+          }
+        });
+        if (!res.ok) break;
+        const data = await res.json();
+        if (Array.isArray(data.documents)) playlistDocs.push(...data.documents);
+        plPageToken = data.nextPageToken || '';
+      } while (plPageToken);
 
-      const activePlaylists = data.documents.filter((doc: any) => {
+      if (!playlistDocs.length) return [];
+
+      const activePlaylists = playlistDocs.filter((doc: any) => {
         const fields = doc.fields || {};
         return fields.enabled?.booleanValue !== false;
       });
@@ -480,24 +496,45 @@ export const FirebaseService = {
       const allChannels: Channel[] = [];
       const chunkPromises = activePlaylists.map(async (doc: any) => {
         try {
-          const chunksUrl = `${doc.name}/chunks?pageSize=100&_t=${Date.now()}`;
-          const chunksRes = await fetch(chunksUrl, {
-            headers: {
-              'Cache-Control': 'no-cache, no-store, must-revalidate'
+          const docBaseUrl = String(doc.name || '').startsWith('http')
+            ? doc.name
+            : `https://firestore.googleapis.com/v1/${doc.name}`;
+          let chunkToken = '';
+          do {
+            const cParam = chunkToken ? `&pageToken=${encodeURIComponent(chunkToken)}` : '';
+            const chunksUrl = `${docBaseUrl}/chunks?pageSize=100&_t=${Date.now()}${cParam}`;
+            const chunksRes = await fetch(chunksUrl, {
+              headers: {
+                'Cache-Control': 'no-cache, no-store, must-revalidate',
+                'Pragma': 'no-cache'
+              }
+            });
+            if (!chunksRes.ok) break;
+            const chunksData = await chunksRes.json();
+            if (Array.isArray(chunksData.documents)) {
+              chunksData.documents.forEach((cd: any) => {
+                const rawJson = cd.fields?.channelsJson?.stringValue;
+                if (rawJson) {
+                  try {
+                    const parsed = JSON.parse(rawJson);
+                    if (Array.isArray(parsed)) {
+                      parsed.forEach((c: any) => {
+                        if (c && c.name && c.url) {
+                          allChannels.push({
+                            ...c,
+                            id: c.id || `m3u_${allChannels.length}_${c.name}`,
+                            category: c.category || 'general',
+                            group: c.group || 'M3U Cloud',
+                          });
+                        }
+                      });
+                    }
+                  } catch {}
+                }
+              });
             }
-          });
-          if (!chunksRes.ok) return;
-          const chunksData = await chunksRes.json();
-          if (!chunksData.documents) return;
-          chunksData.documents.forEach((cd: any) => {
-            const rawJson = cd.fields?.channelsJson?.stringValue;
-            if (rawJson) {
-              try {
-                const parsed = JSON.parse(rawJson);
-                if (Array.isArray(parsed)) allChannels.push(...parsed);
-              } catch {}
-            }
-          });
+            chunkToken = chunksData.nextPageToken || '';
+          } while (chunkToken);
         } catch {}
       });
 

@@ -630,8 +630,27 @@
                 <button class="sub-filter-btn" data-filter="live">En direct 📺</button>
                 <button class="btn-export-csv" id="btn-export-subs-csv">📥 Exporter CSV</button>
             </div>
-            <div id="subscribers-list" style="max-height:600px; overflow-y:auto;">
+            <div id="subscribers-list" style="max-height:460px; overflow-y:auto;">
                 <p style="text-align:center; color:var(--text-muted); padding:30px;">Chargement des abonnés...</p>
+            </div>
+
+            <!-- ══ COMPTES GOOGLE & APPAREILS TV (FIREBASE AUTH / API ADMIN) ══ -->
+            <div style="margin-top:26px; padding-top:22px; border-top:1px solid rgba(255,255,255,0.1);">
+                <div class="admin-card-header" style="flex-wrap:wrap; gap:12px; margin-bottom:14px;">
+                    <div>
+                        <h3 class="admin-card-title">🔐 Comptes Google & Appareils TV Associés</h3>
+                        <p style="font-size:0.78rem; color:var(--text-muted); margin-top:2px;">
+                            Comptes créés via QR Code + Google dans l’application TV/Mobile. Ajoutez ou retirez 30 jours (+30j / -30j), suspendez ou déconnectez une TV.
+                        </p>
+                    </div>
+                    <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
+                        <input type="password" id="admin-users-secret-input" placeholder="Clé ADMIN_API_SECRET Vercel" style="background:rgba(0,0,0,0.45); border:1px solid var(--border); color:#fff; padding:8px 12px; border-radius:8px; font-size:0.78rem; width:210px;">
+                        <button class="btn-action btn-action-primary" id="btn-load-google-users" style="height:36px; font-size:0.78rem;">🔄 Charger les comptes Google</button>
+                    </div>
+                </div>
+                <div id="google-users-list" style="max-height:480px; overflow-y:auto;">
+                    <p style="text-align:center; color:var(--text-muted); padding:24px;">Entrez votre clé ADMIN_API_SECRET et cliquez sur « Charger les comptes Google ».</p>
+                </div>
             </div>
         </section>
 
@@ -1189,26 +1208,38 @@
                     </div>
                     <div class="ch-actions">
                         ${sub.activeSessionId ? '<button class="btn-icon btn-reset-sub-session" data-subid="' + idStr + '" style="background:rgba(245,158,11,0.15); border:1px solid rgba(245,158,11,0.35); color:#f59e0b; padding:4px 8px; font-size:0.72rem; border-radius:6px; cursor:pointer;" title="Déconnecter la session active">🔄 Libérer Écran</button>' : ''}
-                        <button class="btn-icon btn-icon-enable btn-renew-sub" data-subid="${idStr}" title="Prolonger l'abonnement">➕ Prolonger</button>
+                        <button class="btn-icon btn-icon-enable btn-renew-sub" data-subid="${idStr}" title="Ajouter / Prolonger (+30j...)">➕ +30j</button>
+                        <button class="btn-icon btn-minus-sub" data-subid="${idStr}" style="background:rgba(245,158,11,0.16); color:#f59e0b; border:1px solid rgba(245,158,11,0.35);" title="Retirer 30 jours en cas d'erreur">➖ -30j</button>
                         <button class="btn-icon btn-icon-disable btn-toggle-sub" data-subid="${idStr}">${isSuspended ? '✅ Débloquer' : '🚫 Suspendre'}</button>
                         <button class="btn-icon btn-del-sub" data-subid="${idStr}" style="background:transparent; color:var(--text-muted);" title="Supprimer">✕</button>
                     </div>
                 `;
 
                 row.querySelector('.btn-renew-sub')?.addEventListener('click', async () => {
-                    const input = prompt(`Nombre de jours de prolongation pour ${sub.prenom || idStr} (${idStr}) :`, '30');
+                    const input = prompt(`Nombre de jours à ajouter (ou négatif ex: -30 pour retirer) pour ${sub.prenom || idStr} (${idStr}) :`, '30');
                     if (input === null) return;
                     const days = parseInt(input, 10);
-                    if (isNaN(days) || days <= 0) {
+                    if (isNaN(days) || days === 0) {
                         showToast('❌ Nombre de jours invalide');
                         return;
                     }
                     const res = await window.BokkFirebase.renewSubscriber(idStr, days);
                     if (res && res.success) {
-                        logAdminAction('Prolonger abonné', idStr, sub.prenom || 'Abonné', `Prolongation de ${days} jours`);
-                        showToast(`✅ Abonnement de ${sub.prenom || idStr} prolongé de ${days} jours !`);
+                        logAdminAction(days > 0 ? 'Prolonger abonné' : 'Retirer jours abonné', idStr, sub.prenom || 'Abonné', `${days > 0 ? '+' : ''}${days} jours`);
+                        showToast(`✅ Abonnement de ${sub.prenom || idStr} ajusté de ${days > 0 ? '+' : ''}${days} jours !`);
                     } else {
-                        showToast('Erreur lors du renouvellement');
+                        showToast('Erreur lors de la mise à jour');
+                    }
+                });
+
+                row.querySelector('.btn-minus-sub')?.addEventListener('click', async () => {
+                    if (!confirm(`Retirer 30 jours à l'abonnement de ${sub.prenom || idStr} (${idStr}) ?`)) return;
+                    const res = await window.BokkFirebase.renewSubscriber(idStr, -30);
+                    if (res && res.success) {
+                        logAdminAction('Retirer 30j abonné', idStr, sub.prenom || 'Abonné', '-30 jours');
+                        showToast(`✅ 30 jours retirés à ${sub.prenom || idStr}.`);
+                    } else {
+                        showToast('Erreur lors du retrait de 30 jours');
                     }
                 });
 
@@ -1530,6 +1561,115 @@
                 };
             });
             if (savedSecret) loadAdminRenewals();
+
+            // ── Comptes Google & Appareils TV (/api/auth/admin) ──
+            const usersSecretInput = document.getElementById('admin-users-secret-input');
+            if (usersSecretInput && savedSecret) usersSecretInput.value = savedSecret;
+
+            async function loadGoogleUsersAdmin() {
+                const secret = (usersSecretInput?.value || secretInput?.value || sessionStorage.getItem('bokk_admin_api_secret') || '').trim();
+                const container = document.getElementById('google-users-list');
+                if (!secret) {
+                    showToast('Saisissez la clé ADMIN_API_SECRET Vercel.');
+                    return;
+                }
+                sessionStorage.setItem('bokk_admin_api_secret', secret);
+                if (secretInput && !secretInput.value) secretInput.value = secret;
+                if (container) container.innerHTML = '<p style="text-align:center; color:var(--text-muted); padding:24px;">Chargement des comptes Google...</p>';
+
+                try {
+                    const res = await fetch('/api/auth/admin', { headers: { 'x-admin-secret': secret } });
+                    const data = await res.json();
+                    if (!res.ok) {
+                        if (container) container.innerHTML = `<p style="text-align:center; color:var(--red); padding:20px;">${data.message || 'Clé ADMIN_API_SECRET invalide.'}</p>`;
+                        return;
+                    }
+                    const users = Array.isArray(data.users) ? data.users : [];
+                    const subsMap = new Map((data.subscriptions || []).map(s => [s.userId || s.id, s]));
+                    const devsByUser = new Map();
+                    (data.devices || []).forEach(d => {
+                        if (String(d.deviceUid || '').startsWith('web_helper_')) return;
+                        const arr = devsByUser.get(d.userId) || [];
+                        arr.push(d);
+                        devsByUser.set(d.userId, arr);
+                    });
+
+                    if (users.length === 0) {
+                        container.innerHTML = '<p style="text-align:center; color:var(--text-muted); padding:24px;">Aucun compte Google enregistré pour le moment.</p>';
+                        return;
+                    }
+
+                    container.innerHTML = '';
+                    users.forEach(u => {
+                        const sub = subsMap.get(u.id) || { plan: 'free', status: 'active' };
+                        const devs = devsByUser.get(u.id) || [];
+                        const isPrem = sub.plan === 'premium' && (!sub.expiresAt || new Date(sub.expiresAt) > new Date());
+                        const expTxt = sub.expiresAt ? new Date(sub.expiresAt).toLocaleDateString('fr-FR') : 'Sans expiration';
+                        const isSusp = u.status !== 'active';
+
+                        const row = document.createElement('div');
+                        row.className = 'channel-row' + (isSusp ? ' is-disabled' : '');
+                        row.style.flexDirection = 'column';
+                        row.style.alignItems = 'stretch';
+                        row.innerHTML = `
+                            <div style="display:flex; justify-content:space-between; align-items:center; gap:12px; flex-wrap:wrap;">
+                                <div>
+                                    <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+                                        <span class="ch-id">${u.id}</span>
+                                        <strong>${u.fullName || 'Utilisateur Google'}</strong>
+                                        <span style="font-size:0.7rem; background:${isPrem ? 'rgba(245,158,11,0.2)' : 'rgba(255,255,255,0.08)'}; color:${isPrem ? '#f59e0b' : '#cbd5e1'}; padding:2px 8px; border-radius:999px; font-weight:700;">
+                                            ${isPrem ? '★ PREMIUM' : '● GRATUIT'}
+                                        </span>
+                                        ${isSusp ? '<span style="font-size:0.7rem; background:rgba(230,57,70,0.2); color:#e63946; padding:2px 8px; border-radius:999px;">🚫 Suspendu</span>' : ''}
+                                    </div>
+                                    <div class="ch-group" style="display:flex; gap:12px; flex-wrap:wrap; margin-top:5px;">
+                                        <span>📧 ${u.email || ''}</span>
+                                        <span>📅 Expire : <strong>${expTxt}</strong></span>
+                                        <span>📺 Appareils : <strong>${devs.length}</strong> (${devs.map(d => d.deviceName).join(', ') || 'Aucun'})</span>
+                                    </div>
+                                </div>
+                                <div class="ch-actions" style="flex-wrap:wrap;">
+                                    <button class="btn-icon btn-icon-enable g-plus30">+30j</button>
+                                    <button class="btn-icon g-minus30" style="background:rgba(245,158,11,0.16); color:#f59e0b; border:1px solid rgba(245,158,11,0.35);">-30j</button>
+                                    <button class="btn-icon btn-icon-disable g-suspend">${isSusp ? '✅ Activer' : '🚫 Suspendre'}</button>
+                                </div>
+                            </div>
+                        `;
+
+                        async function sendAdminCmd(payload, msg) {
+                            const r = await fetch('/api/auth/admin', {
+                                method: 'POST',
+                                headers: { 'Content-Type': 'application/json', 'x-admin-secret': secret },
+                                body: JSON.stringify(payload),
+                            });
+                            if (r.ok) {
+                                showToast(msg);
+                                loadGoogleUsersAdmin();
+                            } else {
+                                const err = await r.json().catch(() => ({}));
+                                showToast('❌ ' + (err.message || 'Erreur API Admin'));
+                            }
+                        }
+
+                        row.querySelector('.g-plus30')?.addEventListener('click', () => {
+                            sendAdminCmd({ action: 'adjust_days', userId: u.id, days: 30 }, `✅ +30 jours ajoutés à ${u.email}`);
+                        });
+                        row.querySelector('.g-minus30')?.addEventListener('click', () => {
+                            if (!confirm(`Retirer 30 jours à ${u.email} ?`)) return;
+                            sendAdminCmd({ action: 'adjust_days', userId: u.id, days: -30 }, `✅ 30 jours retirés à ${u.email}`);
+                        });
+                        row.querySelector('.g-suspend')?.addEventListener('click', () => {
+                            sendAdminCmd({ action: 'set_status', userId: u.id, status: isSusp ? 'active' : 'suspended' }, isSusp ? '✅ Compte réactivé' : '🚫 Compte suspendu');
+                        });
+                        container.appendChild(row);
+                    });
+                } catch {
+                    if (container) container.innerHTML = '<p style="text-align:center; color:var(--red); padding:20px;">Erreur réseau lors du chargement des comptes Google.</p>';
+                }
+            }
+
+            document.getElementById('btn-load-google-users')?.addEventListener('click', loadGoogleUsersAdmin);
+            if (savedSecret) loadGoogleUsersAdmin();
         });
 
         function updatePaywallButtonUI() {
@@ -2453,14 +2593,43 @@
                     try {
                         let rawContent = text;
                         if (url) {
-                            const isLocal = (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1');
-                            const proxyUrl = isLocal && window.location.port === '8080'
-                                ? `/proxy?url=${encodeURIComponent(url)}&ua=IPTVSmartersPro`
-                                : `/api/proxy?url=${encodeURIComponent(url)}&ua=IPTVSmartersPro`;
+                            let cleanUrl = url.replace(/\s+/g, '');
+                            // Auto-complétion utile si URL Xtream sans type=m3u_plus
+                            if (cleanUrl.includes('get.php') && !cleanUrl.includes('type=')) {
+                                cleanUrl += (cleanUrl.includes('?') ? '&' : '?') + 'type=m3u_plus&output=ts';
+                            }
 
-                            const res = await fetch(proxyUrl);
-                            if (!res.ok) throw new Error('HTTP ' + res.status);
-                            rawContent = await res.text();
+                            const isLocal = (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1');
+                            const rawProxyUrl = isLocal && window.location.port === '8080'
+                                ? `/proxy?raw=1&url=${encodeURIComponent(cleanUrl)}&ua=IPTVSmartersPro`
+                                : `/api/proxy?raw=1&url=${encodeURIComponent(cleanUrl)}&ua=IPTVSmartersPro`;
+
+                            let fetchedText = '';
+                            try {
+                                const res = await fetch(rawProxyUrl);
+                                if (res.ok) fetchedText = await res.text();
+                            } catch {}
+
+                            // Repli 1 : accès direct navigateur si HTTPS autorisé
+                            if (!fetchedText || (!fetchedText.includes('#EXTM3U') && !fetchedText.includes('#EXTINF'))) {
+                                try {
+                                    const directRes = await fetch(cleanUrl);
+                                    if (directRes.ok) fetchedText = await directRes.text();
+                                } catch {}
+                            }
+
+                            // Repli 2 : relais CORS public
+                            if (!fetchedText || (!fetchedText.includes('#EXTM3U') && !fetchedText.includes('#EXTINF'))) {
+                                try {
+                                    const relayRes = await fetch(`https://corsproxy.io/?${encodeURIComponent(cleanUrl)}`);
+                                    if (relayRes.ok) fetchedText = await relayRes.text();
+                                } catch {}
+                            }
+
+                            if (!fetchedText || (!fetchedText.includes('#EXTM3U') && !fetchedText.includes('#EXTINF') && !fetchedText.includes('http'))) {
+                                throw new Error('Source M3U/Xtream inaccessible ou vide.');
+                            }
+                            rawContent = fetchedText;
                         }
 
                         const pfx = 'm3u_' + Date.now();

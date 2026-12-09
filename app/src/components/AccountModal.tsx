@@ -36,6 +36,7 @@ import { NuvioCardDepth } from './NuvioEffects';
 
 interface AccountModalProps {
   visible: boolean;
+  embedded?: boolean;
   subscriber: Subscriber | null;
   authSession?: AuthSessionState | null;
   onClose: () => void;
@@ -45,6 +46,7 @@ interface AccountModalProps {
 
 export function AccountModal({
   visible,
+  embedded = false,
   subscriber,
   authSession = null,
   onClose,
@@ -480,55 +482,159 @@ export function AccountModal({
     </View>
   );
 
-  return (
-    <Modal visible={visible} transparent animationType="fade" onRequestClose={onClose}>
-      <View style={[styles.backdrop, { backgroundColor: NUVIO_TOKENS.scrimStrong }]}>
-        <View
-          style={[
-            styles.modalBox,
-            {
-              backgroundColor: theme.surface,
-              borderColor: NUVIO_TOKENS.borderDefault,
-            },
-          ]}
-        >
-          {/* Header */}
-          <View style={[styles.header, { borderBottomColor: NUVIO_TOKENS.borderSubtle }]}>
-            <View style={styles.headerTitleWrap}>
-              <View style={[styles.headerBadgeIcon, { backgroundColor: theme.accentSoft, borderColor: theme.accentBorder }]}>
-                <Ionicons name="tv-outline" size={17} color={theme.accent} />
-              </View>
-              <Text style={styles.headerTitle}>Pass 1 Écran & Abonnement</Text>
-            </View>
+  const innerContent = (
+    <View
+      style={[
+        embedded ? styles.pageShell : styles.modalBox,
+        !embedded && {
+          backgroundColor: theme.surface,
+          borderColor: NUVIO_TOKENS.borderDefault,
+        },
+      ]}
+    >
+      {embedded ? (
+        /* En-tête de Page Nuvio clair sans pop-up */
+        <View style={styles.pageHeader}>
+          <View>
+            <Text style={styles.pageEyebrow}>ESPACE PERSONNEL & RÉGLAGES</Text>
+            <Text style={styles.pageTitle}>Mon Compte & ID</Text>
+          </View>
+          {tvQrPlan && (
             <Pressable
               focusable={true}
-              accessible={true}
-              onFocus={() => setFocusedActionBtn('close')}
-              onBlur={() => setFocusedActionBtn((p) => (p === 'close' ? null : p))}
-              onPress={onClose}
+              onPress={() => setTvQrPlan(null)}
               style={({ pressed }) => [
-                styles.closeBtn,
-                { backgroundColor: theme.surfaceCard, borderColor: NUVIO_TOKENS.borderDefault },
-                focusedActionBtn === 'close' && {
+                styles.amoledPill,
+                { backgroundColor: theme.surface, borderColor: NUVIO_TOKENS.borderDefault },
+                pressed && { opacity: 0.8 },
+              ]}
+            >
+              <Ionicons name="arrow-back" size={14} color={NUVIO_TOKENS.textPrimary} />
+              <Text style={[styles.amoledPillText, { color: NUVIO_TOKENS.textPrimary }]}>Retour</Text>
+            </Pressable>
+          )}
+        </View>
+      ) : (
+        /* Header Modale */
+        <View style={[styles.header, { borderBottomColor: NUVIO_TOKENS.borderSubtle }]}>
+          <View style={styles.headerTitleWrap}>
+            <View style={[styles.headerBadgeIcon, { backgroundColor: theme.accentSoft, borderColor: theme.accentBorder }]}>
+              <Ionicons name="tv-outline" size={17} color={theme.accent} />
+            </View>
+            <Text style={styles.headerTitle}>Mon Compte & Abonnement</Text>
+          </View>
+          <Pressable
+            focusable={true}
+            accessible={true}
+            onFocus={() => setFocusedActionBtn('close')}
+            onBlur={() => setFocusedActionBtn((p) => (p === 'close' ? null : p))}
+            onPress={onClose}
+            style={({ pressed }) => [
+              styles.closeBtn,
+              { backgroundColor: theme.surfaceCard, borderColor: NUVIO_TOKENS.borderDefault },
+              focusedActionBtn === 'close' && {
+                borderColor: theme.focusRing,
+                backgroundColor: theme.focusBackground,
+              },
+              pressed && { opacity: 0.7 },
+            ]}
+            hitSlop={10}
+          >
+            <Ionicons
+              name="close"
+              size={18}
+              color={focusedActionBtn === 'close' ? NUVIO_TOKENS.textPrimary : NUVIO_TOKENS.textSecondary}
+            />
+          </Pressable>
+        </View>
+      )}
+
+      {tvQrPlan && embedded ? (
+        /* Vue dédiée QR Code de paiement sans aucune superposition */
+        <ScrollView
+          style={styles.pageScroll}
+          contentContainerStyle={[styles.pageBodyContent, { paddingBottom: isTvDevice ? 40 : 110 }]}
+          showsVerticalScrollIndicator={false}
+        >
+          <View
+            style={[
+              styles.tvQrModalCard,
+              {
+                backgroundColor: theme.surfaceCard,
+                borderColor: NUVIO_TOKENS.borderDefault,
+                alignSelf: 'center',
+                maxWidth: 480,
+              },
+            ]}
+          >
+            <NuvioCardDepth radius={NUVIO_TOKENS.radius.dialog} />
+            <View style={styles.tvQrHeaderRow}>
+              <Ionicons name="qr-code" size={24} color={NUVIO_TOKENS.info} />
+              <Text style={styles.tvQrTitle}>Paiement Wave Sécurisé</Text>
+            </View>
+            <Text style={styles.tvQrPlan}>{tvQrPlan.label}</Text>
+            <View style={styles.tvQrImageWrap}>
+              <Image
+                source={{
+                  uri: `https://api.qrserver.com/v1/create-qr-code/?size=240x240&data=${encodeURIComponent(tvQrPlan.url)}&bgcolor=ffffff&color=000000&margin=8`,
+                }}
+                style={styles.tvQrImage}
+              />
+            </View>
+            <Text style={styles.tvQrInstruction}>
+              {activeRenewal
+                ? "Scannez ce QR Code avec votre téléphone, entrez votre nom + numéro Wave et réglez sur Wave. L'écran s'actualisera automatiquement après validation."
+                : "Pointez l'appareil photo ou l'application Wave de votre smartphone vers ce QR code pour valider votre Pass."}
+            </Text>
+            {activeRenewal && (
+              <Text
+                style={[
+                  styles.countdownText,
+                  {
+                    marginTop: 8,
+                    color:
+                      activeRenewal.status === 'pending_verification'
+                        ? NUVIO_TOKENS.warning
+                        : NUVIO_TOKENS.info,
+                  },
+                ]}
+              >
+                Statut :{' '}
+                {activeRenewal.status === 'pending_verification'
+                  ? 'Paiement à vérifier par l’admin...'
+                  : 'En attente de scan & paiement Wave'}
+              </Text>
+            )}
+            <Pressable
+              focusable={true}
+              hasTVPreferredFocus={true}
+              onFocus={() => setFocusedActionBtn('qrClose')}
+              onBlur={() => setFocusedActionBtn((p) => (p === 'qrClose' ? null : p))}
+              style={({ pressed }) => [
+                styles.tvQrCloseBtn,
+                { backgroundColor: theme.surface, borderColor: NUVIO_TOKENS.borderDefault },
+                focusedActionBtn === 'qrClose' && {
                   borderColor: theme.focusRing,
                   backgroundColor: theme.focusBackground,
                 },
-                pressed && { opacity: 0.7 },
+                pressed && { opacity: 0.8 },
               ]}
-              hitSlop={10}
+              onPress={() => setTvQrPlan(null)}
             >
-              <Ionicons
-                name="close"
-                size={18}
-                color={focusedActionBtn === 'close' ? NUVIO_TOKENS.textPrimary : NUVIO_TOKENS.textSecondary}
-              />
+              <Text style={styles.tvQrCloseBtnText}>← Retour au compte</Text>
             </Pressable>
           </View>
-
-          {authSession || subscriber ? (
-            /* Profil Connecté (Google + Supabase ou Pass classique) */
-            <ScrollView style={styles.modalScroll} showsVerticalScrollIndicator={false}>
-              <View style={styles.body}>
+        </ScrollView>
+      ) : authSession || subscriber ? (
+        /* Profil Connecté */
+        <ScrollView
+          style={embedded ? styles.pageScroll : styles.modalScroll}
+          contentContainerStyle={
+            embedded ? [styles.pageBodyContent, { paddingBottom: isTvDevice ? 40 : 110 }] : undefined
+          }
+          showsVerticalScrollIndicator={false}
+        >
+          <View style={embedded ? styles.pageInnerCenter : styles.body}>
                 {authSession ? (
                   <>
                     <View
@@ -1019,8 +1125,14 @@ export function AccountModal({
             </ScrollView>
           ) : (
             /* Inscription / Connexion QR Code + Google Identity (adapté TV & Mobile) */
-            <ScrollView style={styles.modalScroll} showsVerticalScrollIndicator={false}>
-              <View style={styles.body}>
+            <ScrollView
+              style={embedded ? styles.pageScroll : styles.modalScroll}
+              contentContainerStyle={
+                embedded ? [styles.pageBodyContent, { paddingBottom: isTvDevice ? 40 : 110 }] : undefined
+              }
+              showsVerticalScrollIndicator={false}
+            >
+              <View style={embedded ? styles.pageInnerCenter : styles.body}>
                 <View
                   style={[
                     styles.qrHeroCard,
@@ -1231,8 +1343,8 @@ export function AccountModal({
             </ScrollView>
           )}
 
-          {/* POPUP PLEIN ÉCRAN QR CODE DIRECT SANS AUCUN SCROLL SUR TV ET MOBILE */}
-          {tvQrPlan && (
+          {/* POPUP PLEIN ÉCRAN QR CODE DIRECT (en mode Modal uniquement) */}
+          {!embedded && tvQrPlan && (
             <View style={[styles.tvQrModalOverlay, { backgroundColor: NUVIO_TOKENS.scrimStrong }]}>
               <View
                 style={[
@@ -1302,13 +1414,61 @@ export function AccountModal({
               </View>
             </View>
           )}
-        </View>
+    </View>
+  );
+
+  if (embedded) {
+    return visible ? innerContent : null;
+  }
+
+  return (
+    <Modal visible={visible} transparent animationType="fade" onRequestClose={onClose}>
+      <View style={[styles.backdrop, { backgroundColor: NUVIO_TOKENS.scrimStrong }]}>
+        {innerContent}
       </View>
     </Modal>
   );
 }
 
 const styles = StyleSheet.create({
+  pageShell: {
+    flex: 1,
+    width: '100%',
+  },
+  pageHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: NUVIO_TOKENS.spacing.screenHorizontal,
+    paddingTop: 12,
+    paddingBottom: 10,
+  },
+  pageEyebrow: {
+    color: NUVIO_TOKENS.textMuted,
+    fontSize: 11,
+    fontWeight: '600',
+    letterSpacing: 1.0,
+    marginBottom: 2,
+  },
+  pageTitle: {
+    color: NUVIO_TOKENS.textPrimary,
+    fontSize: 28,
+    lineHeight: 32,
+    fontWeight: '700',
+    letterSpacing: -0.8,
+  },
+  pageScroll: {
+    flex: 1,
+  },
+  pageBodyContent: {
+    paddingHorizontal: NUVIO_TOKENS.spacing.screenHorizontal,
+    paddingTop: 6,
+    alignItems: 'center',
+  },
+  pageInnerCenter: {
+    width: '100%',
+    maxWidth: 740,
+  },
   backdrop: {
     flex: 1,
     backgroundColor: NUVIO_TOKENS.scrimStrong,

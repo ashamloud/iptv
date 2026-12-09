@@ -11,7 +11,6 @@ import {
   ScrollView,
   Pressable,
   useWindowDimensions,
-  Modal,
 } from 'react-native';
 import { Image } from 'expo-image';
 import { LinearGradient } from 'expo-linear-gradient';
@@ -170,6 +169,85 @@ export const VodSection = memo(function VodSection({
     { key: 'prime', title: 'Prime Video & Action', items: primeItems, badge: undefined },
     { key: 'series', title: 'Séries Incontournables', items: seriesItems, badge: 'SÉRIE' },
   ];
+
+  if (selectedVodForModal) {
+    const detailItem = selectedVodForModal;
+    return (
+      <ScrollView
+        style={[styles.container, { backgroundColor: theme.background }]}
+        contentContainerStyle={[styles.scrollContent, { paddingBottom: isTvMode ? 48 : 112 }]}
+        showsVerticalScrollIndicator={false}
+      >
+        <View style={[styles.detailBackdropBox, { height: isTvMode ? 300 : 240 }]}>
+          <Image
+            source={{ uri: detailItem.backdrop || detailItem.poster }}
+            style={StyleSheet.absoluteFill}
+            contentFit="cover"
+          />
+          <LinearGradient
+            colors={['rgba(0,0,0,0.45)', theme.background]}
+            style={StyleSheet.absoluteFill}
+          />
+          <Pressable
+            focusable={true}
+            accessible={true}
+            onPress={() => setSelectedVodForModal(null)}
+            style={({ pressed }) => [
+              styles.detailBackBtn,
+              { backgroundColor: theme.surface, borderColor: NUVIO_TOKENS.borderDefault },
+              pressed && { opacity: 0.8 },
+            ]}
+          >
+            <Ionicons name="chevron-back" size={20} color={NUVIO_TOKENS.textPrimary} />
+            <Text style={styles.detailBackText}>Retour</Text>
+          </Pressable>
+        </View>
+
+        <View style={styles.detailBody}>
+          <Text style={styles.modalTitle}>{detailItem.title}</Text>
+          <View style={styles.modalMetaRow}>
+            <Text style={styles.modalYear}>{detailItem.year}</Text>
+            <Text style={styles.modalCategory}>• {detailItem.categoryLabel}</Text>
+            <View style={styles.modalRatingPill}>
+              <Ionicons name="star" size={11} color={NUVIO_TOKENS.warning} />
+              <Text style={styles.modalRatingText}>{detailItem.rating}</Text>
+            </View>
+            <View style={[styles.modalQualityPill, { backgroundColor: theme.accentSoft, borderColor: theme.accentBorder }]}>
+              <Text style={[styles.modalQualityText, { color: theme.accent }]}>
+                {detailItem.quality || '4K'}
+              </Text>
+            </View>
+          </View>
+
+          <Text style={styles.modalSynopsis}>
+            {detailItem.synopsis ||
+              'Disponible en haute définition avec flux fluide sur BOKK TV.'}
+          </Text>
+
+          <View style={styles.modalActions}>
+            <Pressable
+              focusable={true}
+              hasTVPreferredFocus={isTvMode}
+              style={({ pressed }) => [
+                styles.modalPlayBtn,
+                { backgroundColor: theme.accent },
+                pressed && { opacity: 0.85 },
+              ]}
+              onPress={() => {
+                setSelectedVodForModal(null);
+                onPlayVod(detailItem);
+              }}
+            >
+              <Ionicons name="play" size={18} color={theme.onAccent} />
+              <Text style={[styles.modalPlayText, { color: theme.onAccent }]}>
+                Lancer la lecture
+              </Text>
+            </Pressable>
+          </View>
+        </View>
+      </ScrollView>
+    );
+  }
 
   return (
     <ScrollView
@@ -464,91 +542,40 @@ export const VodSection = memo(function VodSection({
         </>
       )}
 
-      {/* ── MODAL DÉTAILS FILM / SÉRIE (Nuvio Dialog 28dp) ── */}
-      <Modal
-        visible={!!selectedVodForModal}
-        transparent={true}
-        animationType="fade"
-        onRequestClose={() => setSelectedVodForModal(null)}
-      >
-        <View style={styles.modalBackdrop}>
-          <View
-            style={[
-              styles.modalCard,
-              {
-                maxWidth: isTvMode ? 520 : 460,
-                backgroundColor: theme.surface,
-                borderColor: NUVIO_TOKENS.borderDefault,
-              },
-            ]}
-          >
-            {selectedVodForModal && (
-              <>
-                <View style={styles.modalPosterWrap}>
-                  <Image
-                    source={{ uri: selectedVodForModal.backdrop || selectedVodForModal.poster }}
-                    style={styles.modalPoster}
-                    contentFit="cover"
-                  />
-                  <LinearGradient
-                    colors={['transparent', theme.surface]}
-                    style={StyleSheet.absoluteFill}
-                  />
-                  <Pressable
-                    style={[styles.modalCloseBtn, { backgroundColor: theme.surfaceCard, borderColor: NUVIO_TOKENS.borderDefault }]}
-                    onPress={() => setSelectedVodForModal(null)}
-                  >
-                    <Ionicons name="close" size={18} color={NUVIO_TOKENS.textPrimary} />
-                  </Pressable>
-                </View>
-
-                <View style={styles.modalBody}>
-                  <Text style={styles.modalTitle}>{selectedVodForModal.title}</Text>
-                  <View style={styles.modalMetaRow}>
-                    <Text style={styles.modalYear}>{selectedVodForModal.year}</Text>
-                    <Text style={styles.modalCategory}>• {selectedVodForModal.categoryLabel}</Text>
-                    <View style={styles.modalRatingPill}>
-                      <Ionicons name="star" size={11} color={NUVIO_TOKENS.warning} />
-                      <Text style={styles.modalRatingText}>{selectedVodForModal.rating}</Text>
-                    </View>
-                    <View style={[styles.modalQualityPill, { backgroundColor: theme.accentSoft, borderColor: theme.accentBorder }]}>
-                      <Text style={[styles.modalQualityText, { color: theme.accent }]}>
-                        {selectedVodForModal.quality || '4K'}
-                      </Text>
-                    </View>
-                  </View>
-
-                  <Text style={styles.modalSynopsis}>
-                    {selectedVodForModal.synopsis ||
-                      'Disponible en haute définition avec flux fluide sur BOKK TV.'}
-                  </Text>
-
-                  <View style={styles.modalActions}>
-                    <Pressable
-                      style={[styles.modalPlayBtn, { backgroundColor: theme.accent }]}
-                      onPress={() => {
-                        const item = selectedVodForModal;
-                        setSelectedVodForModal(null);
-                        onPlayVod(item);
-                      }}
-                    >
-                      <Ionicons name="play" size={18} color={theme.onAccent} />
-                      <Text style={[styles.modalPlayText, { color: theme.onAccent }]}>
-                        Lancer la lecture
-                      </Text>
-                    </Pressable>
-                  </View>
-                </View>
-              </>
-            )}
-          </View>
-        </View>
-      </Modal>
     </ScrollView>
   );
 });
 
 const styles = StyleSheet.create({
+  detailBackdropBox: {
+    width: '100%',
+    position: 'relative',
+    justifyContent: 'flex-start',
+  },
+  detailBackBtn: {
+    marginTop: 14,
+    marginLeft: 16,
+    alignSelf: 'flex-start',
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingHorizontal: 14,
+    paddingVertical: 8,
+    borderRadius: NUVIO_TOKENS.radius.pill,
+    borderWidth: 1,
+  },
+  detailBackText: {
+    color: NUVIO_TOKENS.textPrimary,
+    fontSize: 13.5,
+    fontWeight: '600',
+  },
+  detailBody: {
+    paddingHorizontal: 20,
+    paddingTop: 6,
+    maxWidth: 740,
+    width: '100%',
+    alignSelf: 'center',
+  },
   container: {
     flex: 1,
     backgroundColor: '#0D0D0D',
