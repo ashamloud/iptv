@@ -392,6 +392,76 @@ async function fsListCollection(collection, pageSize = 100) {
   return docs.map(fromFirestoreDoc).filter(Boolean);
 }
 
+async function fsListAll(collection, pageSize = 200, maxPages = 10) {
+  const token = await getServiceAccessToken();
+  const out = [];
+  let pageToken = '';
+  for (let p = 0; p < maxPages; p++) {
+    const q = pageToken ? `&pageToken=${encodeURIComponent(pageToken)}` : '';
+    const url = `${FIRESTORE_BASE}/${collection}?pageSize=${pageSize}${q}`;
+    const resp = await httpsRequest(url, 'GET', null, { Authorization: `Bearer ${token}` });
+    if (resp.status < 200 || resp.status >= 300) break;
+    const docs = Array.isArray(resp.data?.documents) ? resp.data.documents : [];
+    out.push(...docs.map(fromFirestoreDoc).filter(Boolean));
+    pageToken = resp.data?.nextPageToken || '';
+    if (!pageToken) break;
+  }
+  return out;
+}
+
+async function fsDeleteDoc(collection, docId) {
+  const token = await getServiceAccessToken();
+  const url = `${FIRESTORE_BASE}/${collection}/${encodeURIComponent(docId)}`;
+  const resp = await httpsRequest(url, 'DELETE', null, { Authorization: `Bearer ${token}` });
+  if (resp.status === 404) return true;
+  if (resp.status < 200 || resp.status >= 300) {
+    throw new Error(resp.data?.error?.message || `Firestore DELETE ${resp.status}`);
+  }
+  return true;
+}
+
+async function fsSetSubdoc(parentCollection, parentId, subcollection, docId, data) {
+  const token = await getServiceAccessToken();
+  const url = `${FIRESTORE_BASE}/${parentCollection}/${encodeURIComponent(parentId)}/${subcollection}/${encodeURIComponent(docId)}`;
+  const body = JSON.stringify({ fields: toFirestoreFields(data) });
+  const resp = await httpsRequest(url, 'PATCH', body, {
+    Authorization: `Bearer ${token}`,
+    'Content-Type': 'application/json',
+  });
+  if (resp.status < 200 || resp.status >= 300) {
+    throw new Error(resp.data?.error?.message || `Firestore SET SUBDOC ${resp.status}`);
+  }
+  return fromFirestoreDoc(resp.data);
+}
+
+async function fsListSubcollection(parentCollection, parentId, subcollection, pageSize = 200) {
+  const token = await getServiceAccessToken();
+  const out = [];
+  let pageToken = '';
+  for (let p = 0; p < 15; p++) {
+    const q = pageToken ? `&pageToken=${encodeURIComponent(pageToken)}` : '';
+    const url = `${FIRESTORE_BASE}/${parentCollection}/${encodeURIComponent(parentId)}/${subcollection}?pageSize=${pageSize}${q}`;
+    const resp = await httpsRequest(url, 'GET', null, { Authorization: `Bearer ${token}` });
+    if (resp.status < 200 || resp.status >= 300) break;
+    const docs = Array.isArray(resp.data?.documents) ? resp.data.documents : [];
+    out.push(...docs.map(fromFirestoreDoc).filter(Boolean));
+    pageToken = resp.data?.nextPageToken || '';
+    if (!pageToken) break;
+  }
+  return out;
+}
+
+async function fsDeleteSubdoc(parentCollection, parentId, subcollection, docId) {
+  const token = await getServiceAccessToken();
+  const url = `${FIRESTORE_BASE}/${parentCollection}/${encodeURIComponent(parentId)}/${subcollection}/${encodeURIComponent(docId)}`;
+  const resp = await httpsRequest(url, 'DELETE', null, { Authorization: `Bearer ${token}` });
+  if (resp.status === 404) return true;
+  if (resp.status < 200 || resp.status >= 300) {
+    throw new Error(resp.data?.error?.message || `Firestore DELETE SUBDOC ${resp.status}`);
+  }
+  return true;
+}
+
 // ── Vérification cryptographique JWT Firebase Auth (RS256) + repli Google OAuth ──
 async function getFirebasePublicCerts() {
   const now = Date.now();
@@ -1528,21 +1598,413 @@ async function handleLogout(req, res) {
   return sendJson(res, 200, { success: true });
 }
 
+// ── Endpoints Publics Sécurisés (Legacy Téléphone, Signalements, Messages filtrés, Wave Claim) ──
+
+function validatePhoneServer(rawPhone) {
+  const clean = String(rawPhone || '').trim().replace(/[\s\.\-\(\)]/g, '');
+  if (!clean || clean.length < 8) {
+    return { valid: false, error: 'Numéro de téléphone invalide ou trop court.' };
+  }
+  const normalized = clean.startsWith('00') ? '+' + clean.slice(2) : clean;
+  if (/^(\d)\1{5,}$/.test(normalized.replace(/\D/g, ''))) {
+    return { valid: false, error: 'Numéro non valide (chiffres répétés).' };
+  }
+  let national = '';
+  if (normalized.startsWith('+221')) national = normalized.slice(4);
+  else if (normalized.startsWith('221') && normalized.length === 12) national = normalized.slice(3);
+  else if (/^(70|75|76|77|78)\d{7}$/.test(normalized)) national = normalized;
+
+  if (national) {
+    if (!/^(70|75|76|77|78)\d{7}$/.test(national)) {
+      return { valid: false, error: 'Numéro sénégalais invalide (70, 75, 76, 77 ou 78 + 7 chiffres).' };
+    }
+    if (/^7[0-8](\d)\1{6}$/.test(national)) {
+      return { valid: false, error: 'Numéro non valide.' };
+    }
+    return {
+      valid: true,
+      national,
+      id: `BK-${national}`,
+      e164: `+221${national}`,
+      display: national.replace(/(\d{2})(\d{3})(\d{2})(\d{2})/, '$1 $2 $3 $4'),
+    };
+  }
+  if (/^\+[1-9]\d{7,14}$/.test(normalized)) {
+    const digits = normalized.replace(/\D/g, '');
+    return { valid: true, national: digits, id: `BK-${digits}`, e164: normalized, display: normalized };
+  }
+  return { valid: false, error: 'Format invalide. Utilisez un numéro sénégalais ou international (+...).' };
+}
+
+function serializeSubscriberDoc(doc, fallbackDisplay = '') {
+  if (!doc) return null;
+  const expMs = doc.expiresAt ? new Date(doc.expiresAt).getTime() : 0;
+  const isExpired = expMs > 0 && expMs <= Date.now();
+  return {
+    id: doc.id,
+    prenom: doc.prenom || 'Abonné BOKK',
+    phone: doc.phone || '',
+    phoneDisplay: doc.phoneDisplay || fallbackDisplay || doc.phone || '',
+    status: doc.status === 'suspended' ? 'suspended' : isExpired ? 'expired' : doc.status || 'active',
+    createdAt: doc.createdAt || new Date().toISOString(),
+    expiresAt: doc.expiresAt || new Date(Date.now() + 30 * 86400000).toISOString(),
+    activeSessionId: doc.activeSessionId || '',
+    activeDeviceName: doc.activeDeviceName || '',
+    lastActiveAt: doc.lastActiveAt || '',
+  };
+}
+
+async function handleChannelReport(req, res) {
+  if (!isFirebaseAdminConfigured()) {
+    return sendJson(res, 503, { error: 'SERVER_NOT_CONFIGURED' });
+  }
+  const ip = getClientIp(req);
+  const rl = await checkRateLimit(`report:${ip}`, 'channel_report', 25, 600, 600);
+  if (!rl.allowed) {
+    return sendJson(res, 429, { error: 'RATE_LIMITED', message: 'Trop de signalements rapprochés.' });
+  }
+  const body = await readJsonBody(req);
+  const channelId = String(body.channelId || body.id || '').trim().slice(0, 80);
+  const name = String(body.name || 'Inconnue').trim().slice(0, 120);
+  const url = String(body.url || '').trim().slice(0, 500);
+  const group = String(body.group || body.category || 'Direct').trim().slice(0, 80);
+  const errorDetails = String(body.errorDetails || 'erreur_lecture').trim().slice(0, 120);
+  if (!channelId) {
+    return sendJson(res, 400, { error: 'CHANNEL_ID_REQUIRED' });
+  }
+  const existing = await fsGetDoc('reported_channels', channelId);
+  const now = new Date();
+  if (existing) {
+    await fsPatchDoc('reported_channels', channelId, {
+      reportCount: (Number(existing.reportCount) || 1) + 1,
+      lastReportedAt: now,
+      lastError: errorDetails,
+      name: existing.name || name,
+      url: existing.url || url,
+    });
+  } else {
+    await fsSetDoc('reported_channels', channelId, {
+      channelId,
+      id: channelId,
+      name,
+      group,
+      url,
+      reportCount: 1,
+      status: 'reported',
+      lastError: errorDetails,
+      lastReportedAt: now,
+    });
+  }
+  return sendJson(res, 200, { success: true });
+}
+
+async function handleGetMessages(req, res, urlObj) {
+  if (!isFirebaseAdminConfigured()) {
+    return sendJson(res, 200, { messages: [] });
+  }
+  const callerTargets = new Set();
+  const qPhone = String(urlObj.searchParams.get('phone') || '').trim();
+  const qSubId = String(urlObj.searchParams.get('subId') || '').trim();
+  if (qPhone) {
+    callerTargets.add(qPhone.toLowerCase());
+    callerTargets.add(qPhone.replace(/\D/g, ''));
+  }
+  if (qSubId) callerTargets.add(qSubId.toLowerCase());
+
+  const authHeader = req.headers.authorization || req.headers.Authorization || '';
+  if (String(authHeader).startsWith('Bearer ')) {
+    const auth = await authenticateBearer(req);
+    if (!auth.error && auth.user) {
+      if (auth.user.id) callerTargets.add(String(auth.user.id).toLowerCase());
+      if (auth.user.email) callerTargets.add(String(auth.user.email).toLowerCase());
+    }
+  }
+
+  const allMsgs = await fsListAll('admin_messages', 100, 3);
+  const now = Date.now();
+  const filtered = allMsgs
+    .filter((m) => {
+      if (!m || !String(m.body || '').trim()) return false;
+      if (m.expiresAt && new Date(m.expiresAt).getTime() <= now) return false;
+      const tgt = String(m.targetPhone || '').trim().toLowerCase();
+      if (!tgt) return true; // Message broadcast global
+      const tgtDigits = tgt.replace(/\D/g, '');
+      return callerTargets.has(tgt) || (tgtDigits.length >= 6 && callerTargets.has(tgtDigits));
+    })
+    .sort((a, b) => new Date(b.createdAt || 0).getTime() - new Date(a.createdAt || 0).getTime());
+
+  return sendJson(res, 200, { messages: filtered });
+}
+
+async function handleSubscriberRegister(req, res) {
+  if (!isFirebaseAdminConfigured()) {
+    return sendJson(res, 503, { error: 'SERVER_NOT_CONFIGURED' });
+  }
+  const ip = getClientIp(req);
+  const rl = await checkRateLimit(`sub_reg:${ip}`, 'sub_register', 15, 900, 900);
+  if (!rl.allowed) {
+    return sendJson(res, 429, { error: 'RATE_LIMITED', message: 'Trop de tentatives. Patientez quelques minutes.' });
+  }
+  const body = await readJsonBody(req);
+  const val = validatePhoneServer(body.phone);
+  if (!val.valid) {
+    return sendJson(res, 400, { error: 'INVALID_PHONE', message: val.error });
+  }
+  const cleanPrenom = String(body.prenom || '').trim().slice(0, 60) || 'Abonné BOKK';
+  const candidates = Array.from(new Set([val.id, val.national, `221${val.national}`]));
+  for (const cid of candidates) {
+    const existing = await fsGetDoc('subscribers', cid);
+    if (existing) {
+      return sendJson(res, 200, {
+        success: true,
+        isExisting: true,
+        alreadyExists: true,
+        subscriber: serializeSubscriberDoc(existing, val.display),
+      });
+    }
+  }
+  const byField = await fsQueryEquals('subscribers', 'phone', val.national, 1);
+  if (byField.length > 0) {
+    return sendJson(res, 200, {
+      success: true,
+      isExisting: true,
+      alreadyExists: true,
+      subscriber: serializeSubscriberDoc(byField[0], val.display),
+    });
+  }
+
+  const now = new Date();
+  const expiresAt = new Date(now.getTime() + 30 * 86400 * 1000);
+  const created = await fsSetDoc('subscribers', val.id, {
+    id: val.id,
+    phone: val.national,
+    phoneDisplay: val.display,
+    phoneE164: val.e164,
+    prenom: cleanPrenom,
+    status: 'active',
+    createdAt: now,
+    expiresAt,
+  });
+  return sendJson(res, 200, {
+    success: true,
+    isExisting: false,
+    isNew: true,
+    subscriber: serializeSubscriberDoc(created, val.display),
+  });
+}
+
+async function handleSubscriberLogin(req, res) {
+  if (!isFirebaseAdminConfigured()) {
+    return sendJson(res, 503, { error: 'SERVER_NOT_CONFIGURED' });
+  }
+  const ip = getClientIp(req);
+  const rl = await checkRateLimit(`sub_login:${ip}`, 'sub_login', 25, 600, 600);
+  if (!rl.allowed) {
+    return sendJson(res, 429, { error: 'RATE_LIMITED', message: 'Trop de tentatives.' });
+  }
+  const body = await readJsonBody(req);
+  const raw = String(body.idOrPhone || '').trim();
+  if (!raw) return sendJson(res, 400, { error: 'ID_REQUIRED' });
+
+  const val = validatePhoneServer(raw);
+  const candidates = [];
+  if (val.valid) {
+    candidates.push(val.id, val.national, `221${val.national}`);
+  } else {
+    candidates.push(raw.toUpperCase());
+    const digits = raw.replace(/\D/g, '');
+    if (digits.length >= 6) {
+      candidates.push(`BK-${digits}`, digits);
+    }
+  }
+
+  for (const cid of Array.from(new Set(candidates))) {
+    const doc = await fsGetDoc('subscribers', cid);
+    if (doc) {
+      return sendJson(res, 200, {
+        success: true,
+        subscriber: serializeSubscriberDoc(doc, val.display || ''),
+      });
+    }
+  }
+  if (val.valid && val.national) {
+    const byField = await fsQueryEquals('subscribers', 'phone', val.national, 1);
+    if (byField.length > 0) {
+      return sendJson(res, 200, {
+        success: true,
+        subscriber: serializeSubscriberDoc(byField[0], val.display || ''),
+      });
+    }
+  }
+  return sendJson(res, 404, { success: false, error: 'not_found' });
+}
+
+async function handleSubscriberStatus(req, res, urlObj) {
+  if (!isFirebaseAdminConfigured()) {
+    return sendJson(res, 503, { error: 'SERVER_NOT_CONFIGURED' });
+  }
+  const id = String(urlObj.searchParams.get('id') || '').trim();
+  if (!id) return sendJson(res, 400, { error: 'ID_REQUIRED' });
+  const doc = await fsGetDoc('subscribers', id);
+  if (!doc) return sendJson(res, 404, { error: 'NOT_FOUND' });
+  return sendJson(res, 200, serializeSubscriberDoc(doc));
+}
+
+async function handleSubscriberSession(req, res) {
+  if (!isFirebaseAdminConfigured()) {
+    return sendJson(res, 503, { error: 'SERVER_NOT_CONFIGURED' });
+  }
+  const body = await readJsonBody(req);
+  const action = String(body.action || '').trim();
+  const subId = String(body.subId || '').trim();
+  const sessionId = String(body.sessionId || '').trim();
+  const deviceName = String(body.deviceName || 'Écran').trim().slice(0, 80);
+  if (!subId) return sendJson(res, 400, { error: 'SUB_ID_REQUIRED' });
+
+  const doc = await fsGetDoc('subscribers', subId);
+  if (!doc) return sendJson(res, 404, { error: 'NOT_FOUND' });
+
+  if (action === 'claim') {
+    if (!sessionId) return sendJson(res, 400, { error: 'SESSION_ID_REQUIRED' });
+    await fsPatchDoc('subscribers', subId, {
+      activeSessionId: sessionId,
+      activeDeviceName: deviceName,
+      lastActiveAt: new Date(),
+    });
+    return sendJson(res, 200, { success: true });
+  }
+  if (action === 'verify') {
+    if (doc.status === 'suspended') {
+      return sendJson(res, 200, { isValid: false, isSuspended: true });
+    }
+    if (doc.activeSessionId && sessionId && doc.activeSessionId !== sessionId) {
+      return sendJson(res, 200, { isValid: false, otherDevice: doc.activeDeviceName || 'Un autre écran' });
+    }
+    return sendJson(res, 200, { isValid: true });
+  }
+  if (action === 'release') {
+    if (!sessionId || doc.activeSessionId === sessionId) {
+      await fsPatchDoc('subscribers', subId, { activeSessionId: '', activeDeviceName: '' });
+    }
+    return sendJson(res, 200, { success: true });
+  }
+  return sendJson(res, 400, { error: 'INVALID_ACTION' });
+}
+
+async function handleLegacyPaymentClaim(req, res) {
+  if (!isFirebaseAdminConfigured()) {
+    return sendJson(res, 503, { error: 'SERVER_NOT_CONFIGURED' });
+  }
+  const ip = getClientIp(req);
+  const rl = await checkRateLimit(`legacy_claim:${ip}`, 'legacy_claim', 10, 600, 600);
+  if (!rl.allowed) {
+    return sendJson(res, 429, { error: 'RATE_LIMITED', message: 'Trop de déclarations envoyées. Patientez quelques minutes.' });
+  }
+  const body = await readJsonBody(req);
+  const subscriberId = String(body.subscriberId || '').trim().slice(0, 64);
+  const subscriberName = String(body.subscriberName || '').trim().slice(0, 80);
+  const payerPhone = String(body.payerPhone || '').trim().slice(0, 32);
+  const txId = String(body.txId || body.waveRef || '').trim().slice(0, 80);
+
+  if (!subscriberId || !payerPhone) {
+    return sendJson(res, 400, { success: false, error: 'Compte BOKK TV et numéro Wave payeur obligatoires.' });
+  }
+  const payerDigits = payerPhone.replace(/\D/g, '');
+  if (payerDigits.length < 7) {
+    return sendJson(res, 400, { success: false, error: 'Numéro Wave payeur invalide.' });
+  }
+
+  // Tarifs et durées imposés côté serveur (impossible à falsifier côté client)
+  const planMap = {
+    '1m': { plan: '1m', amount: 3000, days: 30 },
+    '3m': { plan: '3m', amount: 7500, days: 90 },
+    '12m': { plan: '12m', amount: 25000, days: 365 },
+  };
+  const canonicalPlan = planMap[String(body.plan || '1m')] || planMap['1m'];
+
+  // Anti-doublon : empêcher 2 déclarations identiques en attente en moins de 2 minutes
+  const existingClaims = await fsQueryEquals('payment_claims', 'subscriberId', subscriberId, 15);
+  const twoMinAgo = Date.now() - 120 * 1000;
+  const dup = existingClaims.find(
+    (c) =>
+      c.status === 'pending' &&
+      c.plan === canonicalPlan.plan &&
+      c.createdAt &&
+      new Date(c.createdAt).getTime() > twoMinAgo
+  );
+  if (dup) {
+    return sendJson(res, 200, { success: true, claimId: dup.claimId || dup.id, deduplicated: true });
+  }
+
+  const claimId = `${subscriberId.replace(/[^a-zA-Z0-9]/g, '_')}_${Date.now()}`;
+  await fsSetDoc('payment_claims', claimId, {
+    claimId,
+    subscriberId,
+    subscriberName,
+    payerPhone,
+    plan: canonicalPlan.plan,
+    amount: canonicalPlan.amount,
+    days: canonicalPlan.days,
+    txId,
+    autoCreated: false,
+    status: 'pending',
+    ipAddress: ip,
+    createdAt: new Date(),
+  });
+
+  return sendJson(res, 200, { success: true, claimId });
+}
+
 async function handleAdmin(req, res, urlObj) {
   const secret = getEnv('ADMIN_API_SECRET');
+  if (!secret) {
+    return sendJson(res, 503, {
+      error: 'ADMIN_NOT_CONFIGURED',
+      message: "La variable d'environnement ADMIN_API_SECRET n'est pas configurée sur Vercel.",
+    });
+  }
+
+  const ip = getClientIp(req);
   const provided = String(req.headers['x-admin-secret'] || urlObj.searchParams.get('secret') || '');
-  if (!secret || !timingSafeEqualStr(secret, provided)) {
-    return sendJson(res, 403, { error: 'FORBIDDEN', message: 'Accès administrateur refusé.' });
+  if (!timingSafeEqualStr(secret, provided)) {
+    const rl = await checkRateLimit(`admin_fail:${ip}`, 'admin_auth', 10, 900, 900);
+    if (!rl.allowed) {
+      return sendJson(res, 429, { error: 'RATE_LIMITED', message: `Trop de tentatives échouées. Réessayez dans ${rl.retryAfterSec}s.` });
+    }
+    return sendJson(res, 403, { error: 'FORBIDDEN', message: 'Code administrateur refusé.' });
   }
 
   if (req.method === 'GET') {
-    const [users, subscriptions, devices, payments, renewalRequests] = await Promise.all([
+    const [
+      users,
+      subscriptions,
+      devices,
+      payments,
+      renewalRequests,
+      subscribers,
+      paymentClaims,
+      reportedChannels,
+      disabledChannels,
+      m3uPlaylists,
+      adminMessages,
+      adminLogs,
+      paywallDoc,
+    ] = await Promise.all([
       fsListCollection('users', 100),
       fsListCollection('subscriptions', 100),
       fsListCollection('devices', 150),
       fsListCollection('payments', 100),
       fsListCollection('renewal_requests', 120),
+      fsListAll('subscribers', 250, 5),
+      fsListAll('payment_claims', 250, 5),
+      fsListAll('reported_channels', 250, 5),
+      fsListAll('disabled_channels', 300, 5),
+      fsListAll('m3u_playlists', 100, 3),
+      fsListAll('admin_messages', 100, 2),
+      fsListAll('admin_logs', 100, 2),
+      fsGetDoc('app_config', 'paywall').catch(() => null),
     ]);
+
     const now = Date.now();
     const normalizedRenewals = renewalRequests
       .map((r) => {
@@ -1559,14 +2021,275 @@ async function handleAdmin(req, res, urlObj) {
       devices: devices.filter((d) => !d.revokedAt),
       payments,
       renewalRequests: normalizedRenewals,
+      subscribers: subscribers.map((s) => serializeSubscriberDoc(s)).sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || '')),
+      paymentClaims: paymentClaims.sort((a, b) => new Date(b.createdAt || 0).getTime() - new Date(a.createdAt || 0).getTime()),
+      reportedChannels: reportedChannels.sort((a, b) => (Number(b.reportCount) || 1) - (Number(a.reportCount) || 1)),
+      disabledChannels,
+      m3uPlaylists: m3uPlaylists.sort((a, b) => new Date(b.createdAt || 0).getTime() - new Date(a.createdAt || 0).getTime()),
+      adminMessages: adminMessages.sort((a, b) => new Date(b.createdAt || 0).getTime() - new Date(a.createdAt || 0).getTime()),
+      adminLogs: adminLogs.sort((a, b) => new Date(b.createdAt || 0).getTime() - new Date(a.createdAt || 0).getTime()).slice(0, 60),
+      paywallConfig: paywallDoc || { paywallEnabled: false },
     });
   }
 
   const body = await readJsonBody(req);
   const action = String(body.action || '');
   const userId = String(body.userId || '');
-  if (!userId && !['revoke_device', 'approve_payment', 'reject_payment'].includes(action)) {
+  const userActions = ['set_status', 'set_plan', 'adjust_days'];
+  if (!userId && userActions.includes(action)) {
     return sendJson(res, 400, { error: 'userId requis' });
+  }
+
+  // ── Actions Catalogue / Signalements / Paywall ──
+  if (action === 'disable_channel') {
+    const channelId = String(body.channelId || '').trim();
+    if (!channelId) return sendJson(res, 400, { error: 'channelId requis' });
+    await fsSetDoc('disabled_channels', channelId, {
+      channelId,
+      name: String(body.name || ''),
+      group: String(body.group || ''),
+      url: String(body.url || ''),
+      disabledAt: new Date(),
+    });
+    return sendJson(res, 200, { success: true });
+  }
+
+  if (action === 'enable_channel') {
+    const channelId = String(body.channelId || '').trim();
+    if (!channelId) return sendJson(res, 400, { error: 'channelId requis' });
+    await fsDeleteDoc('disabled_channels', channelId);
+    return sendJson(res, 200, { success: true });
+  }
+
+  if (action === 'delete_report') {
+    const channelId = String(body.channelId || '').trim();
+    if (!channelId) return sendJson(res, 400, { error: 'channelId requis' });
+    await fsDeleteDoc('reported_channels', channelId);
+    return sendJson(res, 200, { success: true });
+  }
+
+  if (action === 'set_paywall') {
+    await fsSetDoc('app_config', 'paywall', {
+      paywallEnabled: Boolean(body.paywallEnabled),
+      updatedAt: new Date(),
+    });
+    return sendJson(res, 200, { success: true, paywallEnabled: Boolean(body.paywallEnabled) });
+  }
+
+  // ── Actions Abonnés Téléphone (Legacy subscribers) ──
+  if (action === 'sub_create') {
+    const val = validatePhoneServer(body.phone);
+    if (!val.valid) return sendJson(res, 400, { error: val.error || 'Numéro invalide' });
+    const days = Math.max(1, parseInt(body.days || '30', 10) || 30);
+    const cleanPrenom = String(body.prenom || '').trim() || 'Abonné BOKK';
+    const existing = await fsGetDoc('subscribers', val.id);
+    if (existing) {
+      return sendJson(res, 200, { success: true, subscriber: serializeSubscriberDoc(existing, val.display), alreadyExists: true });
+    }
+    const now = new Date();
+    const expiresAt = new Date(now.getTime() + days * 86400 * 1000);
+    const created = await fsSetDoc('subscribers', val.id, {
+      id: val.id,
+      phone: val.national,
+      phoneDisplay: val.display,
+      phoneE164: val.e164,
+      prenom: cleanPrenom,
+      status: 'active',
+      createdAt: now,
+      expiresAt,
+    });
+    return sendJson(res, 200, { success: true, subscriber: serializeSubscriberDoc(created, val.display) });
+  }
+
+  if (action === 'sub_renew') {
+    const subId = String(body.subscriberId || '').trim();
+    const days = parseInt(body.days || '0', 10);
+    if (!subId || isNaN(days) || days === 0) return sendJson(res, 400, { error: 'Paramètres invalides' });
+    const doc = await fsGetDoc('subscribers', subId);
+    if (!doc) return sendJson(res, 404, { error: 'Abonné introuvable' });
+    let baseMs = Date.now();
+    if (doc.expiresAt) {
+      const curMs = new Date(doc.expiresAt).getTime();
+      if (!isNaN(curMs) && (curMs > Date.now() || days < 0)) {
+        baseMs = curMs;
+      }
+    }
+    const newExpiry = new Date(baseMs + days * 86400 * 1000);
+    const nextStatus = newExpiry.getTime() <= Date.now() ? 'expired' : 'active';
+    await fsPatchDoc('subscribers', subId, {
+      expiresAt: newExpiry,
+      status: nextStatus,
+      lastRenewedAt: new Date(),
+    });
+    return sendJson(res, 200, { success: true, newExpiry: newExpiry.toISOString(), status: nextStatus });
+  }
+
+  if (action === 'sub_status') {
+    const subId = String(body.subscriberId || '').trim();
+    const nextStatus = ['active', 'suspended', 'expired'].includes(body.status) ? body.status : 'suspended';
+    if (!subId) return sendJson(res, 400, { error: 'subscriberId requis' });
+    await fsPatchDoc('subscribers', subId, { status: nextStatus });
+    return sendJson(res, 200, { success: true });
+  }
+
+  if (action === 'sub_clear_session') {
+    const subId = String(body.subscriberId || '').trim();
+    if (!subId) return sendJson(res, 400, { error: 'subscriberId requis' });
+    await fsPatchDoc('subscribers', subId, { activeSessionId: '', activeDeviceName: '' });
+    return sendJson(res, 200, { success: true });
+  }
+
+  if (action === 'sub_delete') {
+    const subId = String(body.subscriberId || '').trim();
+    if (!subId) return sendJson(res, 400, { error: 'subscriberId requis' });
+    await fsDeleteDoc('subscribers', subId);
+    return sendJson(res, 200, { success: true });
+  }
+
+  // ── Actions Déclarations Wave Legacy (Idempotentes — zéro double validation) ──
+  if (action === 'claim_approve') {
+    const claimId = String(body.claimId || '').trim();
+    if (!claimId) return sendJson(res, 400, { error: 'claimId requis' });
+    const claimDoc = await fsGetDoc('payment_claims', claimId);
+    if (!claimDoc) return sendJson(res, 404, { error: 'Déclaration introuvable' });
+    if (claimDoc.status === 'approved') {
+      return sendJson(res, 409, { error: 'ALREADY_APPROVED', message: 'Ce paiement a déjà été validé.' });
+    }
+    if (claimDoc.status === 'rejected') {
+      return sendJson(res, 409, { error: 'ALREADY_REJECTED', message: 'Ce paiement a déjà été rejeté.' });
+    }
+    const planDaysMap = { '1m': 30, '3m': 90, '12m': 365 };
+    const days = planDaysMap[claimDoc.plan] || Number(claimDoc.days) || 30;
+    const subId = String(claimDoc.subscriberId || body.subscriberId || '').trim();
+    const subDoc = subId ? await fsGetDoc('subscribers', subId) : null;
+    if (subDoc) {
+      let baseMs = Date.now();
+      if (subDoc.expiresAt) {
+        const curMs = new Date(subDoc.expiresAt).getTime();
+        if (!isNaN(curMs) && curMs > Date.now()) baseMs = curMs;
+      }
+      const newExpiry = new Date(baseMs + days * 86400 * 1000);
+      await fsPatchDoc('subscribers', subId, {
+        expiresAt: newExpiry,
+        status: 'active',
+        lastRenewedAt: new Date(),
+      });
+    }
+    await fsPatchDoc('payment_claims', claimId, {
+      status: 'approved',
+      approvedAt: new Date(),
+      waveTxId: String(body.waveTxId || '').trim().slice(0, 80),
+    });
+    return sendJson(res, 200, { success: true });
+  }
+
+  if (action === 'claim_reject') {
+    const claimId = String(body.claimId || '').trim();
+    if (!claimId) return sendJson(res, 400, { error: 'claimId requis' });
+    const claimDoc = await fsGetDoc('payment_claims', claimId);
+    if (!claimDoc) return sendJson(res, 404, { error: 'Déclaration introuvable' });
+    if (claimDoc.status === 'approved') {
+      return sendJson(res, 409, { error: 'ALREADY_APPROVED', message: 'Impossible de rejeter un paiement déjà approuvé.' });
+    }
+    await fsPatchDoc('payment_claims', claimId, {
+      status: 'rejected',
+      rejectedAt: new Date(),
+      rejectReason: String(body.reason || 'Non reçu sur Wave').slice(0, 200),
+    });
+    return sendJson(res, 200, { success: true });
+  }
+
+  // ── Actions Playlists M3U Cloud ──
+  if (action === 'm3u_init') {
+    const playlistId = String(body.playlistId || `m3u_${Date.now()}`).trim();
+    const now = new Date();
+    await fsSetDoc('m3u_playlists', playlistId, {
+      id: playlistId,
+      name: String(body.name || 'Playlist M3U').trim().slice(0, 100),
+      url: String(body.url || '').trim().slice(0, 600),
+      channelCount: Number(body.channelCount) || 0,
+      enabled: true,
+      createdAt: now,
+      updatedAt: now,
+    });
+    return sendJson(res, 200, { success: true, playlistId });
+  }
+
+  if (action === 'm3u_chunk') {
+    const playlistId = String(body.playlistId || '').trim();
+    const chunkIndex = Number(body.chunkIndex || 0);
+    const channels = Array.isArray(body.channels) ? body.channels : [];
+    if (!playlistId) return sendJson(res, 400, { error: 'playlistId requis' });
+    await fsSetSubdoc('m3u_playlists', playlistId, 'chunks', String(chunkIndex), {
+      chunkIndex,
+      channelsJson: JSON.stringify(channels),
+    });
+    return sendJson(res, 200, { success: true });
+  }
+
+  if (action === 'm3u_toggle') {
+    const playlistId = String(body.playlistId || '').trim();
+    if (!playlistId) return sendJson(res, 400, { error: 'playlistId requis' });
+    await fsPatchDoc('m3u_playlists', playlistId, {
+      enabled: Boolean(body.enabled),
+      updatedAt: new Date(),
+    });
+    return sendJson(res, 200, { success: true });
+  }
+
+  if (action === 'm3u_delete') {
+    const playlistId = String(body.playlistId || '').trim();
+    if (!playlistId) return sendJson(res, 400, { error: 'playlistId requis' });
+    const chunks = await fsListSubcollection('m3u_playlists', playlistId, 'chunks', 200);
+    await Promise.all(chunks.map((c) => fsDeleteSubdoc('m3u_playlists', playlistId, 'chunks', c.id)));
+    await fsDeleteDoc('m3u_playlists', playlistId);
+    return sendJson(res, 200, { success: true });
+  }
+
+  // ── Actions Messagerie Admin ──
+  if (action === 'msg_send') {
+    const title = String(body.title || '').trim().slice(0, 120);
+    const msgBody = String(body.body || '').trim().slice(0, 1500);
+    const targetPhone = String(body.targetPhone || '').trim().slice(0, 100);
+    if (!title || !msgBody) return sendJson(res, 400, { error: 'Titre et contenu obligatoires' });
+    const docId = `msg_${Date.now()}`;
+    const docData = {
+      title,
+      body: msgBody,
+      targetPhone,
+      createdAt: new Date(),
+    };
+    if (body.expiresAt) {
+      docData.expiresAt = new Date(body.expiresAt);
+    }
+    await fsSetDoc('admin_messages', docId, docData);
+    return sendJson(res, 200, { success: true, id: docId });
+  }
+
+  if (action === 'msg_delete') {
+    const docId = String(body.docId || '').trim();
+    if (!docId) return sendJson(res, 400, { error: 'docId requis' });
+    await fsDeleteDoc('admin_messages', docId);
+    return sendJson(res, 200, { success: true });
+  }
+
+  // ── Actions Logs Admin ──
+  if (action === 'log_add') {
+    const docId = `log_${Date.now()}_${Math.floor(Math.random() * 1000)}`;
+    await fsSetDoc('admin_logs', docId, {
+      action: String(body.logAction || '').slice(0, 80),
+      targetId: String(body.targetId || '').slice(0, 80),
+      targetName: String(body.targetName || '').slice(0, 120),
+      adminNote: String(body.note || '').slice(0, 240),
+      createdAt: new Date(),
+    });
+    return sendJson(res, 200, { success: true });
+  }
+
+  if (action === 'logs_clear') {
+    const logs = await fsListAll('admin_logs', 200, 3);
+    await Promise.all(logs.map((l) => fsDeleteDoc('admin_logs', l.id)));
+    return sendJson(res, 200, { success: true });
   }
 
   if (action === 'approve_payment') {
@@ -1811,6 +2534,13 @@ module.exports = async (req, res) => {
     if (route === 'renew/submit' && req.method === 'POST') return await handleRenewSubmit(req, res);
     if (route === 'renew/mark-returned' && req.method === 'POST') return await handleRenewMarkReturned(req, res);
     if (route === 'logout' && req.method === 'POST') return await handleLogout(req, res);
+    if (route === 'channels/report' && req.method === 'POST') return await handleChannelReport(req, res);
+    if (route === 'messages' && req.method === 'GET') return await handleGetMessages(req, res, urlObj);
+    if (route === 'subscriber/register' && req.method === 'POST') return await handleSubscriberRegister(req, res);
+    if (route === 'subscriber/login' && req.method === 'POST') return await handleSubscriberLogin(req, res);
+    if (route === 'subscriber/status' && req.method === 'GET') return await handleSubscriberStatus(req, res, urlObj);
+    if (route === 'subscriber/session' && req.method === 'POST') return await handleSubscriberSession(req, res);
+    if (route === 'payments/legacy-claim' && req.method === 'POST') return await handleLegacyPaymentClaim(req, res);
     if (route === 'admin') return await handleAdmin(req, res, urlObj);
 
     return sendJson(res, 404, { error: 'NOT_FOUND', route });

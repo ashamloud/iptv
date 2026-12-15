@@ -18,7 +18,7 @@
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800&family=Outfit:wght@400;500;600;700;800;900&display=swap" rel="stylesheet">
-    <link rel="stylesheet" href="style.css?v=9990">
+    <link rel="stylesheet" href="style.css?v=10010">
 </head>
 <body>
 
@@ -38,8 +38,8 @@
             <nav class="topnav-menu topnav-menu-desktop" id="main-menu-desktop">
                 <button class="tmenu-item active" data-view="home">Accueil</button>
                 <button class="tmenu-item" data-view="tv">Direct TV</button>
+                <button class="tmenu-item" data-view="films">Films &amp; Séries</button>
                 <button class="tmenu-item" data-view="sport">Sports</button>
-                <button class="tmenu-item" data-view="films">Cinéma</button>
                 <button class="tmenu-item" data-view="senegal">Sénégal</button>
             </nav>
 
@@ -79,9 +79,9 @@
         <!-- Deuxième ligne pour Mobile : Catégories avec soulignement blanc actif -->
         <nav class="topnav-categories-row" id="main-menu-mobile">
             <button class="tmenu-item active" data-view="home">ACCUEIL</button>
-            <button class="tmenu-item" data-view="tv">TV DIRECT</button>
+            <button class="tmenu-item" data-view="tv">DIRECT TV</button>
+            <button class="tmenu-item" data-view="films">FILMS &amp; SÉRIES</button>
             <button class="tmenu-item" data-view="sport">SPORTS</button>
-            <button class="tmenu-item" data-view="films">CINÉMA</button>
             <button class="tmenu-item" data-view="senegal">SÉNÉGAL</button>
         </nav>
     </div>
@@ -546,6 +546,37 @@
 </main>
 
 <!-- ══════════════════════════════════════════════════════
+     VUE "FILMS & SÉRIES" (Catalogue VOD M3U — Style Nuvio)
+══════════════════════════════════════════════════════ -->
+<main class="page-vod" id="page-vod" style="display:none;">
+    <section class="vod-hero" id="vod-hero">
+        <div class="vod-hero-bg" id="vod-hero-bg"></div>
+        <div class="vod-hero-gradient"></div>
+        <div class="vod-hero-content">
+            <span class="vod-hero-pill" id="vod-hero-cat">FILMS &amp; SÉRIES</span>
+            <h2 class="vod-hero-title" id="vod-hero-title">Catalogue Cinéma BOKK TV</h2>
+            <p class="vod-hero-meta" id="vod-hero-meta">Sélection issue des playlists vérifiées</p>
+            <div class="vod-hero-actions">
+                <button class="hero-btn-watch" id="vod-hero-play" type="button">
+                    <svg width="17" height="17" fill="currentColor" viewBox="0 0 24 24"><polygon points="6 4 20 12 6 20 6 4"></polygon></svg>
+                    <span>Regarder</span>
+                </button>
+            </div>
+        </div>
+    </section>
+
+    <div class="vod-toolbar">
+        <div class="vod-cat-bar" id="vod-cat-bar"></div>
+        <input type="search" id="vod-search-input" class="vod-search-input" placeholder="Rechercher un film ou une série..." autocomplete="off">
+    </div>
+
+    <div class="vod-grid" id="vod-grid"></div>
+    <div style="text-align:center; padding:18px 0 36px;">
+        <button id="vod-load-more" class="see-all-btn" style="display:none; padding:10px 24px; border-radius:999px; background:#1A1A1A; border:1px solid #252A2A; color:#F5F7F8; font-weight:600; cursor:pointer;">Afficher plus de titres</button>
+    </div>
+</main>
+
+<!-- ══════════════════════════════════════════════════════
      MODALS
 ══════════════════════════════════════════════════════ -->
 <!-- Modal Mon Compte & ID BOKK -->
@@ -797,7 +828,7 @@
 </div>
 
 <!-- ══════════════════════════════════════════════════════
-     BARRE DE NAVIGATION MOBILE FLOTTANTE (Style Reezn)
+     BARRE DE NAVIGATION MOBILE FLOTTANTE (Liquid Glass Nuvio : 1. Accueil 2. Direct TV 3. Films & Séries 4. Favoris 5. Mon ID)
 ══════════════════════════════════════════════════════ -->
 <nav class="mobile-nav" id="mobile-nav">
     <button class="mnav-item active" data-view="home">
@@ -806,30 +837,34 @@
     </button>
     <button class="mnav-item" data-view="tv">
         <svg width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><rect x="2" y="7" width="20" height="15" rx="2" ry="2"></rect><polyline points="17 2 12 7 7 2"></polyline></svg>
-        <span>TV</span>
+        <span>Direct TV</span>
+    </button>
+    <button class="mnav-item" data-view="films">
+        <svg width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><rect x="2" y="2" width="20" height="20" rx="2.18" ry="2.18"></rect><line x1="7" y1="2" x2="7" y2="22"></line><line x1="17" y1="2" x2="17" y2="22"></line><line x1="2" y1="12" x2="22" y2="12"></line></svg>
+        <span>Films</span>
     </button>
     <button class="mnav-item" data-view="favorites" id="mnav-btn-fav">
-        <svg width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z"></path></svg>
-        <span>Ma liste</span>
+        <svg width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"></polygon></svg>
+        <span>Favoris</span>
     </button>
-    <button class="mnav-item" id="mnav-btn-more">
-        <svg width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><line x1="3" y1="12" x2="21" y2="12"></line><line x1="3" y1="6" x2="21" y2="6"></line><line x1="3" y1="18" x2="21" y2="18"></line></svg>
-        <span>Plus</span>
+    <button class="mnav-item" id="mnav-btn-account">
+        <svg width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"></path><circle cx="12" cy="7" r="4"></circle></svg>
+        <span>Mon ID</span>
     </button>
 </nav>
 
 <!-- Firebase Cloud Firestore SDK (Compat) -->
 <script src="https://www.gstatic.com/firebasejs/10.8.0/firebase-app-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/10.8.0/firebase-firestore-compat.js"></script>
-<script src="firebase-service.js?v=10007"></script>
+<script src="firebase-service.js?v=10010"></script>
 
 <!-- Scripts -->
 <script src="mpegts.js"></script>
 <script src="hls.min.js"></script>
-<script src="matches.js?v=9993"></script>
-<script src="epg-data.js?v=9992"></script>
-<script src="epg.js?v=9992"></script>
-<script src="channels.js?v=10005"></script>
-<script src="app.js?v=10005"></script>
+<script src="matches.js?v=10010"></script>
+<script src="epg-data.js?v=10010"></script>
+<script src="epg.js?v=10010"></script>
+<script src="channels.js?v=10010"></script>
+<script src="app.js?v=10010"></script>
 </body>
 </html>

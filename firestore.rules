@@ -31,27 +31,43 @@ service cloud.firestore {
       allow read, write: if false;
     }
 
-    // ── Collections publiques/catalogue existantes (site web + admin actuel) ──
+    // ── Collections publiques/catalogue (lecture seule publique, écriture 100% serveur) ──
     match /disabled_channels/{docId} {
-      allow read, write: if true;
+      allow read: if true;
+      allow write: if false;
     }
     match /reported_channels/{docId} {
-      allow read, write: if true;
-    }
-    match /admin_messages/{docId} {
-      allow read, write: if true;
+      allow read: if true;
+      allow write: if false;
     }
     match /m3u_playlists/{docId} {
-      allow read, write: if true;
+      allow read: if true;
+      allow write: if false;
       match /chunks/{chunkId} {
-        allow read, write: if true;
+        allow read: if true;
+        allow write: if false;
       }
     }
+    match /app_config/{docId} {
+      allow read: if true;
+      allow write: if false;
+    }
+
+    // ── Collections privées / sensibles (100% serveur via /api/auth) ──
+    match /admin_messages/{docId} {
+      allow read, write: if false;
+    }
+    match /admin_logs/{docId} {
+      allow read, write: if false;
+    }
     match /subscribers/{docId} {
-      allow read, write: if true;
+      allow read, write: if false;
     }
     match /payment_claims/{docId} {
-      allow read, write: if true;
+      allow read, write: if false;
+    }
+    match /{document=**} {
+      allow read, write: if false;
     }
   }
 }

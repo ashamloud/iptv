@@ -95,20 +95,24 @@ const VodPosterCard = memo(function VodPosterCard({
           <View style={styles.qualityBadge}>
             <Text style={styles.qualityText}>{badgeLabel || item.quality || 'HD'}</Text>
           </View>
-          <View style={styles.ratingBadge}>
-            <Text style={styles.ratingText}>★ {item.rating}</Text>
-          </View>
+          {typeof item.rating === 'number' && item.rating > 0 && (
+            <View style={styles.ratingBadge}>
+              <Text style={styles.ratingText}>★ {item.rating}</Text>
+            </View>
+          )}
         </View>
       </View>
 
-      {/* Titre (14sp) + Année (12sp, textMuted) sous le poster */}
+      {/* Titre (14sp) + Année réelle si disponible */}
       <View style={styles.posterMetaBelow}>
         <Text style={styles.posterTitleBelow} numberOfLines={1}>
           {item.title}
         </Text>
-        <Text style={styles.posterYearBelow} numberOfLines={1}>
-          {item.year}
-        </Text>
+        {!!item.year && (
+          <Text style={styles.posterYearBelow} numberOfLines={1}>
+            {item.year}
+          </Text>
+        )}
       </View>
     </Pressable>
   );
@@ -206,23 +210,30 @@ export const VodSection = memo(function VodSection({
         <View style={styles.detailBody}>
           <Text style={styles.modalTitle}>{detailItem.title}</Text>
           <View style={styles.modalMetaRow}>
-            <Text style={styles.modalYear}>{detailItem.year}</Text>
-            <Text style={styles.modalCategory}>• {detailItem.categoryLabel}</Text>
-            <View style={styles.modalRatingPill}>
-              <Ionicons name="star" size={11} color={NUVIO_TOKENS.warning} />
-              <Text style={styles.modalRatingText}>{detailItem.rating}</Text>
-            </View>
+            {!!detailItem.year && <Text style={styles.modalYear}>{detailItem.year}</Text>}
+            <Text style={styles.modalCategory}>
+              {detailItem.year ? '• ' : ''}{detailItem.categoryLabel}
+            </Text>
+            {typeof detailItem.rating === 'number' && detailItem.rating > 0 && (
+              <View style={styles.modalRatingPill}>
+                <Ionicons name="star" size={11} color={NUVIO_TOKENS.warning} />
+                <Text style={styles.modalRatingText}>{detailItem.rating}</Text>
+              </View>
+            )}
             <View style={[styles.modalQualityPill, { backgroundColor: theme.accentSoft, borderColor: theme.accentBorder }]}>
               <Text style={[styles.modalQualityText, { color: theme.accent }]}>
-                {detailItem.quality || '4K'}
+                {detailItem.quality || 'HD'}
               </Text>
             </View>
           </View>
 
-          <Text style={styles.modalSynopsis}>
-            {detailItem.synopsis ||
-              'Disponible en haute définition avec flux fluide sur BOKK TV.'}
-          </Text>
+          {!!detailItem.synopsis ? (
+            <Text style={styles.modalSynopsis}>{detailItem.synopsis}</Text>
+          ) : (
+            <Text style={styles.modalSynopsis}>
+              Source playlist : {detailItem.group || detailItem.categoryLabel} • Format {detailItem.quality || 'HD'}
+            </Text>
+          )}
 
           <View style={styles.modalActions}>
             <Pressable
@@ -356,14 +367,16 @@ export const VodSection = memo(function VodSection({
                 <View style={styles.heroBadgesRow}>
                   <View style={[styles.heroQualityBadge, { backgroundColor: theme.accentSoft, borderColor: theme.accentBorder }]}>
                     <Text style={[styles.heroQualityText, { color: theme.accent }]}>
-                      {currentHero.quality || '4K UHD'}
+                      {currentHero.quality || 'HD'}
                     </Text>
                   </View>
-                  <View style={styles.heroRatingBadge}>
-                    <Ionicons name="star" size={11} color={NUVIO_TOKENS.warning} />
-                    <Text style={styles.heroRatingText}>{currentHero.rating}</Text>
-                  </View>
-                  <Text style={styles.heroYearText}>{currentHero.year}</Text>
+                  {typeof currentHero.rating === 'number' && currentHero.rating > 0 && (
+                    <View style={styles.heroRatingBadge}>
+                      <Ionicons name="star" size={11} color={NUVIO_TOKENS.warning} />
+                      <Text style={styles.heroRatingText}>{currentHero.rating}</Text>
+                    </View>
+                  )}
+                  {!!currentHero.year && <Text style={styles.heroYearText}>{currentHero.year}</Text>}
                   <Text style={styles.heroCategoryText}>• {currentHero.categoryLabel}</Text>
                 </View>
 
@@ -371,10 +384,15 @@ export const VodSection = memo(function VodSection({
                   {currentHero.title}
                 </Text>
 
-                <Text style={styles.heroDesc} numberOfLines={2}>
-                  {currentHero.synopsis ||
-                    'Une exclusivité streaming haute définition sur BOKK TV.'}
-                </Text>
+                {!!currentHero.synopsis ? (
+                  <Text style={styles.heroDesc} numberOfLines={2}>
+                    {currentHero.synopsis}
+                  </Text>
+                ) : (
+                  <Text style={styles.heroDesc} numberOfLines={1}>
+                    {currentHero.group || currentHero.categoryLabel}
+                  </Text>
+                )}
 
                 <View style={styles.heroActionsRow}>
                   {/* CTA Pilule inversée Nuvio (#F5F7F8 + #0D0D0D) */}

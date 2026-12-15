@@ -40,6 +40,7 @@ import { AccountModal } from '../components/AccountModal';
 import { TvSidebar } from '../components/TvSidebar';
 import { MatchHeaderTicker } from '../components/MatchHeaderTicker';
 import { VodSection } from '../components/VodSection';
+import { HomeDashboard } from '../components/HomeDashboard';
 import { VodItem } from '../data/vod';
 import { MatchesService, MatchItem } from '../services/matches';
 import { StorageService } from '../services/storage';
@@ -278,8 +279,8 @@ export default function NativeBokkApp() {
   const [activeChannel, setActiveChannel] = useState<Channel | null>(null);
   const [isPlayerFullscreen, setIsPlayerFullscreen] = useState<boolean>(false);
 
-  // Vue active de navigation (tv, sport, home=VOD, favoris, account=Page Compte dédiée)
-  const [activeNavTab, setActiveNavTab] = useState<'home' | 'tv' | 'sport' | 'favoris' | 'account'>('tv');
+  // Vue active de navigation (home=Accueil, tv=Direct TV, sport=Sports TV, films=Films & Séries, favoris, account=Mon ID)
+  const [activeNavTab, setActiveNavTab] = useState<'home' | 'tv' | 'sport' | 'films' | 'favoris' | 'account'>('home');
   const pageFadeAnim = useRef(new Animated.Value(1)).current;
 
   // Affichage : Grille moderne ou Liste compacte
@@ -312,15 +313,52 @@ export default function NativeBokkApp() {
   const [matches, setMatches] = useState<MatchItem[]>([]);
   const [isRefreshing, setIsRefreshing] = useState<boolean>(false);
   const [isInitLoaded, setIsInitLoaded] = useState<boolean>(false);
-  // Ticker matchs : masquable par l'utilisateur
+  // Ticker matchs : masquable par l'utilisateur (préférence persistée)
   const [showMatchTicker, setShowMatchTicker] = useState<boolean>(true);
+  const [focusedMsgOk, setFocusedMsgOk] = useState<boolean>(false);
+
+  const toggleMatchTicker = useCallback(() => {
+    setShowMatchTicker((prev) => {
+      const next = !prev;
+      AsyncStorage.setItem('bokk_show_match_ticker_v1', next ? '1' : '0').catch(() => {});
+      return next;
+    });
+  }, []);
 
   // Historique des dernières chaînes regardées
   const [lastWatched, setLastWatched] = useState<string[]>([]);
 
-  // État messagerie admin
+  // État messagerie admin (IDs persistés dans AsyncStorage pour ne plus réapparaître après OK)
   const [adminMessage, setAdminMessage] = useState<AdminMessage | null>(null);
   const seenMsgIds = useRef<Set<string>>(new Set());
+  const seenMsgLoadedRef = useRef<boolean>(false);
+
+  const loadSeenMsgIds = useCallback(async () => {
+    if (seenMsgLoadedRef.current) return;
+    seenMsgLoadedRef.current = true;
+    try {
+      const raw = await AsyncStorage.getItem('bokk_seen_admin_msgs_v1');
+      if (raw) {
+        const arr = JSON.parse(raw);
+        if (Array.isArray(arr)) {
+          arr.forEach((id) => seenMsgIds.current.add(String(id)));
+        }
+      }
+    } catch {}
+  }, []);
+
+  const dismissAdminMessage = useCallback(async () => {
+    if (adminMessage?.id) {
+      seenMsgIds.current.add(adminMessage.id);
+      try {
+        await AsyncStorage.setItem(
+          'bokk_seen_admin_msgs_v1',
+          JSON.stringify(Array.from(seenMsgIds.current).slice(-100))
+        );
+      } catch {}
+    }
+    setAdminMessage(null);
+  }, [adminMessage]);
 
   const flatListRef = useRef<FlatList>(null);
 
@@ -387,27 +425,27 @@ export default function NativeBokkApp() {
         FirebaseService.getDisabledChannels(),
         FirebaseService.getM3uChannels()
       ]);
-      setDisabledIds(disabledData.ids);
-      setDisabledNames(disabledData.names);
+      if (disabledData !== null) {
+        setDisabledIds(disabledData.ids);
+        setDisabledNames(disabledData.names);
+        await StorageService.setCachedDisabledIds(disabledData.ids, disabledData.names);
+      }
       setM3uChannels(cloudM3u);
-      // Mettre à jour le cache des chaînes désactivées
-      await StorageService.setCachedDisabledIds(disabledData.ids, disabledData.names);
     } catch {}
   }, []);
 
   // ── Vérification des Messages Admin (popup) ──
-  const syncAdminMessages = useCallback(async (phone: string = '') => {
+  const syncAdminMessages = useCallback(async (phone: string = '', authToken: string = '', subId: string = '') => {
     try {
-      const msgs = await FirebaseService.getAdminMessages(phone);
+      await loadSeenMsgIds();
+      const msgs = await FirebaseService.getAdminMessages(phone, authToken, subId);
       if (!msgs.length) return;
-      // Afficher le premier message non encore vu
       const unseen = msgs.find(m => !seenMsgIds.current.has(m.id));
       if (unseen) {
-        seenMsgIds.current.add(unseen.id);
         setAdminMessage(unseen);
       }
     } catch {}
-  }, []);
+  }, [loadSeenMsgIds]);
 
   // ── Chargement des Chocs & Matchs Sportifs ──
   const syncMatches = useCallback(async () => {
@@ -435,7 +473,7 @@ export default function NativeBokkApp() {
         // Toujours récupérer les chaînes masquées / signalées & playlists M3U à jour dès le lancement
         const cachedDisabled = await StorageService.getCachedDisabledIds();
 
-        const [favs, sub, storedAuth, lastWatchedIds, cloudM3u, liveMatches, freshDisabled] = await Promise.all([
+        const [favs, sub, storedAuth, lastWatchedIds, cloudM3u, liveMatches, freshDisabled, tickerPref] = await Promise.all([
           StorageService.getFavorites(),
           StorageService.getSubscriber(),
           AuthService.getStoredSession(),
@@ -443,16 +481,24 @@ export default function NativeBokkApp() {
           FirebaseService.getM3uChannels(),
           MatchesService.getLiveAndUpcomingMatches(),
           FirebaseService.getDisabledChannels(),
+          AsyncStorage.getItem('bokk_show_match_ticker_v1').catch(() => null),
         ]);
+        if (isMounted && tickerPref !== null) {
+          setShowMatchTicker(tickerPref !== '0');
+        }
 
+        // Si freshDisabled est non-null (même vide = toutes réactivées), on met à jour le cache réel.
+        // Le cache local n'est utilisé qu'en repli hors-ligne (freshDisabled === null).
         const disabledData =
-          freshDisabled && (freshDisabled.ids.length > 0 || freshDisabled.names.length > 0)
+          freshDisabled !== null
             ? freshDisabled
             : cachedDisabled
             ? { ids: cachedDisabled.ids, names: cachedDisabled.names }
             : { ids: [], names: [] };
 
-        await StorageService.setCachedDisabledIds(disabledData.ids, disabledData.names);
+        if (freshDisabled !== null) {
+          await StorageService.setCachedDisabledIds(disabledData.ids, disabledData.names);
+        }
 
         if (isMounted) {
           setFavorites(favs);
@@ -582,8 +628,8 @@ export default function NativeBokkApp() {
         setSearchQuery('');
         return true;
       }
-      if (activeNavTab !== 'tv') {
-        setActiveNavTab('tv');
+      if (activeNavTab !== 'home') {
+        setActiveNavTab('home');
         setSelectedCategory('tous');
         return true;
       }
@@ -750,15 +796,15 @@ export default function NativeBokkApp() {
     }
   }, [subscriber, authSession]);
 
-  // Navigation fluide entre VRAIES pages Nuvio (Direct TV, Sports, Films & Séries, Favoris, Mon ID)
+  // Navigation fluide entre VRAIES pages Nuvio (Accueil, Direct TV, Films & Séries, Favoris, Mon ID / Sports)
   const handleNavTabPress = useCallback(
-    (tab: 'home' | 'tv' | 'sport' | 'favoris' | 'account') => {
+    (tab: 'home' | 'tv' | 'sport' | 'films' | 'favoris' | 'account') => {
       setIsPlayerFullscreen(false);
       if (tab === 'account' && activeChannel) {
         setActiveChannel(null);
       }
       setActiveNavTab(tab);
-      if (tab === 'home' || tab === 'tv' || tab === 'account') {
+      if (tab === 'home' || tab === 'tv' || tab === 'films' || tab === 'account') {
         setSelectedCategory('tous');
       } else if (tab === 'sport') {
         setSelectedCategory('sport');
@@ -1208,7 +1254,7 @@ export default function NativeBokkApp() {
                   },
                   pressed && { opacity: 0.7 }
                 ]}
-                onPress={() => setShowMatchTicker((v) => !v)}
+                onPress={toggleMatchTicker}
                 hitSlop={8}
                 accessibilityLabel={showMatchTicker ? 'Masquer les annonces de matchs' : 'Afficher les matchs du jour'}
               >
@@ -1330,11 +1376,30 @@ export default function NativeBokkApp() {
               embedded={true}
               subscriber={subscriber}
               authSession={authSession}
-              onClose={() => handleNavTabPress('tv')}
+              onClose={() => handleNavTabPress('home')}
               onSubscriberUpdated={(sub) => setSubscriber(sub)}
               onAuthSessionUpdated={(sess) => setAuthSession(sess)}
             />
           ) : activeNavTab === 'home' && !searchQuery ? (
+            <HomeDashboard
+              channels={visibleBaseChannels}
+              recentChannels={recentWatchedChannels}
+              matches={matches}
+              showMatchTicker={showMatchTicker}
+              onToggleMatchTicker={toggleMatchTicker}
+              onSelectMatch={handleSelectMatch}
+              onPlayChannel={handleSelectChannel}
+              onPlayVod={handlePlayVod}
+              onNavigateTab={handleNavTabPress}
+              onOpenSenegal={() => {
+                setActiveNavTab('tv');
+                setSelectedCategory('senegal');
+              }}
+              isTvMode={isTvMode}
+              isRegisteredUser={isRegisteredUser}
+              accountLabel={authSession?.user?.fullName || (subscriber ? subscriber.prenom || subscriber.id : 'Mon ID')}
+            />
+          ) : activeNavTab === 'films' && !searchQuery ? (
             <VodSection
               channels={visibleBaseChannels}
               onPlayChannel={handleSelectChannel}
@@ -1481,14 +1546,15 @@ export default function NativeBokkApp() {
       )}
 
       {/* ── BARRE DE NAVIGATION FLOTTANTE « LIQUID GLASS / JELLY » NUVIO ── */}
+      {/* Ordre Mobile demandé : 1. Accueil, 2. Direct TV, 3. Films & Séries, 4. Favoris, 5. Mon ID */}
       {!isTvMode && !isPlayerFullscreen && (
         <NuvioFloatingNavBar
           activeIndex={
-            activeNavTab === 'tv'
+            activeNavTab === 'home'
               ? 0
-              : activeNavTab === 'sport'
+              : activeNavTab === 'tv' || activeNavTab === 'sport'
               ? 1
-              : activeNavTab === 'home'
+              : activeNavTab === 'films'
               ? 2
               : activeNavTab === 'favoris'
               ? 3
@@ -1496,28 +1562,28 @@ export default function NativeBokkApp() {
           }
           items={[
             {
+              key: 'home',
+              label: 'Accueil',
+              icon: 'home-outline',
+              iconActive: 'home',
+              isActive: activeNavTab === 'home',
+              onPress: () => handleNavTabPress('home'),
+            },
+            {
               key: 'tv',
               label: 'Direct TV',
               icon: 'tv-outline',
               iconActive: 'tv',
-              isActive: activeNavTab === 'tv',
+              isActive: activeNavTab === 'tv' || activeNavTab === 'sport',
               onPress: () => handleNavTabPress('tv'),
             },
             {
-              key: 'sport',
-              label: 'Sports',
-              icon: 'football-outline',
-              iconActive: 'football',
-              isActive: activeNavTab === 'sport',
-              onPress: () => handleNavTabPress('sport'),
-            },
-            {
-              key: 'home',
+              key: 'films',
               label: 'Films & Séries',
               icon: 'film-outline',
               iconActive: 'film',
-              isActive: activeNavTab === 'home',
-              onPress: () => handleNavTabPress('home'),
+              isActive: activeNavTab === 'films',
+              onPress: () => handleNavTabPress('films'),
             },
             {
               key: 'favoris',
@@ -1555,13 +1621,21 @@ export default function NativeBokkApp() {
               <Text style={styles.msgTitle}>{adminMessage.title}</Text>
             </View>
             <Text style={styles.msgBody}>{adminMessage.body}</Text>
-            <TouchableOpacity
-              style={[styles.msgOkBtn, { backgroundColor: theme.accent }]}
-              onPress={() => setAdminMessage(null)}
-              activeOpacity={0.8}
+            <Pressable
+              focusable={true}
+              hasTVPreferredFocus={Platform.isTV}
+              onFocus={() => setFocusedMsgOk(true)}
+              onBlur={() => setFocusedMsgOk(false)}
+              style={({ pressed }) => [
+                styles.msgOkBtn,
+                { backgroundColor: theme.accent },
+                focusedMsgOk && { borderWidth: 2, borderColor: theme.focusRing },
+                pressed && { opacity: 0.85 },
+              ]}
+              onPress={dismissAdminMessage}
             >
               <Text style={[styles.msgOkText, { color: theme.onAccent }]}>OK</Text>
-            </TouchableOpacity>
+            </Pressable>
           </View>
         </View>
       )}

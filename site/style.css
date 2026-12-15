@@ -4,13 +4,13 @@
    ═══════════════════════════════════════════════════════════════ */
 
 :root {
-    --bg: #000000;
-    --bg-nav: rgba(0, 0, 0, 0.92);
-    --bg-surface: #0e1017;
-    --bg-card: #141722;
-    --bg-card-hover: #1e2333;
-    --border: rgba(255,255,255,0.08);
-    --border-active: rgba(255,255,255,0.2);
+    --bg: #0D0D0D;
+    --bg-nav: rgba(28, 28, 30, 0.72);
+    --bg-surface: #1A1A1A;
+    --bg-card: #222222;
+    --bg-card-hover: #2A2E33;
+    --border: #252A2A;
+    --border-active: #3A4040;
 
     --brand: #e50914;
     --brand-red: #e50914;
@@ -19,19 +19,19 @@
     --brand-dim: rgba(229, 9, 20, 0.15);
 
     --live-red: #e50914;
-    --gold: #f59e0b;
-    --emerald: #10b981;
-    --cyan: #06b6d4;
+    --gold: #FFC857;
+    --emerald: #66BB6A;
+    --cyan: #42A5F5;
 
-    --text: #ffffff;
-    --text-muted: #808080;
-    --text-secondary: #a3a3a3;
+    --text: #F5F7F8;
+    --text-muted: #969CA3;
+    --text-secondary: #B8BEC5;
 
-    --radius: 8px;
-    --radius-lg: 16px;
+    --radius: 12px;
+    --radius-lg: 24px;
     --radius-full: 9999px;
 
-    --ease: cubic-bezier(0.4,0,0.2,1);
+    --ease: cubic-bezier(0.2,0,0,1);
     --nav-h: 58px;
     --topbar-h: 0px;
     --header-total-h: 58px;
@@ -2600,3 +2600,66 @@ h1, h2, h3, .topnav-brand-name, .hero-headline, .home-section-label {
     color: #ffffff !important;
     transform: translateY(-1px);
 }
+
+/* ── BOKK TV Nuvio Mobile Floating Liquid Glass & VOD Page ── */
+@media (max-width: 768px) {
+    .mobile-nav {
+        position: fixed;
+        bottom: 14px;
+        left: 50%;
+        transform: translateX(-50%);
+        width: min(94vw, 420px);
+        height: 58px;
+        background: rgba(28, 28, 30, 0.80);
+        backdrop-filter: blur(24px);
+        -webkit-backdrop-filter: blur(24px);
+        border: 1px solid rgba(255, 255, 255, 0.16);
+        border-radius: 9999px;
+        display: flex !important;
+        align-items: center;
+        justify-content: space-around;
+        padding: 0 8px;
+        z-index: 950;
+    }
+    .mobile-nav .mnav-item {
+        background: transparent;
+        border: none;
+        color: var(--text-muted);
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        gap: 3px;
+        padding: 6px 8px;
+        border-radius: 9999px;
+        font-size: 0.65rem;
+        font-weight: 600;
+        cursor: pointer;
+    }
+    .mobile-nav .mnav-item.active {
+        color: #F5F7F8;
+        background: rgba(255, 255, 255, 0.14);
+    }
+}
+
+.page-vod { padding: 0 16px 90px; max-width: 1440px; margin: 0 auto; }
+.vod-hero { position: relative; height: clamp(280px, 44vh, 460px); border-radius: 24px; overflow: hidden; margin: 12px 0 20px; border: 1px solid var(--border); background: var(--bg-surface); }
+.vod-hero-bg { position: absolute; inset: 0; background-size: cover; background-position: center; transform: scale(1.06); }
+.vod-hero-gradient { position: absolute; inset: 0; background: linear-gradient(180deg, rgba(13,13,13,0.12) 0%, rgba(13,13,13,0.55) 55%, #0D0D0D 100%); }
+.vod-hero-content { position: absolute; left: 24px; right: 24px; bottom: 24px; z-index: 2; }
+.vod-hero-pill { display: inline-block; font-size: 0.72rem; font-weight: 700; letter-spacing: 0.8px; text-transform: uppercase; padding: 4px 10px; border-radius: 999px; background: rgba(255,255,255,0.14); border: 1px solid rgba(255,255,255,0.18); color: #F5F7F8; margin-bottom: 10px; }
+.vod-hero-title { font-size: clamp(1.5rem, 3vw, 2.3rem); font-weight: 700; letter-spacing: -0.02em; color: #F5F7F8; margin-bottom: 6px; }
+.vod-hero-meta { font-size: 0.88rem; color: var(--text-secondary); margin-bottom: 14px; }
+.vod-toolbar { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; justify-content: space-between; margin-bottom: 20px; }
+.vod-cat-bar { display: flex; gap: 8px; overflow-x: auto; padding-bottom: 4px; flex: 1; }
+.vod-cat-pill { flex-shrink: 0; background: var(--bg-surface); color: var(--text-secondary); border: 1px solid var(--border); padding: 7px 14px; border-radius: 999px; font-size: 0.8rem; font-weight: 600; cursor: pointer; }
+.vod-cat-pill.active { background: #F5F7F8; color: #111111; border-color: #F5F7F8; }
+.vod-search-input { background: var(--bg-surface); color: var(--text); border: 1px solid var(--border); border-radius: 999px; padding: 8px 16px; font-size: 0.85rem; min-width: 240px; outline: none; }
+.vod-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(145px, 1fr)); gap: 16px; }
+.vod-poster-card { cursor: pointer; transition: transform 0.22s var(--ease); }
+.vod-poster-card:hover { transform: translateY(-3px); }
+.vod-poster-frame { position: relative; aspect-ratio: 2 / 3; border-radius: 12px; overflow: hidden; background: var(--bg-card); border: 1px solid rgba(255,255,255,0.12); }
+.vod-poster-frame img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.vod-poster-qbadge { position: absolute; top: 8px; left: 8px; background: rgba(13,13,13,0.78); color: #F5F7F8; font-size: 0.68rem; font-weight: 700; padding: 2px 7px; border-radius: 6px; border: 1px solid rgba(255,255,255,0.14); }
+.vod-poster-title { margin-top: 8px; font-size: 0.86rem; font-weight: 600; color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.vod-poster-sub { font-size: 0.74rem; color: var(--text-muted); margin-top: 2px; }

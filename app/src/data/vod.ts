@@ -12,8 +12,8 @@ export interface VodItem {
   type: 'film' | 'serie' | 'animation';
   poster: string;
   backdrop: string;
-  year: string;
-  rating: number;
+  year?: string;
+  rating?: number;
   quality: '4K' | 'HD';
   url: string;
   group?: string;

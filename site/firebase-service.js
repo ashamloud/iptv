@@ -22,6 +22,34 @@
     let reportedChannelNamesCache = new Set();
     let disabledChannelNamesCache = new Set();
 
+    function getAuthApiBase() {
+        try {
+            if (typeof window !== 'undefined' && window.location && /^https?:/.test(window.location.protocol)) {
+                const isStaticLocal = (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1') && window.location.port === '8080';
+                return isStaticLocal ? 'https://bokktv.vercel.app/api/auth' : `${window.location.origin}/api/auth`;
+            }
+        } catch (e) {}
+        return 'https://bokktv.vercel.app/api/auth';
+    }
+
+    async function callAuthApi(path, method = 'GET', body = null, useAdminSecret = false) {
+        const headers = { 'Cache-Control': 'no-cache' };
+        if (body !== null) headers['Content-Type'] = 'application/json';
+        if (useAdminSecret) {
+            try {
+                const sec = sessionStorage.getItem('bokk_admin_api_secret') || '';
+                if (sec) headers['x-admin-secret'] = sec;
+            } catch (e) {}
+        }
+        const res = await fetch(`${getAuthApiBase()}${path}`, {
+            method,
+            headers,
+            body: body !== null ? JSON.stringify(body) : undefined
+        });
+        const data = await res.json().catch(() => ({}));
+        return { ok: res.ok, status: res.status, data };
+    }
+
     try {
         if (typeof firebase !== 'undefined' && !firebase.apps.length) {
             firebase.initializeApp(firebaseConfig);
@@ -36,40 +64,32 @@
         console.warn('[BOKK TV] Erreur initialisation Firebase:', e);
     }
 
-    // ── Signalement de chaîne HS ──
+    // ── Signalement de chaîne HS (via API serveur rate-limitée) ──
     async function reportBrokenChannel(channel, errorDetails = 'flux_indisponible') {
         if (!channel || !channel.id) return { success: false };
         reportedChannelsCache.add(String(channel.id));
-
-        if (!isInitialized || !db) return { success: true, localOnly: true };
-
         try {
-            const docRef = db.collection('reported_channels').doc(String(channel.id));
-            const doc = await docRef.get();
-
-            if (doc.exists) {
-                await docRef.update({
-                    reportCount: firebase.firestore.FieldValue.increment(1),
-                    lastReportedAt: firebase.firestore.FieldValue.serverTimestamp(),
-                    lastError: errorDetails
-                });
-            } else {
-                await docRef.set({
-                    channelId: channel.id,
-                    name: channel.name || 'Inconnue',
-                    group: channel.group || channel.category || 'Général',
-                    url: channel.url || '',
-                    reportCount: 1,
-                    firstReportedAt: firebase.firestore.FieldValue.serverTimestamp(),
-                    lastReportedAt: firebase.firestore.FieldValue.serverTimestamp(),
-                    lastError: errorDetails,
-                    status: 'reported'
-                });
-            }
-            return { success: true };
+            const { ok, data } = await callAuthApi('/channels/report', 'POST', {
+                channelId: String(channel.id),
+                name: channel.name || 'Inconnue',
+                group: channel.group || channel.category || 'Général',
+                url: channel.url || '',
+                errorDetails
+            });
+            return { success: ok, ...data };
         } catch (err) {
-            console.warn('[BOKK TV] Erreur Firestore report:', err);
+            console.warn('[BOKK TV] Erreur API report:', err);
             return { success: false, error: err.message };
+        }
+    }
+
+    async function getAdminMessages(phone = '', subId = '') {
+        try {
+            const q = `?phone=${encodeURIComponent(phone || '')}&subId=${encodeURIComponent(subId || '')}&_t=${Date.now()}`;
+            const { ok, data } = await callAuthApi(`/messages${q}`, 'GET');
+            return ok && Array.isArray(data.messages) ? data.messages : [];
+        } catch (e) {
+            return [];
         }
     }
 
@@ -289,190 +309,45 @@
         const cleanPrenom = (prenom || '').trim();
         if (!cleanPrenom) return { success: false, error: 'prenom_required' };
 
-        // 1. Validation stricte du numéro de téléphone
         const phoneVal = validateAndFormatPhone(phone);
         if (!phoneVal.valid) {
             return { success: false, error: phoneVal.error || 'phone_invalid' };
         }
 
-        const id = phoneVal.id; // Ex: "BK-771234567"
-        const cleanPhone = phoneVal.national;
-
-        // 2. Règle "Un compte = Un numéro" : vérifier si le compte existe déjà
-        if (isInitialized && db) {
-            try {
-                // Recherche par ID direct
-                const docRef = db.collection('subscribers').doc(id);
-                const doc = await docRef.get();
-                if (doc.exists) {
-                    const data = doc.data();
-                    const expDate = data.expiresAt ? (typeof data.expiresAt.toDate === 'function' ? data.expiresAt.toDate() : new Date(data.expiresAt)) : new Date();
-                    const isExpired = expDate.getTime() < Date.now();
-                    const existingSub = {
-                        id: doc.id,
-                        prenom: data.prenom || cleanPrenom,
-                        phone: data.phone || cleanPhone,
-                        phoneDisplay: phoneVal.display,
-                        createdAt: formatFirestoreTimestamp(data.createdAt),
-                        expiresAt: expDate.toISOString(),
-                        status: isExpired ? 'expired' : (data.status || 'active')
-                    };
-                    try {
-                        localStorage.setItem('bokk_subscriber', JSON.stringify(existingSub));
-                        localStorage.setItem('bokk_sub_id', existingSub.id);
-                    } catch (e) {}
-                    console.log('[BOKK TV] 🔄 Compte existant retrouvé pour ce numéro:', id);
-                    return { success: true, subscriber: existingSub, alreadyExists: true };
-                }
-
-                // Recherche alternative par champ 'phone'
-                const phoneQuery = await db.collection('subscribers').where('phone', '==', cleanPhone).limit(1).get();
-                if (!phoneQuery.empty) {
-                    const foundDoc = phoneQuery.docs[0];
-                    const data = foundDoc.data();
-                    const expDate = data.expiresAt ? (typeof data.expiresAt.toDate === 'function' ? data.expiresAt.toDate() : new Date(data.expiresAt)) : new Date();
-                    const isExpired = expDate.getTime() < Date.now();
-                    const existingSub = {
-                        id: foundDoc.id,
-                        prenom: data.prenom || cleanPrenom,
-                        phone: data.phone || cleanPhone,
-                        phoneDisplay: phoneVal.display,
-                        createdAt: formatFirestoreTimestamp(data.createdAt),
-                        expiresAt: expDate.toISOString(),
-                        status: isExpired ? 'expired' : (data.status || 'active')
-                    };
-                    try {
-                        localStorage.setItem('bokk_subscriber', JSON.stringify(existingSub));
-                        localStorage.setItem('bokk_sub_id', existingSub.id);
-                    } catch (e) {}
-                    console.log('[BOKK TV] 🔄 Compte existant retrouvé par téléphone:', foundDoc.id);
-                    return { success: true, subscriber: existingSub, alreadyExists: true };
-                }
-            } catch (err) {
-                console.warn('[BOKK TV] Erreur vérification compte existant:', err);
-            }
-        }
-
-        // 3. Nouveau compte : création avec 30 jours offerts
-        const now = new Date();
-        const expiresAt = new Date(now.getTime() + 30 * 24 * 60 * 60 * 1000);
-
-        const subData = {
-            id: id,
-            prenom: cleanPrenom,
-            phone: cleanPhone,
-            phoneDisplay: phoneVal.display,
-            phoneE164: phoneVal.e164,
-            createdAt: (isInitialized && db) ? firebase.firestore.FieldValue.serverTimestamp() : now.toISOString(),
-            expiresAt: (isInitialized && db) ? firebase.firestore.Timestamp.fromDate(expiresAt) : expiresAt.toISOString(),
-            status: 'active'
-        };
-        console.log('[BOKK TV] ✨ Création nouvel abonné unique:', id, cleanPrenom, cleanPhone);
-
-        if (isInitialized && db) {
-            try {
-                await db.collection('subscribers').doc(id).set(subData);
-            } catch (e) {
-                console.warn('[BOKK TV] Erreur Firestore register:', e);
-            }
-        }
-
-        const localData = {
-            id,
-            prenom: cleanPrenom,
-            phone: cleanPhone,
-            phoneDisplay: phoneVal.display,
-            phoneE164: phoneVal.e164,
-            createdAt: now.toISOString(),
-            expiresAt: expiresAt.toISOString(),
-            status: 'active'
-        };
         try {
-            localStorage.setItem('bokk_subscriber', JSON.stringify(localData));
-            localStorage.setItem('bokk_sub_id', id);
-        } catch (e) {}
-
-        return { success: true, subscriber: localData, isNew: true };
+            const { ok, data } = await callAuthApi('/subscriber/register', 'POST', {
+                prenom: cleanPrenom,
+                phone: phoneVal.e164 || phoneVal.national
+            });
+            if (!ok || !data?.subscriber) {
+                return { success: false, error: data?.message || data?.error || 'Impossible de créer le compte' };
+            }
+            try {
+                localStorage.setItem('bokk_subscriber', JSON.stringify(data.subscriber));
+                localStorage.setItem('bokk_sub_id', data.subscriber.id);
+            } catch (e) {}
+            return { success: true, subscriber: data.subscriber, alreadyExists: !!data.alreadyExists, isNew: !!data.isNew };
+        } catch (err) {
+            return { success: false, error: err?.message || 'Erreur réseau' };
+        }
     }
 
     async function loginSubscriber(idOrPhone) {
         const raw = (idOrPhone || '').trim();
         if (!raw) return { success: false, error: 'id_required' };
 
-        // Déterminer les clés de recherche possibles
-        let directKey = raw.toUpperCase();
-        let phoneSearch = '';
-
-        // Si l'utilisateur saisit un numéro (avec ou sans espaces), calculer l'ID BK-<phone>
-        const phoneVal = validateAndFormatPhone(raw);
-        if (phoneVal.valid) {
-            directKey = phoneVal.id; // Ex: "BK-771234567"
-            phoneSearch = phoneVal.national;
-        } else {
-            // Nettoyage au cas où il a tapé "BK-77..." ou "77..."
-            const digits = raw.replace(/\D/g, '');
-            if (digits.length >= 6) {
-                phoneSearch = digits;
-                if (!directKey.startsWith('BK-')) {
-                    directKey = 'BK-' + digits;
-                }
-            }
-        }
-
-        if (!isInitialized || !db) {
-            try {
-                const local = JSON.parse(localStorage.getItem('bokk_subscriber') || 'null');
-                if (local && (local.id.toUpperCase() === directKey || (local.phone && local.phone === phoneSearch))) {
-                    return { success: true, subscriber: local };
-                }
-            } catch(e) {}
-            return { success: false, error: 'not_found' };
-        }
-
         try {
-            // 1. Tenter par ID direct (BK-771234567 ou BK-XXXX)
-            let doc = await db.collection('subscribers').doc(directKey).get();
-
-            // 2. Si non trouvé et qu'un numéro existe, chercher par where('phone', '==', phoneSearch)
-            if (!doc.exists && phoneSearch) {
-                const qSnap = await db.collection('subscribers').where('phone', '==', phoneSearch).limit(1).get();
-                if (!qSnap.empty) {
-                    doc = qSnap.docs[0];
-                }
+            const { ok, data } = await callAuthApi('/subscriber/login', 'POST', { idOrPhone: raw });
+            if (!ok || !data?.subscriber) {
+                return { success: false, error: data?.error || 'not_found' };
             }
-
-            // 3. Si toujours non trouvé, tenter recherche insensible à la casse ou clé brute
-            if (!doc.exists && directKey !== raw.toUpperCase()) {
-                const rawDoc = await db.collection('subscribers').doc(raw.toUpperCase()).get();
-                if (rawDoc.exists) doc = rawDoc;
-            }
-
-            if (!doc.exists) {
-                return { success: false, error: 'not_found' };
-            }
-
-            const data = doc.data();
-            const expDate = data.expiresAt ? (typeof data.expiresAt.toDate === 'function' ? data.expiresAt.toDate() : new Date(data.expiresAt)) : new Date();
-            const isExpired = expDate.getTime() < Date.now();
-
-            const sub = {
-                id: doc.id,
-                prenom: data.prenom || 'Abonné',
-                phone: data.phone || phoneSearch || '',
-                phoneDisplay: data.phoneDisplay || data.phone || '',
-                createdAt: formatFirestoreTimestamp(data.createdAt),
-                expiresAt: expDate.toISOString(),
-                status: isExpired ? 'expired' : (data.status || 'active')
-            };
-
             try {
-                localStorage.setItem('bokk_subscriber', JSON.stringify(sub));
-                localStorage.setItem('bokk_sub_id', sub.id);
-            } catch(e) {}
-
-            return { success: true, subscriber: sub };
+                localStorage.setItem('bokk_subscriber', JSON.stringify(data.subscriber));
+                localStorage.setItem('bokk_sub_id', data.subscriber.id);
+            } catch (e) {}
+            return { success: true, subscriber: data.subscriber };
         } catch (e) {
-            return { success: false, error: e.message };
+            return { success: false, error: e?.message || 'network_error' };
         }
     }
 
@@ -597,26 +472,20 @@
     }
 
     function listenSubscriber(id, callback) {
-        if (!id || !isInitialized || !db) return () => {};
-        try {
-            return db.collection('subscribers').doc(String(id))
-                .onSnapshot(doc => {
-                    if (doc.exists) {
-                        const d = doc.data() || {};
-                        const subObj = {
-                            id: doc.id,
-                            prenom: d.prenom || '',
-                            phone: d.phone || '',
-                            createdAt: formatFirestoreTimestamp(d.createdAt),
-                            expiresAt: formatFirestoreTimestamp(d.expiresAt),
-                            status: d.status || 'active'
-                        };
-                        if (typeof callback === 'function') callback(subObj);
-                    }
-                }, err => console.warn('[BOKK TV] Erreur listenSubscriber:', err));
-        } catch (e) {
-            return () => {};
-        }
+        if (!id) return () => {};
+        let stopped = false;
+        const poll = async () => {
+            if (stopped) return;
+            try {
+                const { ok, data } = await callAuthApi(`/subscriber/status?id=${encodeURIComponent(id)}&_t=${Date.now()}`, 'GET');
+                if (ok && data && data.id && typeof callback === 'function') {
+                    callback(data);
+                }
+            } catch (e) {}
+        };
+        poll();
+        const timer = setInterval(poll, 15000);
+        return () => { stopped = true; clearInterval(timer); };
     }
 
     async function getPaywallConfig() {
@@ -818,32 +687,22 @@
         }
     }
 
-    // ── Gestion des Déclarations de Paiements Wave ──
+    // ── Gestion des Déclarations de Paiements Wave (via API serveur sécurisée) ──
     async function submitPaymentClaim(claimData) {
-        if (!isInitialized || !db) return { success: false, error: 'Firebase non initialisé' };
         try {
             const subId = String(claimData.subscriberId || '').trim();
             const payer = String(claimData.payerPhone || '').trim();
             if (!subId) return { success: false, error: 'Compte BOKK TV requis' };
             if (!payer) return { success: false, error: 'Numéro Wave payeur requis' };
 
-            const claimId = `${subId.replace(/[^a-zA-Z0-9]/g, '_')}_${Date.now()}`;
-            await db.collection('payment_claims').doc(claimId).set({
-                claimId: claimId,
+            const { ok, data } = await callAuthApi('/payments/legacy-claim', 'POST', {
                 subscriberId: subId,
                 subscriberName: claimData.subscriberName || '',
                 payerPhone: payer,
                 plan: claimData.plan || '1m',
-                amount: Number(claimData.amount) || 3000,
-                days: Number(claimData.days) || 30,
                 txId: (claimData.txId || claimData.waveRef || '').trim(),
-                autoCreated: claimData.autoCreated !== false, // Vrai par défaut au clic sur Payer
-                status: 'pending',
-                createdAt: firebase.firestore.FieldValue.serverTimestamp()
             });
-
-            console.log('[BOKK TV] 💰 Intention de paiement Wave enregistrée:', claimId, subId, payer);
-            return { success: true, claimId: claimId };
+            return ok && data.success ? { success: true, claimId: data.claimId } : { success: false, error: data?.error || data?.message || 'Erreur réseau' };
         } catch (e) {
             console.error('[BOKK TV] Erreur submitPaymentClaim:', e);
             return { success: false, error: e.message };
@@ -920,6 +779,7 @@
 
     window.BokkFirebase = {
         isReady: () => isInitialized,
+        getAdminMessages: getAdminMessages,
         reportBroken: reportBrokenChannel,
         getReports: getReportedChannels,
         deleteReport: deleteReport,

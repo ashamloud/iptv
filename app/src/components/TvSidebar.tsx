@@ -16,8 +16,8 @@ import { Subscriber } from '../services/firebase';
 import { NUVIO_TOKENS, useNuvioTheme } from '../constants/nuvioTheme';
 
 interface TvSidebarProps {
-  activeTab: 'home' | 'tv' | 'sport' | 'favoris' | 'account';
-  onSelectTab: (tab: 'home' | 'tv' | 'sport' | 'favoris' | 'account') => void;
+  activeTab: 'home' | 'tv' | 'sport' | 'films' | 'favoris' | 'account';
+  onSelectTab: (tab: 'home' | 'tv' | 'sport' | 'films' | 'favoris' | 'account') => void;
   onOpenAccount: () => void;
   isRegistered: boolean;
   subscriber: Subscriber | null;
@@ -117,6 +117,14 @@ export const TvSidebar = memo(function TvSidebar({
       {/* ── LISTE DES ÉLÉMENTS DE NAVIGATION VERTICALE ── */}
       <View style={styles.navGroup}>
         <SidebarItem
+          icon="home-outline"
+          iconActive="home"
+          label="Accueil"
+          isActive={activeTab === 'home' && !isSearchOpen}
+          onPress={() => onSelectTab('home')}
+        />
+
+        <SidebarItem
           icon="tv-outline"
           iconActive="tv"
           label="Direct TV"
@@ -136,8 +144,8 @@ export const TvSidebar = memo(function TvSidebar({
           icon="film-outline"
           iconActive="film"
           label="Films & Séries"
-          isActive={activeTab === 'home' && !isSearchOpen}
-          onPress={() => onSelectTab('home')}
+          isActive={activeTab === 'films' && !isSearchOpen}
+          onPress={() => onSelectTab('films')}
         />
 
         <SidebarItem
@@ -162,7 +170,7 @@ export const TvSidebar = memo(function TvSidebar({
         <SidebarItem
           icon="person-circle-outline"
           iconActive="person-circle"
-          label={accountLabel || (subscriber ? subscriber.prenom || 'Mon ID' : 'Mon ID')}
+          label={accountLabel || (subscriber ? subscriber.prenom || 'Mon Compte' : 'Mon Compte')}
           isActive={activeTab === 'account'}
           onPress={onOpenAccount}
           isVip={isRegistered}

@@ -354,83 +354,66 @@
         <div class="login-box">
             <img src="/favicon.png" alt="BOKK TV" class="login-logo">
             <h2 class="login-title">Administration BOKK TV</h2>
-            <p class="login-sub">Entrez votre code d'accès administrateur</p>
+            <p class="login-sub">Authentification serveur (clé ADMIN_API_SECRET Vercel)</p>
             <form id="login-form" onsubmit="event.preventDefault(); return false;" style="margin:0; padding:0;">
-                <input type="password" id="pin-input" class="pin-input" placeholder="••••" maxlength="8" inputmode="numeric" pattern="[0-9]*" autofocus autocomplete="current-password">
-                <button type="submit" class="btn-login" id="btn-login">Déverrouiller</button>
+                <input type="password" id="pin-input" class="pin-input" placeholder="Clé ADMIN_API_SECRET" maxlength="128" autofocus autocomplete="current-password" style="letter-spacing:2px; font-size:1rem;">
+                <button type="submit" class="btn-login" id="btn-login">Se connecter</button>
             </form>
             <div id="login-msg" style="font-size:0.8rem; font-weight:600; min-height:20px; margin-top:10px;"></div>
-            <p class="login-hint">Accès strictement réservé à la direction BOKK TV</p>
+            <p class="login-hint">Vérification cryptographique côté serveur — aucun code stocké dans le navigateur</p>
         </div>
         <script>
         (function () {
-            var VALID_PINS = ['2010'];
             var screen = document.getElementById('login-screen');
             var input = document.getElementById('pin-input');
             var btn = document.getElementById('btn-login');
             var form = document.getElementById('login-form');
             var msg = document.getElementById('login-msg');
+            var verifying = false;
 
-            if (sessionStorage.getItem('bokk_admin_auth') === 'true') {
-                if (screen) screen.style.display = 'none';
-            }
-
-            function doUnlock() {
-                var val = (input && input.value ? input.value : '').trim();
-                if (VALID_PINS.indexOf(val) !== -1) {
-                    sessionStorage.setItem('bokk_admin_auth', 'true');
-                    if (msg) {
-                        msg.style.color = '#10b981';
-                        msg.textContent = '✓ Déverrouillage réussi...';
-                    }
-                    if (btn) btn.disabled = true;
-                    setTimeout(function () {
-                        if (screen) screen.style.display = 'none';
-                        if (typeof window.initAdmin === 'function') {
-                            window.initAdmin();
+            async function verifySecretWithServer(secret) {
+                var clean = (secret || '').trim();
+                if (!clean || verifying) return;
+                verifying = true;
+                if (btn) { btn.disabled = true; btn.textContent = 'Vérification...'; }
+                if (msg) { msg.style.color = '#f59e0b'; msg.textContent = '⏳ Vérification auprès du serveur...'; }
+                try {
+                    var res = await fetch('/api/auth/admin', { headers: { 'x-admin-secret': clean } });
+                    var data = await res.json().catch(function () { return {}; });
+                    if (res.ok) {
+                        sessionStorage.setItem('bokk_admin_api_secret', clean);
+                        if (msg) { msg.style.color = '#10b981'; msg.textContent = '✓ Accès autorisé'; }
+                        setTimeout(function () {
+                            if (screen) screen.style.display = 'none';
+                            if (typeof window.initAdmin === 'function') {
+                                window.initAdmin(data);
+                            }
+                        }, 80);
+                    } else {
+                        sessionStorage.removeItem('bokk_admin_api_secret');
+                        if (msg) {
+                            msg.style.color = '#ef4444';
+                            msg.textContent = '❌ ' + (data.message || 'Clé administrateur invalide.');
                         }
-                    }, 120);
-                } else {
-                    if (msg) {
-                        msg.style.color = '#ef4444';
-                        msg.textContent = '❌ Code incorrect ! Réessayez.';
+                        if (input) { input.value = ''; input.focus(); }
                     }
-                    if (input) {
-                        input.value = '';
-                        input.focus();
-                    }
+                } catch (err) {
+                    if (msg) { msg.style.color = '#ef4444'; msg.textContent = '❌ Erreur réseau avec le serveur Vercel.'; }
+                } finally {
+                    verifying = false;
+                    if (btn) { btn.disabled = false; btn.textContent = 'Se connecter'; }
                 }
             }
 
-            window.triggerAdminUnlock = doUnlock;
+            window.triggerAdminUnlock = function () {
+                verifySecretWithServer(input ? input.value : '');
+            };
 
-            if (btn) {
-                btn.onclick = function (e) {
-                    if (e) e.preventDefault();
-                    doUnlock();
-                };
-            }
-            if (form) {
-                form.onsubmit = function (e) {
-                    if (e) e.preventDefault();
-                    doUnlock();
-                    return false;
-                };
-            }
+            if (btn) btn.onclick = function (e) { if (e) e.preventDefault(); window.triggerAdminUnlock(); };
+            if (form) form.onsubmit = function (e) { if (e) e.preventDefault(); window.triggerAdminUnlock(); return false; };
             if (input) {
-                // Déverrouillage automatique instantané dès la saisie du 4ème chiffre
-                input.oninput = function () {
-                    if (msg) msg.textContent = '';
-                    var val = input.value.trim();
-                    if (VALID_PINS.indexOf(val) !== -1) {
-                        doUnlock();
-                    }
-                };
                 input.onkeydown = function (e) {
-                    if (e.key === 'Enter') {
-                        if (e) e.preventDefault();
-                        doUnlock();
-                    }
+                    if (e.key === 'Enter') { if (e) e.preventDefault(); window.triggerAdminUnlock(); }
                 };
             }
         })();
@@ -442,10 +425,11 @@
         <div class="admin-brand">
             <img src="/favicon.png" alt="BOKK TV" class="admin-logo">
             <span class="admin-title">BOKK TV <span style="color:var(--brand);">Admin</span></span>
-            <span class="admin-badge">🔥 Firebase Connecté</span>
+            <span class="admin-badge">🔐 Sécurisé Serveur</span>
         </div>
-        <div class="admin-nav-links">
+        <div class="admin-nav-links" style="display:flex; gap:10px; align-items:center;">
             <a href="/" class="btn-view-site">⬅ Retour au site</a>
+            <button id="btn-admin-logout" class="btn-view-site" style="cursor:pointer; background:rgba(230,57,70,0.12); color:#ef4444; border-color:rgba(230,57,70,0.35);">🚪 Déconnexion</button>
         </div>
     </header>
 
@@ -644,12 +628,11 @@
                         </p>
                     </div>
                     <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
-                        <input type="password" id="admin-users-secret-input" placeholder="Clé ADMIN_API_SECRET Vercel" style="background:rgba(0,0,0,0.45); border:1px solid var(--border); color:#fff; padding:8px 12px; border-radius:8px; font-size:0.78rem; width:210px;">
-                        <button class="btn-action btn-action-primary" id="btn-load-google-users" style="height:36px; font-size:0.78rem;">🔄 Charger les comptes Google</button>
+                        <button class="btn-action btn-action-primary" id="btn-load-google-users" style="height:36px; font-size:0.78rem;">🔄 Actualiser les comptes Google</button>
                     </div>
                 </div>
                 <div id="google-users-list" style="max-height:480px; overflow-y:auto;">
-                    <p style="text-align:center; color:var(--text-muted); padding:24px;">Entrez votre clé ADMIN_API_SECRET et cliquez sur « Charger les comptes Google ».</p>
+                    <p style="text-align:center; color:var(--text-muted); padding:24px;">Chargement des comptes Google...</p>
                 </div>
             </div>
         </section>
@@ -691,8 +674,7 @@
                         </p>
                     </div>
                     <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
-                        <input type="password" id="admin-api-secret-input" placeholder="Clé ADMIN_API_SECRET Vercel" style="background:rgba(0,0,0,0.45); border:1px solid var(--border); color:#fff; padding:8px 12px; border-radius:8px; font-size:0.78rem; width:210px;">
-                        <button class="btn-action btn-action-primary" id="btn-load-renewals" style="height:36px; font-size:0.78rem;">🔄 Charger les demandes</button>
+                        <button class="btn-action btn-action-primary" id="btn-load-renewals" style="height:36px; font-size:0.78rem;">🔄 Actualiser les demandes</button>
                     </div>
                 </div>
 
@@ -705,7 +687,7 @@
                 </div>
 
                 <div id="renewals-list" style="max-height:600px; overflow-y:auto; padding:10px 0;">
-                    <p style="text-align:center; color:var(--text-muted); padding:24px;">Entrez votre clé ADMIN_API_SECRET et cliquez sur « Charger les demandes ».</p>
+                    <p style="text-align:center; color:var(--text-muted); padding:24px;">Chargement des demandes...</p>
                 </div>
             </div>
         </section>
@@ -886,37 +868,63 @@
     (function () {
         'use strict';
 
-        const VALID_PINS = ['2010'];
         let disabledIdsSet = new Set();
         let reportedList = [];
         let hlsInstance = null;
         let mpegtsInstance = null;
+        let adminInitDone = false;
+        let adminPollTimer = null;
+        let latestAdminData = null;
 
-        // ── Auth / PIN ──
         const loginScreen = document.getElementById('login-screen');
-        const pinInput = document.getElementById('pin-input');
-        const btnLogin = document.getElementById('btn-login');
+        const btnLogout = document.getElementById('btn-admin-logout');
 
-        if (sessionStorage.getItem('bokk_admin_auth') === 'true') {
-            if (loginScreen) loginScreen.style.display = 'none';
+        function getAdminSecret() {
+            return (sessionStorage.getItem('bokk_admin_api_secret') || '').trim();
         }
 
-        function checkPin() {
-            if (typeof window.triggerAdminUnlock === 'function') {
-                window.triggerAdminUnlock();
-                return;
-            }
-            if (VALID_PINS.includes((pinInput.value || '').trim())) {
-                sessionStorage.setItem('bokk_admin_auth', 'true');
-                if (loginScreen) loginScreen.style.display = 'none';
-                initAdmin();
-            } else {
-                showToast('❌ Code d\'accès incorrect !');
-                if (pinInput) pinInput.value = '';
-            }
+        function forceAdminRelogin(reason) {
+            sessionStorage.removeItem('bokk_admin_api_secret');
+            if (adminPollTimer) { clearInterval(adminPollTimer); adminPollTimer = null; }
+            adminInitDone = false;
+            if (loginScreen) loginScreen.style.display = 'flex';
+            const msgEl = document.getElementById('login-msg');
+            if (msgEl && reason) { msgEl.style.color = '#ef4444'; msgEl.textContent = reason; }
         }
-        if (btnLogin) btnLogin.onclick = checkPin;
-        if (pinInput) pinInput.onkeydown = (e) => { if (e.key === 'Enter') checkPin(); };
+
+        if (btnLogout) {
+            btnLogout.onclick = () => forceAdminRelogin('Déconnecté.');
+        }
+
+        async function adminApiGet() {
+            const secret = getAdminSecret();
+            if (!secret) throw new Error('SESSION_EXPIRED');
+            const res = await fetch('/api/auth/admin', { headers: { 'x-admin-secret': secret } });
+            const data = await res.json().catch(() => ({}));
+            if (res.status === 403 || res.status === 401) {
+                forceAdminRelogin(data.message || 'Session expirée.');
+                throw new Error('FORBIDDEN');
+            }
+            if (!res.ok) throw new Error(data.message || 'Erreur API Admin');
+            latestAdminData = data;
+            return data;
+        }
+
+        async function adminApiPost(action, payload = {}) {
+            const secret = getAdminSecret();
+            if (!secret) throw new Error('SESSION_EXPIRED');
+            const res = await fetch('/api/auth/admin', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json', 'x-admin-secret': secret },
+                body: JSON.stringify({ action, ...payload })
+            });
+            const data = await res.json().catch(() => ({}));
+            if (res.status === 403 || res.status === 401) {
+                forceAdminRelogin(data.message || 'Session expirée.');
+                throw new Error('FORBIDDEN');
+            }
+            return { ok: res.ok, status: res.status, data };
+        }
 
         // ── Toast ──
         function showToast(msg) {
@@ -934,114 +942,99 @@
                 btn.classList.add('active');
                 const target = document.getElementById(`tab-${btn.dataset.tab}`);
                 if (target) target.style.display = 'block';
-                if (btn.dataset.tab === 'logs') {
-                    renderAdminLogs();
-                }
+                if (btn.dataset.tab === 'logs') renderAdminLogs();
+                if (btn.dataset.tab === 'messages') renderAdminMessages();
             };
         });
+
+        function applyAdminSnapshot(data) {
+            if (!data) return;
+            latestAdminData = data;
+            const dis = Array.isArray(data.disabledChannels) ? data.disabledChannels : [];
+            disabledIdsSet = new Set(dis.map(d => String(d.channelId || d.id)));
+            reportedList = Array.isArray(data.reportedChannels) ? data.reportedChannels : [];
+            subscribersList = Array.isArray(data.subscribers) ? data.subscribers : [];
+            paymentClaimsList = Array.isArray(data.paymentClaims) ? data.paymentClaims : [];
+            m3uPlaylistsList = Array.isArray(data.m3uPlaylists) ? data.m3uPlaylists : [];
+            isPaywallActive = Boolean(data.paywallConfig && data.paywallConfig.paywallEnabled);
+
+            updatePaywallButtonUI();
+            renderReports();
+            renderDisabledChannels();
+            renderSubscribers(document.getElementById('search-subscribers-input')?.value || '');
+            renderPaymentClaims();
+            renderM3uPlaylists();
+            updateStats();
+            if (typeof window.__syncRenewalsAndGoogle === 'function') {
+                window.__syncRenewalsAndGoogle(data);
+            }
+        }
+
+        async function refreshAdminData() {
+            try {
+                const data = await adminApiGet();
+                applyAdminSnapshot(data);
+            } catch (e) {}
+        }
 
         window.initAdmin = initAdmin;
 
         // ── Init Admin ──
-        async function initAdmin() {
-            // Attendre que Firebase ET channels soient prêts
-            let fbWait = 0;
-            while (!window.BokkFirebase || !window.BokkFirebase.isReady()) {
-                await new Promise(r => setTimeout(r, 300));
-                fbWait += 300;
-                if (fbWait > 5000) break;
-            }
+        async function initAdmin(initialData = null) {
+            if (loginScreen) loginScreen.style.display = 'none';
 
-            // Attendre que window.channels soit peuplé (chargement asynchrone)
             let chWait = 0;
             while ((!window.channels || window.channels.length === 0) && (!window.CHANNELS || window.CHANNELS.length === 0)) {
-                await new Promise(r => setTimeout(r, 200));
-                chWait += 200;
-                if (chWait > 6000) break;
+                await new Promise(r => setTimeout(r, 150));
+                chWait += 150;
+                if (chWait > 4000) break;
             }
 
             const allChannels = window.channels || window.CHANNELS || [];
             document.getElementById('stat-total').textContent = allChannels.length.toLocaleString('fr-FR');
 
-            const fbStatus = window.BokkFirebase && window.BokkFirebase.isReady();
-            console.log('[BOKK ADMIN] Firebase ready:', fbStatus);
-
-            // Récupérer les chaînes masquées
-            if (window.BokkFirebase) {
-                const disabled = await window.BokkFirebase.getDisabledChannels();
-                disabledIdsSet = new Set(disabled.map(String));
-                updateStats();
-
-                // Écouter les signalements en temps réel
-                window.BokkFirebase.listenReports(reports => {
-                    reportedList = reports;
-                    renderReports();
-                    updateStats();
-                });
+            try {
+                const data = initialData || await adminApiGet();
+                applyAdminSnapshot(data);
+            } catch (err) {
+                forceAdminRelogin('Authentification administrateur requise.');
+                return;
             }
 
             renderAllChannels();
-            renderDisabledChannels();
 
-            // Écouter les abonnés en temps réel
-            if (window.BokkFirebase && typeof window.BokkFirebase.listenSubscribers === 'function') {
-                window.BokkFirebase.listenSubscribers(list => {
-                    subscribersList = list;
-                    renderSubscribers();
-                    updateStats();
-                });
+            if (!adminInitDone) {
+                adminInitDone = true;
+                const btnTogglePaywall = document.getElementById('btn-toggle-paywall');
+                if (btnTogglePaywall) {
+                    btnTogglePaywall.onclick = async () => {
+                        const nextState = !isPaywallActive;
+                        const msg = nextState
+                            ? 'Voulez-vous ACTIVER le mode payant ? Les utilisateurs non abonnés ou expirés seront bloqués.'
+                            : 'Voulez-vous repasser en mode GRATUIT ? Tout le monde aura un accès complet.';
+                        if (confirm(msg)) {
+                            isPaywallActive = nextState;
+                            await adminApiPost('set_paywall', { paywallEnabled: isPaywallActive });
+                            updatePaywallButtonUI();
+                            showToast(isPaywallActive ? '🔒 Mode Paywall Activé' : '🔓 Mode 100% Gratuit Réactivé');
+                        }
+                    };
+                }
+
+                const searchSubInput = document.getElementById('search-subscribers-input');
+                if (searchSubInput) {
+                    searchSubInput.oninput = (e) => renderSubscribers(e.target.value);
+                }
+
+                setupM3uHandlers();
+                setupMessageHandlers();
+                setupSubFilterHandlers();
+                setupLogsHandlers();
+                setupReportScanHandlers();
+
+                if (adminPollTimer) clearInterval(adminPollTimer);
+                adminPollTimer = setInterval(refreshAdminData, 15000);
             }
-
-            // Écouter les déclarations de paiements Wave en temps réel (Option C)
-            if (window.BokkFirebase && typeof window.BokkFirebase.listenPaymentClaims === 'function') {
-                window.BokkFirebase.listenPaymentClaims(list => {
-                    paymentClaimsList = list;
-                    renderPaymentClaims();
-                });
-            }
-
-            // Récupérer config paywall
-            if (window.BokkFirebase && typeof window.BokkFirebase.getPaywallConfig === 'function') {
-                const conf = await window.BokkFirebase.getPaywallConfig();
-                isPaywallActive = !!conf.paywallEnabled;
-                updatePaywallButtonUI();
-            }
-
-            const btnTogglePaywall = document.getElementById('btn-toggle-paywall');
-            if (btnTogglePaywall) {
-                btnTogglePaywall.onclick = async () => {
-                    const nextState = !isPaywallActive;
-                    const msg = nextState 
-                        ? 'Voulez-vous ACTIVER le mode payant ? Les utilisateurs non abonnés ou expirés seront bloqués.'
-                        : 'Voulez-vous repasser en mode GRATUIT ? Tout le monde aura un accès complet.';
-                    if (confirm(msg)) {
-                        isPaywallActive = nextState;
-                        await window.BokkFirebase.setPaywallConfig(isPaywallActive);
-                        updatePaywallButtonUI();
-                        showToast(isPaywallActive ? '🔒 Mode Paywall Activé' : '🔓 Mode 100% Gratuit Réactivé');
-                    }
-                };
-            }
-
-            const searchSubInput = document.getElementById('search-subscribers-input');
-            if (searchSubInput) {
-                searchSubInput.oninput = (e) => renderSubscribers(e.target.value);
-            }
-
-            // Écouter les playlists M3U en temps réel
-            if (window.BokkFirebase && typeof window.BokkFirebase.listenM3uPlaylists === 'function') {
-                window.BokkFirebase.listenM3uPlaylists(list => {
-                    m3uPlaylistsList = list;
-                    renderM3uPlaylists();
-                    updateStats();
-                });
-            }
-
-            setupM3uHandlers();
-            setupMessageHandlers();
-            setupSubFilterHandlers();
-            setupLogsHandlers();
-            setupReportScanHandlers();
         }
 
         let subscribersList = [];
@@ -1077,16 +1070,18 @@
                     const daysInput = prompt('Durée d\'abonnement en jours (ex: 30, 90, 365) :', '30');
                     const days = parseInt(daysInput || '30', 10);
 
-                    const res = await window.BokkFirebase.registerSubscriber(prenom.trim(), phone.trim());
-                    if (!res || !res.success || !res.subscriber) {
+                    const { ok, data: res } = await adminApiPost('sub_create', {
+                        prenom: prenom.trim(),
+                        phone: phone.trim(),
+                        days: isNaN(days) ? 30 : days
+                    });
+                    if (!ok || !res.subscriber) {
                         showToast('❌ ' + (res?.error || 'Impossible de créer l\'abonné'));
                         return;
                     }
-                    if (!isNaN(days) && days > 30) {
-                        await window.BokkFirebase.renewSubscriber(res.subscriber.id, days - 30);
-                    }
                     logAdminAction('Créer abonné', res.subscriber.id, prenom.trim(), `Durée ${isNaN(days) ? 30 : days}j`);
                     showToast(`✅ Abonné ${res.subscriber.id} créé !`);
+                    refreshAdminData();
                 };
             }
         }
@@ -1223,10 +1218,11 @@
                         showToast('❌ Nombre de jours invalide');
                         return;
                     }
-                    const res = await window.BokkFirebase.renewSubscriber(idStr, days);
-                    if (res && res.success) {
+                    const { ok } = await adminApiPost('sub_renew', { subscriberId: idStr, days });
+                    if (ok) {
                         logAdminAction(days > 0 ? 'Prolonger abonné' : 'Retirer jours abonné', idStr, sub.prenom || 'Abonné', `${days > 0 ? '+' : ''}${days} jours`);
                         showToast(`✅ Abonnement de ${sub.prenom || idStr} ajusté de ${days > 0 ? '+' : ''}${days} jours !`);
+                        refreshAdminData();
                     } else {
                         showToast('Erreur lors de la mise à jour');
                     }
@@ -1234,10 +1230,11 @@
 
                 row.querySelector('.btn-minus-sub')?.addEventListener('click', async () => {
                     if (!confirm(`Retirer 30 jours à l'abonnement de ${sub.prenom || idStr} (${idStr}) ?`)) return;
-                    const res = await window.BokkFirebase.renewSubscriber(idStr, -30);
-                    if (res && res.success) {
+                    const { ok } = await adminApiPost('sub_renew', { subscriberId: idStr, days: -30 });
+                    if (ok) {
                         logAdminAction('Retirer 30j abonné', idStr, sub.prenom || 'Abonné', '-30 jours');
                         showToast(`✅ 30 jours retirés à ${sub.prenom || idStr}.`);
+                        refreshAdminData();
                     } else {
                         showToast('Erreur lors du retrait de 30 jours');
                     }
@@ -1245,7 +1242,7 @@
 
                 row.querySelector('.btn-toggle-sub')?.addEventListener('click', async () => {
                     const newStatus = isSuspended ? 'active' : 'suspended';
-                    await window.BokkFirebase.updateSubscriberStatus(idStr, newStatus);
+                    await adminApiPost('sub_status', { subscriberId: idStr, status: newStatus });
                     logAdminAction(
                         isSuspended ? 'Débloquer abonné' : 'Suspendre abonné',
                         idStr,
@@ -1253,19 +1250,22 @@
                         `Statut changé vers ${newStatus}`
                     );
                     showToast(`Statut mis à jour pour ${idStr}`);
+                    refreshAdminData();
                 });
 
                 row.querySelector('.btn-reset-sub-session')?.addEventListener('click', async () => {
-                    await window.BokkFirebase.clearActiveSession(idStr);
+                    await adminApiPost('sub_clear_session', { subscriberId: idStr });
                     logAdminAction('Libérer écran', idStr, sub.prenom || 'Abonné', 'Session active déconnectée');
                     showToast(`Écran libéré pour l'abonné ${idStr}`);
+                    refreshAdminData();
                 });
 
                 row.querySelector('.btn-del-sub')?.addEventListener('click', async () => {
                     if (confirm(`Supprimer définitivement l'abonné ${sub.prenom || idStr} (${idStr}) ?`)) {
-                        await window.BokkFirebase.deleteSubscriber(idStr);
+                        await adminApiPost('sub_delete', { subscriberId: idStr });
                         logAdminAction('Supprimer abonné', idStr, sub.prenom || 'Abonné', 'Abonné supprimé de la base');
                         showToast(`Abonné ${idStr} supprimé.`);
+                        refreshAdminData();
                     }
                 });
 
@@ -1366,22 +1366,24 @@
                         const btn = card.querySelector('.btn-approve-pay');
                         if (btn) btn.disabled = true;
                         showToast(`Validation en cours pour ${claim.subscriberId}...`);
-                        const res = await window.BokkFirebase.approvePaymentClaim(claim.id, claim.subscriberId, days);
-                        if (res && res.success) {
+                        const { ok, data: res } = await adminApiPost('claim_approve', { claimId: claim.id, subscriberId: claim.subscriberId });
+                        if (ok && res.success) {
                             logAdminAction('Validation Paiement Wave', claim.subscriberId, claim.payerPhone, `Prolongation de ${days} jours (${claim.amount} F)`);
                             showToast(`✅ Paiement Wave validé ! Compte ${claim.subscriberId} prolongé de ${days} jours.`);
+                            refreshAdminData();
                         } else {
-                            showToast('❌ Erreur lors de la validation');
+                            showToast('❌ ' + (res?.message || 'Erreur lors de la validation'));
                             if (btn) btn.disabled = false;
                         }
                     });
 
                     card.querySelector('.btn-reject-pay')?.addEventListener('click', async () => {
                         if (!confirm(`Rejeter la déclaration du numéro Wave ${claim.payerPhone} pour le compte ${claim.subscriberId} ?`)) return;
-                        const res = await window.BokkFirebase.rejectPaymentClaim(claim.id, 'Non reçu sur Wave');
-                        if (res && res.success) {
+                        const { ok } = await adminApiPost('claim_reject', { claimId: claim.id, reason: 'Non reçu sur Wave' });
+                        if (ok) {
                             logAdminAction('Rejet Paiement Wave', claim.subscriberId, claim.payerPhone, 'Demande rejetée');
                             showToast('Demande de paiement rejetée.');
+                            refreshAdminData();
                         }
                     });
                 }
@@ -1400,12 +1402,9 @@
                 };
             });
 
-            // ── Demandes de Renouvellement QR Wave (/api/auth/admin) ──
+            // ── Demandes de Renouvellement QR Wave & Comptes Google (/api/auth/admin) ──
             let adminRenewals = [];
             let currentRnwFilter = 'pending_verification';
-            const secretInput = document.getElementById('admin-api-secret-input');
-            const savedSecret = sessionStorage.getItem('bokk_admin_api_secret') || '';
-            if (secretInput && savedSecret) secretInput.value = savedSecret;
 
             const RNW_STATUS_MAP = {
                 awaiting_payment: { label: '⏳ En attente de paiement', color: '#94a3b8', bg: 'rgba(148,163,184,0.16)' },
@@ -1415,30 +1414,83 @@
                 expired: { label: '⌛ Demande expirée', color: '#64748b', bg: 'rgba(100,116,139,0.16)' },
             };
 
-            async function loadAdminRenewals() {
-                const secret = (secretInput?.value || '').trim();
-                const container = document.getElementById('renewals-list');
-                if (!secret) {
-                    showToast('Saisissez la clé ADMIN_API_SECRET configurée sur Vercel.');
+            function renderGoogleUsersAdminFromData(data) {
+                const container = document.getElementById('google-users-list');
+                if (!container || !data) return;
+                const users = Array.isArray(data.users) ? data.users : [];
+                const subsMap = new Map((data.subscriptions || []).map(s => [s.userId || s.id, s]));
+                const devsByUser = new Map();
+                (data.devices || []).forEach(d => {
+                    if (String(d.deviceUid || '').startsWith('web_helper_')) return;
+                    const arr = devsByUser.get(d.userId) || [];
+                    arr.push(d);
+                    devsByUser.set(d.userId, arr);
+                });
+
+                if (users.length === 0) {
+                    container.innerHTML = '<p style="text-align:center; color:var(--text-muted); padding:24px;">Aucun compte Google enregistré pour le moment.</p>';
                     return;
                 }
-                sessionStorage.setItem('bokk_admin_api_secret', secret);
-                if (container) container.innerHTML = '<p style="text-align:center; color:var(--text-muted); padding:24px;">Chargement des renouvellements...</p>';
 
-                try {
-                    const res = await fetch('/api/auth/admin', {
-                        headers: { 'x-admin-secret': secret },
-                    });
-                    const data = await res.json();
-                    if (!res.ok) {
-                        if (container) container.innerHTML = `<p style="text-align:center; color:var(--red); padding:20px;">${data.message || 'Clé ADMIN_API_SECRET invalide.'}</p>`;
-                        return;
+                container.innerHTML = '';
+                users.forEach(u => {
+                    const sub = subsMap.get(u.id) || { plan: 'free', status: 'active' };
+                    const devs = devsByUser.get(u.id) || [];
+                    const isPrem = sub.plan === 'premium' && (!sub.expiresAt || new Date(sub.expiresAt) > new Date());
+                    const expTxt = sub.expiresAt ? new Date(sub.expiresAt).toLocaleDateString('fr-FR') : 'Sans expiration';
+                    const isSusp = u.status !== 'active';
+
+                    const row = document.createElement('div');
+                    row.className = 'channel-row' + (isSusp ? ' is-disabled' : '');
+                    row.style.flexDirection = 'column';
+                    row.style.alignItems = 'stretch';
+                    row.innerHTML = `
+                        <div style="display:flex; justify-content:space-between; align-items:center; gap:12px; flex-wrap:wrap;">
+                            <div>
+                                <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+                                    <span class="ch-id">${u.id}</span>
+                                    <strong>${u.fullName || 'Utilisateur Google'}</strong>
+                                    <span style="font-size:0.7rem; background:${isPrem ? 'rgba(245,158,11,0.2)' : 'rgba(255,255,255,0.08)'}; color:${isPrem ? '#f59e0b' : '#cbd5e1'}; padding:2px 8px; border-radius:999px; font-weight:700;">
+                                        ${isPrem ? '★ PREMIUM' : '● GRATUIT'}
+                                    </span>
+                                    ${isSusp ? '<span style="font-size:0.7rem; background:rgba(230,57,70,0.2); color:#e63946; padding:2px 8px; border-radius:999px;">🚫 Suspendu</span>' : ''}
+                                </div>
+                                <div class="ch-group" style="display:flex; gap:12px; flex-wrap:wrap; margin-top:5px;">
+                                    <span>📧 ${u.email || ''}</span>
+                                    <span>📅 Expire : <strong>${expTxt}</strong></span>
+                                    <span>📺 Appareils : <strong>${devs.length}</strong> (${devs.map(d => d.deviceName).join(', ') || 'Aucun'})</span>
+                                </div>
+                            </div>
+                            <div class="ch-actions" style="flex-wrap:wrap;">
+                                <button class="btn-icon btn-icon-enable g-plus30">+30j</button>
+                                <button class="btn-icon g-minus30" style="background:rgba(245,158,11,0.16); color:#f59e0b; border:1px solid rgba(245,158,11,0.35);">-30j</button>
+                                <button class="btn-icon btn-icon-disable g-suspend">${isSusp ? '✅ Activer' : '🚫 Suspendre'}</button>
+                            </div>
+                        </div>
+                    `;
+
+                    async function sendAdminCmd(action, payload, msg) {
+                        const { ok, data: err } = await adminApiPost(action, payload);
+                        if (ok) {
+                            showToast(msg);
+                            refreshAdminData();
+                        } else {
+                            showToast('❌ ' + (err.message || 'Erreur API Admin'));
+                        }
                     }
-                    adminRenewals = Array.isArray(data.renewalRequests) ? data.renewalRequests : [];
-                    renderAdminRenewals();
-                } catch {
-                    if (container) container.innerHTML = '<p style="text-align:center; color:var(--red); padding:20px;">Erreur réseau lors du chargement.</p>';
-                }
+
+                    row.querySelector('.g-plus30')?.addEventListener('click', () => {
+                        sendAdminCmd('adjust_days', { userId: u.id, days: 30 }, `✅ +30 jours ajoutés à ${u.email}`);
+                    });
+                    row.querySelector('.g-minus30')?.addEventListener('click', () => {
+                        if (!confirm(`Retirer 30 jours à ${u.email} ?`)) return;
+                        sendAdminCmd('adjust_days', { userId: u.id, days: -30 }, `✅ 30 jours retirés à ${u.email}`);
+                    });
+                    row.querySelector('.g-suspend')?.addEventListener('click', () => {
+                        sendAdminCmd('set_status', { userId: u.id, status: isSusp ? 'active' : 'suspended' }, isSusp ? '✅ Compte réactivé' : '🚫 Compte suspendu');
+                    });
+                    container.appendChild(row);
+                });
             }
 
             function renderAdminRenewals() {
@@ -1510,40 +1562,28 @@
 
                     if (canDecide) {
                         card.querySelector('.rnw-approve-btn')?.addEventListener('click', async () => {
-                            const secret = (secretInput?.value || '').trim();
                             const txVal = (card.querySelector('.rnw-tx-input')?.value || '').trim();
                             if (!confirm(`Approuver le paiement de ${amt} F pour ${reqItem.userEmail || reqItem.userId} (+${reqItem.durationDays || 30} jours) ?`)) return;
-                            const res = await fetch('/api/auth/admin', {
-                                method: 'POST',
-                                headers: { 'Content-Type': 'application/json', 'x-admin-secret': secret },
-                                body: JSON.stringify({
-                                    action: 'approve_payment',
-                                    token: reqItem.id,
-                                    waveTxId: txVal,
-                                    receivedAmount: reqItem.expectedAmountFcfa || 3000,
-                                }),
+                            const { ok, data: out } = await adminApiPost('approve_payment', {
+                                token: reqItem.id,
+                                waveTxId: txVal,
+                                receivedAmount: reqItem.expectedAmountFcfa || 3000,
                             });
-                            const out = await res.json();
-                            if (res.ok) {
+                            if (ok) {
                                 showToast(`✅ Paiement approuvé ! Abonnement prolongé de ${reqItem.durationDays || 30} jours.`);
-                                loadAdminRenewals();
+                                refreshAdminData();
                             } else {
                                 showToast(`❌ ${out.message || 'Erreur approbation'}`);
                             }
                         });
 
                         card.querySelector('.rnw-reject-btn')?.addEventListener('click', async () => {
-                            const secret = (secretInput?.value || '').trim();
                             const reason = prompt('Motif du refus (ex: Paiement non trouvé sur Wave, merci d’envoyer le reçu) :', 'Paiement non retrouvé sur Wave Business.');
                             if (reason === null) return;
-                            const res = await fetch('/api/auth/admin', {
-                                method: 'POST',
-                                headers: { 'Content-Type': 'application/json', 'x-admin-secret': secret },
-                                body: JSON.stringify({ action: 'reject_payment', token: reqItem.id, reason }),
-                            });
-                            if (res.ok) {
+                            const { ok } = await adminApiPost('reject_payment', { token: reqItem.id, reason });
+                            if (ok) {
                                 showToast('Paiement refusé.');
-                                loadAdminRenewals();
+                                refreshAdminData();
                             }
                         });
                     }
@@ -1551,7 +1591,14 @@
                 });
             }
 
-            document.getElementById('btn-load-renewals')?.addEventListener('click', loadAdminRenewals);
+            window.__syncRenewalsAndGoogle = function (data) {
+                adminRenewals = Array.isArray(data?.renewalRequests) ? data.renewalRequests : [];
+                renderAdminRenewals();
+                renderGoogleUsersAdminFromData(data);
+            };
+
+            document.getElementById('btn-load-renewals')?.addEventListener('click', refreshAdminData);
+            document.getElementById('btn-load-google-users')?.addEventListener('click', refreshAdminData);
             document.querySelectorAll('#renewals-filter-bar .sub-filter-btn').forEach(btn => {
                 btn.onclick = () => {
                     document.querySelectorAll('#renewals-filter-bar .sub-filter-btn').forEach(b => b.classList.remove('active'));
@@ -1560,116 +1607,7 @@
                     renderAdminRenewals();
                 };
             });
-            if (savedSecret) loadAdminRenewals();
-
-            // ── Comptes Google & Appareils TV (/api/auth/admin) ──
-            const usersSecretInput = document.getElementById('admin-users-secret-input');
-            if (usersSecretInput && savedSecret) usersSecretInput.value = savedSecret;
-
-            async function loadGoogleUsersAdmin() {
-                const secret = (usersSecretInput?.value || secretInput?.value || sessionStorage.getItem('bokk_admin_api_secret') || '').trim();
-                const container = document.getElementById('google-users-list');
-                if (!secret) {
-                    showToast('Saisissez la clé ADMIN_API_SECRET Vercel.');
-                    return;
-                }
-                sessionStorage.setItem('bokk_admin_api_secret', secret);
-                if (secretInput && !secretInput.value) secretInput.value = secret;
-                if (container) container.innerHTML = '<p style="text-align:center; color:var(--text-muted); padding:24px;">Chargement des comptes Google...</p>';
-
-                try {
-                    const res = await fetch('/api/auth/admin', { headers: { 'x-admin-secret': secret } });
-                    const data = await res.json();
-                    if (!res.ok) {
-                        if (container) container.innerHTML = `<p style="text-align:center; color:var(--red); padding:20px;">${data.message || 'Clé ADMIN_API_SECRET invalide.'}</p>`;
-                        return;
-                    }
-                    const users = Array.isArray(data.users) ? data.users : [];
-                    const subsMap = new Map((data.subscriptions || []).map(s => [s.userId || s.id, s]));
-                    const devsByUser = new Map();
-                    (data.devices || []).forEach(d => {
-                        if (String(d.deviceUid || '').startsWith('web_helper_')) return;
-                        const arr = devsByUser.get(d.userId) || [];
-                        arr.push(d);
-                        devsByUser.set(d.userId, arr);
-                    });
-
-                    if (users.length === 0) {
-                        container.innerHTML = '<p style="text-align:center; color:var(--text-muted); padding:24px;">Aucun compte Google enregistré pour le moment.</p>';
-                        return;
-                    }
-
-                    container.innerHTML = '';
-                    users.forEach(u => {
-                        const sub = subsMap.get(u.id) || { plan: 'free', status: 'active' };
-                        const devs = devsByUser.get(u.id) || [];
-                        const isPrem = sub.plan === 'premium' && (!sub.expiresAt || new Date(sub.expiresAt) > new Date());
-                        const expTxt = sub.expiresAt ? new Date(sub.expiresAt).toLocaleDateString('fr-FR') : 'Sans expiration';
-                        const isSusp = u.status !== 'active';
-
-                        const row = document.createElement('div');
-                        row.className = 'channel-row' + (isSusp ? ' is-disabled' : '');
-                        row.style.flexDirection = 'column';
-                        row.style.alignItems = 'stretch';
-                        row.innerHTML = `
-                            <div style="display:flex; justify-content:space-between; align-items:center; gap:12px; flex-wrap:wrap;">
-                                <div>
-                                    <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
-                                        <span class="ch-id">${u.id}</span>
-                                        <strong>${u.fullName || 'Utilisateur Google'}</strong>
-                                        <span style="font-size:0.7rem; background:${isPrem ? 'rgba(245,158,11,0.2)' : 'rgba(255,255,255,0.08)'}; color:${isPrem ? '#f59e0b' : '#cbd5e1'}; padding:2px 8px; border-radius:999px; font-weight:700;">
-                                            ${isPrem ? '★ PREMIUM' : '● GRATUIT'}
-                                        </span>
-                                        ${isSusp ? '<span style="font-size:0.7rem; background:rgba(230,57,70,0.2); color:#e63946; padding:2px 8px; border-radius:999px;">🚫 Suspendu</span>' : ''}
-                                    </div>
-                                    <div class="ch-group" style="display:flex; gap:12px; flex-wrap:wrap; margin-top:5px;">
-                                        <span>📧 ${u.email || ''}</span>
-                                        <span>📅 Expire : <strong>${expTxt}</strong></span>
-                                        <span>📺 Appareils : <strong>${devs.length}</strong> (${devs.map(d => d.deviceName).join(', ') || 'Aucun'})</span>
-                                    </div>
-                                </div>
-                                <div class="ch-actions" style="flex-wrap:wrap;">
-                                    <button class="btn-icon btn-icon-enable g-plus30">+30j</button>
-                                    <button class="btn-icon g-minus30" style="background:rgba(245,158,11,0.16); color:#f59e0b; border:1px solid rgba(245,158,11,0.35);">-30j</button>
-                                    <button class="btn-icon btn-icon-disable g-suspend">${isSusp ? '✅ Activer' : '🚫 Suspendre'}</button>
-                                </div>
-                            </div>
-                        `;
-
-                        async function sendAdminCmd(payload, msg) {
-                            const r = await fetch('/api/auth/admin', {
-                                method: 'POST',
-                                headers: { 'Content-Type': 'application/json', 'x-admin-secret': secret },
-                                body: JSON.stringify(payload),
-                            });
-                            if (r.ok) {
-                                showToast(msg);
-                                loadGoogleUsersAdmin();
-                            } else {
-                                const err = await r.json().catch(() => ({}));
-                                showToast('❌ ' + (err.message || 'Erreur API Admin'));
-                            }
-                        }
-
-                        row.querySelector('.g-plus30')?.addEventListener('click', () => {
-                            sendAdminCmd({ action: 'adjust_days', userId: u.id, days: 30 }, `✅ +30 jours ajoutés à ${u.email}`);
-                        });
-                        row.querySelector('.g-minus30')?.addEventListener('click', () => {
-                            if (!confirm(`Retirer 30 jours à ${u.email} ?`)) return;
-                            sendAdminCmd({ action: 'adjust_days', userId: u.id, days: -30 }, `✅ 30 jours retirés à ${u.email}`);
-                        });
-                        row.querySelector('.g-suspend')?.addEventListener('click', () => {
-                            sendAdminCmd({ action: 'set_status', userId: u.id, status: isSusp ? 'active' : 'suspended' }, isSusp ? '✅ Compte réactivé' : '🚫 Compte suspendu');
-                        });
-                        container.appendChild(row);
-                    });
-                } catch {
-                    if (container) container.innerHTML = '<p style="text-align:center; color:var(--red); padding:20px;">Erreur réseau lors du chargement des comptes Google.</p>';
-                }
-            }
-
-            document.getElementById('btn-load-google-users')?.addEventListener('click', loadGoogleUsersAdmin);
-            if (savedSecret) loadGoogleUsersAdmin();
+            if (latestAdminData) window.__syncRenewalsAndGoogle(latestAdminData);
         });
 
         function updatePaywallButtonUI() {
@@ -1948,9 +1886,10 @@
                 });
 
                 row.querySelector('[data-delid]')?.addEventListener('click', async () => {
-                    await window.BokkFirebase.deleteReport(idStr);
+                    await adminApiPost('delete_report', { channelId: idStr });
                     row.remove();
                     showToast('Signalement effacé');
+                    refreshAdminData();
                 });
 
                 container.appendChild(row);
@@ -2120,18 +2059,24 @@
             const chName = channelData?.name || `Chaîne #${idStr}`;
             if (disable) {
                 disabledIdsSet.add(idStr);
-                await window.BokkFirebase.disableChannel(idStr, channelData);
+                await adminApiPost('disable_channel', {
+                    channelId: idStr,
+                    name: chName,
+                    group: channelData?.group || '',
+                    url: channelData?.url || '',
+                });
                 logAdminAction('Masquer chaîne', idStr, chName, 'Chaîne masquée du catalogue');
                 showToast(`🚫 Chaîne #${idStr} masquée pour tous les utilisateurs !`);
             } else {
                 disabledIdsSet.delete(idStr);
-                await window.BokkFirebase.enableChannel(idStr);
+                await adminApiPost('enable_channel', { channelId: idStr });
                 logAdminAction('Réactiver chaîne', idStr, chName, 'Chaîne rétablie');
                 showToast(`✅ Chaîne #${idStr} réactivée !`);
             }
             updateStats();
             renderReports();
             renderDisabledChannels();
+            renderAllChannels();
         }
 
         // ── Bouton Tout Masquer les Signalements ──
@@ -2194,6 +2139,10 @@
                     let category = 'tous';
                     const lowGroup = rawGroup.toLowerCase();
                     const lowName = name.toLowerCase();
+                    if (/(\bxxx\b|\bporn|\bporno|\bfor adults|\badult\b|\b18\+|\berotic|\bbrazzers|\bdorcel|\bhustler|\bplayboy|\bsex story|\bhow to have sex|\bsexy\b)/i.test(lowGroup + ' ' + lowName)) {
+                        cur = null;
+                        continue;
+                    }
 
                     if (lowGroup.includes('sport') || lowName.includes('sport') || lowName.includes('bein') || lowName.includes('canal+ sport')) {
                         category = 'sport';
@@ -2262,168 +2211,51 @@
         // ══════════════════════════════════════════
         // MESSAGERIE ADMIN — Firestore admin_messages
         // ══════════════════════════════════════════
-        const FIRESTORE_BASE = 'https://firestore.googleapis.com/v1/projects/bokk-tv/databases/(default)/documents';
-        const FIRESTORE_MSG = `${FIRESTORE_BASE}/admin_messages`;
-        const FIRESTORE_LOGS = `${FIRESTORE_BASE}/admin_logs`;
-
-        // ══════════════════════════════════════════
-        // LOGS D'ACTIVITÉ ADMIN — Firestore admin_logs
-        // ══════════════════════════════════════════
-
         async function logAdminAction(action, targetId, targetName, note = '') {
             try {
-                const docId = `log_${Date.now()}_${Math.floor(Math.random() * 1000)}`;
-                const nowIso = new Date().toISOString();
-                const fields = {
-                    action: { stringValue: String(action || '') },
-                    targetId: { stringValue: String(targetId || '') },
-                    targetName: { stringValue: String(targetName || '') },
-                    adminNote: { stringValue: String(note || '') },
-                    createdAt: { timestampValue: nowIso }
-                };
-                await fetch(`${FIRESTORE_LOGS}/${docId}`, {
-                    method: 'PATCH',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ fields })
-                });
-            } catch (err) {
-                console.warn('[BOKK ADMIN] Erreur logAdminAction:', err);
-            }
+                await adminApiPost('log_add', { logAction: action, targetId, targetName, note });
+            } catch (err) {}
         }
 
         async function fetchAdminLogs() {
             try {
-                const res = await fetch(`${FIRESTORE_LOGS}?pageSize=50&_t=${Date.now()}`);
-                if (!res.ok) return [];
-                const data = await res.json();
-                if (!data.documents) return [];
-                return data.documents.map(doc => {
-                    const f = doc.fields || {};
-                    const parts = doc.name.split('/');
-                    return {
-                        id: parts[parts.length - 1],
-                        name: doc.name,
-                        action: f.action?.stringValue || '',
-                        targetId: f.targetId?.stringValue || '',
-                        targetName: f.targetName?.stringValue || '',
-                        adminNote: f.adminNote?.stringValue || '',
-                        createdAt: f.createdAt?.timestampValue || ''
-                    };
-                }).sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
-            } catch (e) {
-                console.warn('[BOKK ADMIN] Erreur fetchAdminLogs:', e);
+                const data = latestAdminData || await adminApiGet();
+                return Array.isArray(data.adminLogs) ? data.adminLogs : [];
+            } catch {
                 return [];
             }
-        }
-
-        async function renderAdminLogs() {
-            const container = document.getElementById('logs-list');
-            if (!container) return;
-            container.innerHTML = '<p style="text-align:center; color:var(--text-muted); padding:30px;">Chargement des logs...</p>';
-            const logs = await fetchAdminLogs();
-            if (!logs.length) {
-                container.innerHTML = '<p style="text-align:center; color:var(--text-muted); padding:30px;">Aucun log d\'activité enregistré.</p>';
-                return;
-            }
-            container.innerHTML = logs.map(l => {
-                const timeStr = l.createdAt ? new Date(l.createdAt).toLocaleString('fr-FR', {
-                    day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit'
-                }) : '—';
-                const targetStr = l.targetName ? `${l.targetName} (${l.targetId})` : (l.targetId || '—');
-                return `
-                    <div class="log-row">
-                        <span class="log-time">🕒 ${timeStr}</span>
-                        <span class="log-action">${l.action || 'Action'}</span>
-                        <span class="log-target">🎯 ${targetStr}</span>
-                        <span class="log-note">${l.adminNote || ''}</span>
-                    </div>
-                `;
-            }).join('');
         }
 
         async function clearAllLogs() {
             if (!confirm('Voulez-vous vraiment effacer tous les logs d\'activité ?')) return;
             try {
-                const res = await fetch(`${FIRESTORE_LOGS}?pageSize=100&_t=${Date.now()}`);
-                if (!res.ok) throw new Error('HTTP ' + res.status);
-                const data = await res.json();
-                if (data.documents && data.documents.length) {
-                    await Promise.all(data.documents.map(d => fetch(`https://firestore.googleapis.com/v1/${d.name}`, { method: 'DELETE' })));
+                const { ok } = await adminApiPost('logs_clear', {});
+                if (ok) {
+                    showToast('🗑 Tous les logs ont été effacés');
+                    await refreshAdminData();
+                    renderAdminLogs();
                 }
-                showToast('🗑 Tous les logs ont été effacés');
-                renderAdminLogs();
-            } catch (e) {
-                console.warn('[BOKK ADMIN] Erreur clearAllLogs:', e);
+            } catch {
                 showToast('Erreur lors de la suppression des logs');
             }
         }
 
-        function setupLogsHandlers() {
-            const btnRefresh = document.getElementById('btn-refresh-logs');
-            if (btnRefresh) btnRefresh.onclick = renderAdminLogs;
-
-            const btnClear = document.getElementById('btn-clear-logs');
-            if (btnClear) btnClear.onclick = clearAllLogs;
-        }
-
         async function fetchAdminMessages() {
-            const res = await fetch(`${FIRESTORE_MSG}?pageSize=50&_t=${Date.now()}`);
-            if (!res.ok) return [];
-            const data = await res.json();
-            if (!data.documents) return [];
-            return data.documents.map(doc => {
-                const f = doc.fields || {};
-                const parts = doc.name.split('/');
-                return {
-                    id: parts[parts.length - 1],
-                    name: doc.name,
-                    title: f.title?.stringValue || '',
-                    body: f.body?.stringValue || '',
-                    targetPhone: f.targetPhone?.stringValue || '',
-                    createdAt: f.createdAt?.timestampValue || '',
-                    expiresAt: f.expiresAt?.timestampValue || '',
-                };
-            }).sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
-        }
-
-        async function renderAdminMessages() {
-            const container = document.getElementById('messages-list');
-            if (!container) return;
-            container.innerHTML = '<p style="text-align:center;color:var(--text-muted);padding:20px;">Chargement...</p>';
-            const msgs = await fetchAdminMessages();
-            document.getElementById('badge-msg-count').textContent = msgs.length;
-            if (!msgs.length) {
-                container.innerHTML = '<p style="text-align:center;color:var(--text-muted);padding:30px;">Aucun message envoyé pour le moment.</p>';
-                return;
+            try {
+                const data = latestAdminData || await adminApiGet();
+                return Array.isArray(data.adminMessages) ? data.adminMessages : [];
+            } catch {
+                return [];
             }
-            container.innerHTML = msgs.map(m => {
-                const dateStr = m.createdAt ? new Date(m.createdAt).toLocaleString('fr-FR') : '—';
-                const expStr = m.expiresAt ? new Date(m.expiresAt).toLocaleString('fr-FR') : 'Permanent';
-                const target = m.targetPhone ? `📱 ${m.targetPhone}` : '📢 Tous les abonnés';
-                return `
-                <div style="display:flex;align-items:flex-start;gap:14px;padding:14px 0;border-bottom:1px solid rgba(255,255,255,0.06);">
-                    <div style="flex:1;min-width:0;">
-                        <div style="display:flex;align-items:center;gap:10px;margin-bottom:4px;flex-wrap:wrap;">
-                            <span style="font-weight:800;font-size:0.95rem;color:#fff;">${m.title || '(Sans titre)'}</span>
-                            <span style="font-size:0.72rem;background:rgba(168,85,247,0.15);color:#a855f7;border:1px solid rgba(168,85,247,0.3);padding:2px 8px;border-radius:8px;">${target}</span>
-                        </div>
-                        <p style="font-size:0.82rem;color:#9ba3b8;margin:4px 0;white-space:pre-wrap;">${m.body}</p>
-                        <div style="display:flex;gap:16px;font-size:0.72rem;color:var(--text-muted);margin-top:6px;">
-                            <span>📅 Envoyé le ${dateStr}</span>
-                            <span>⏰ Expire : ${expStr}</span>
-                        </div>
-                    </div>
-                    <button onclick="deleteAdminMessage('${m.id}')" style="flex-shrink:0;background:rgba(230,57,70,0.1);border:1px solid rgba(230,57,70,0.3);color:var(--red);padding:7px 14px;border-radius:8px;font-size:0.78rem;font-weight:700;cursor:pointer;">🗑 Supprimer</button>
-                </div>`;
-            }).join('');
         }
 
         async function deleteAdminMessage(docId) {
             if (!confirm('Supprimer ce message ? Il disparaîtra des popups des abonnés.')) return;
-            const res = await fetch(`${FIRESTORE_MSG}/${docId}`, { method: 'DELETE' });
-            if (res.ok) {
+            const { ok } = await adminApiPost('msg_delete', { docId });
+            if (ok) {
                 logAdminAction('Supprimer message', docId, 'Message broadcast/ciblé', 'Message supprimé');
                 showToast('✅ Message supprimé');
+                await refreshAdminData();
                 renderAdminMessages();
             } else {
                 showToast('❌ Erreur lors de la suppression');
@@ -2438,7 +2270,7 @@
             const btnRefresh = document.getElementById('btn-refresh-msgs');
             const statusEl = document.getElementById('msg-send-status');
 
-            if (btnRefresh) btnRefresh.onclick = renderAdminMessages;
+            if (btnRefresh) btnRefresh.onclick = async () => { await refreshAdminData(); renderAdminMessages(); };
 
             if (btnSend) {
                 btnSend.onclick = async () => {
@@ -2457,44 +2289,30 @@
                     statusEl.style.color = 'var(--gold)';
                     statusEl.textContent = '⏳ Envoi en cours...';
 
-                    const fields = {
-                        title: { stringValue: title },
-                        body: { stringValue: body },
-                        targetPhone: { stringValue: phone },
-                        createdAt: { timestampValue: new Date().toISOString() },
-                    };
-                    if (expiresVal) {
-                        fields.expiresAt = { timestampValue: new Date(expiresVal).toISOString() };
-                    }
-
-                    const docId = `msg_${Date.now()}`;
-                    const res = await fetch(`${FIRESTORE_MSG}/${docId}`, {
-                        method: 'PATCH',
-                        headers: { 'Content-Type': 'application/json' },
-                        body: JSON.stringify({ fields })
+                    const { ok, data: out } = await adminApiPost('msg_send', {
+                        title,
+                        body,
+                        targetPhone: phone,
+                        expiresAt: expiresVal ? new Date(expiresVal).toISOString() : ''
                     });
 
                     btnSend.disabled = false;
-                    if (res.ok) {
+                    if (ok) {
                         statusEl.style.color = 'var(--green)';
                         statusEl.textContent = phone
                             ? `✅ Message envoyé à ${phone}`
                             : '✅ Message broadcast envoyé à tous les abonnés';
-                        logAdminAction(
-                            'Envoyer message',
-                            phone || 'TOUS',
-                            title,
-                            body.length > 60 ? body.substring(0, 60) + '...' : body
-                        );
+                        logAdminAction('Envoyer message', phone || 'TOUS', title, body.length > 60 ? body.substring(0, 60) + '...' : body);
                         document.getElementById('msg-input-title').value = '';
                         document.getElementById('msg-input-body').value = '';
                         document.getElementById('msg-input-phone').value = '';
                         document.getElementById('msg-input-expires').value = '';
+                        await refreshAdminData();
                         renderAdminMessages();
                         showToast(phone ? `📩 Message envoyé à ${phone}` : '📢 Broadcast envoyé à tous');
                     } else {
                         statusEl.style.color = 'var(--red)';
-                        statusEl.textContent = '❌ Erreur Firestore. Vérifiez les règles de sécurité.';
+                        statusEl.textContent = '❌ ' + (out?.message || out?.error || 'Erreur serveur');
                     }
                     setTimeout(() => { statusEl.textContent = ''; }, 5000);
                 };
@@ -2689,7 +2507,35 @@
                     btnSave.textContent = '⏳ Sauvegarde en cours...';
                     btnSave.disabled = true;
 
-                    const res = await window.BokkFirebase.saveM3uPlaylist(name, url, parsedM3uChannelsBuffer);
+                    const playlistId = 'm3u_' + Date.now();
+                    let saveOk = true;
+                    let saveErr = '';
+                    const initRes = await adminApiPost('m3u_init', {
+                        playlistId,
+                        name,
+                        url,
+                        channelCount: parsedM3uChannelsBuffer.length,
+                    });
+                    if (!initRes.ok) {
+                        saveOk = false;
+                        saveErr = initRes.data?.message || initRes.data?.error || 'Erreur init';
+                    } else {
+                        const CHUNK_SIZE = 200;
+                        for (let i = 0; i < parsedM3uChannelsBuffer.length; i += CHUNK_SIZE) {
+                            const chunk = parsedM3uChannelsBuffer.slice(i, i + CHUNK_SIZE);
+                            const cRes = await adminApiPost('m3u_chunk', {
+                                playlistId,
+                                chunkIndex: Math.floor(i / CHUNK_SIZE),
+                                channels: chunk,
+                            });
+                            if (!cRes.ok) {
+                                saveOk = false;
+                                saveErr = cRes.data?.message || 'Erreur lot';
+                                break;
+                            }
+                        }
+                    }
+                    const res = saveOk ? { success: true, playlistId } : { success: false, error: saveErr };
 
                     btnSave.textContent = '💾 Sauvegarder & Diffuser cette Playlist';
                     btnSave.disabled = false;
@@ -2763,8 +2609,9 @@
                 btn.onclick = async () => {
                     const id = btn.dataset.id;
                     const currentlyEnabled = (btn.dataset.enabled === 'true');
-                    await window.BokkFirebase.toggleM3uPlaylist(id, !currentlyEnabled);
+                    await adminApiPost('m3u_toggle', { playlistId: id, enabled: !currentlyEnabled });
                     showToast(!currentlyEnabled ? '✅ Playlist activée sur le réseau' : '⏸ Playlist désactivée');
+                    refreshAdminData();
                 };
             });
 
@@ -2773,8 +2620,9 @@
                     const id = btn.dataset.id;
                     const name = btn.dataset.name;
                     if (confirm(`Voulez-vous vraiment supprimer définitivement la playlist "${name}" et toutes ses chaînes ?`)) {
-                        await window.BokkFirebase.deleteM3uPlaylist(id);
+                        await adminApiPost('m3u_delete', { playlistId: id });
                         showToast(`🗑 Playlist "${name}" supprimée`);
+                        refreshAdminData();
                     }
                 };
             });
@@ -2874,8 +2722,8 @@
             playerModal.style.display = 'none';
         };
 
-        if (sessionStorage.getItem('bokk_admin_auth') === 'true') {
-            initAdmin();
+        if (getAdminSecret()) {
+            adminApiGet().then(data => initAdmin(data)).catch(() => forceAdminRelogin(''));
         }
     })();
     </script>

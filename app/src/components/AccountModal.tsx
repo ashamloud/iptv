@@ -69,9 +69,20 @@ export function AccountModal({
   const [isPairingLoading, setIsPairingLoading] = useState(false);
   const [remainingSeconds, setRemainingSeconds] = useState<number>(300);
 
-  // État Renouvellement Wave semi-automatique (QR Code -> /renew)
+  // État Renouvellement Wave semi-automatique Option C (QR Code / Déclaration in-app)
   const [activeRenewal, setActiveRenewal] = useState<RenewalRequestResponse | null>(null);
   const [isRenewLoading, setIsRenewLoading] = useState(false);
+  const [waveClaimDraft, setWaveClaimDraft] = useState<null | {
+    planKey: '1m' | '3m' | '12m';
+    amount: number;
+    days: number;
+    url: string;
+    label: string;
+    submitted: boolean;
+  }>(null);
+  const [claimPayerPhone, setClaimPayerPhone] = useState('');
+  const [claimTxRef, setClaimTxRef] = useState('');
+  const [isClaimSubmitting, setIsClaimSubmitting] = useState(false);
 
   // Détection Smart TV & TV Box (Android TV ou grand écran paysage)
   const { width, height } = useWindowDimensions();
@@ -275,7 +286,7 @@ export function AccountModal({
   };
 
   const handleSelectWavePlan = (planKey: '1m' | '3m' | '12m', amount: number, days: number) => {
-    // Nouveau flux sécurisé QR Code /renew si compte Google Firebase actif
+    // Flux sécurisé QR Code /renew si compte Google Firebase actif
     if (authSession) {
       const d: 30 | 90 | 365 = days === 365 ? 365 : days === 90 ? 90 : 30;
       handleStartRenewalQr(d);
@@ -285,49 +296,57 @@ export function AccountModal({
     const subId =
       subscriber?.id ||
       (subscriber?.phone ? `BK-${subscriber.phone}` : (phone ? `BK-${phone.replace(/\D/g, '')}` : ''));
-    const subName = subscriber?.prenom || prenom || 'Abonné';
-    const payerPhone = subscriber?.phone || phone || '';
 
-    if (!subId || !payerPhone) {
-      Alert.alert('Numéro Requis', 'Veuillez saisir votre numéro de téléphone pour associer votre règlement à votre compte.');
+    if (!subId) {
+      Alert.alert('Compte requis', 'Veuillez vous connecter avec votre compte BOKK TV avant de déclarer un paiement.');
       return;
     }
-
-    // 1. Notification automatique à l'administrateur dans Firestore
-    FirebaseService.submitPaymentClaim({
-      subscriberId: subId,
-      subscriberName: subName,
-      payerPhone: payerPhone,
-      plan: planKey,
-      amount,
-      days,
-      autoCreated: true,
-    }).catch(() => {});
 
     const waveUrl = `https://pay.wave.com/m/M_sn_cop5B9UJYF8P/c/sn/?amount=${amount}`;
     const planLabel = `${days === 365 ? '12 mois' : days === 90 ? '3 mois' : '1 mois'} – ${amount.toLocaleString('fr-FR')} F`;
 
-    if (isTvDevice) {
-      setTvQrPlan({ url: waveUrl, label: planLabel });
+    setClaimPayerPhone(subscriber?.phone || phone || '');
+    setClaimTxRef('');
+    setWaveClaimDraft({
+      planKey,
+      amount,
+      days,
+      url: waveUrl,
+      label: planLabel,
+      submitted: false,
+    });
+  };
+
+  const handleSubmitWaveOptionC = async () => {
+    if (!waveClaimDraft || waveClaimDraft.submitted || isClaimSubmitting) return;
+    const subId = subscriber?.id || (subscriber?.phone ? `BK-${subscriber.phone}` : '');
+    const payer = claimPayerPhone.trim();
+    if (!subId || payer.replace(/\D/g, '').length < 7) {
+      Alert.alert('Numéro Wave requis', 'Indiquez le numéro Wave qui a effectué le paiement.');
+      return;
+    }
+
+    setIsClaimSubmitting(true);
+    const res = await FirebaseService.submitPaymentClaim({
+      subscriberId: subId,
+      subscriberName: subscriber?.prenom || prenom || 'Abonné',
+      payerPhone: payer,
+      plan: waveClaimDraft.planKey,
+      amount: waveClaimDraft.amount,
+      days: waveClaimDraft.days,
+      txId: claimTxRef.trim(),
+      autoCreated: false,
+    });
+    setIsClaimSubmitting(false);
+
+    if (res.success) {
+      setWaveClaimDraft((prev) => (prev ? { ...prev, submitted: true } : null));
       Alert.alert(
-        'Demande transmise à l\'administrateur !',
-        `Votre demande pour le compte ${subId} est enregistrée chez l'administrateur. Scannez le QR Code Wave affiché à l'écran pour finaliser le règlement.`
+        'Paiement déclaré !',
+        'Votre demande est enregistrée en attente de vérification par l’administrateur. Votre abonnement sera prolongé dès confirmation sur Wave.'
       );
     } else {
-      Alert.alert(
-        'Demande transmise à l\'administrateur !',
-        `Votre intention de renouvellement (${planLabel}) pour le compte ${subId} a été transmise.\nOuverture de l'application Wave...`,
-        [
-          {
-            text: 'Ouvrir Wave',
-            onPress: () => {
-              Linking.openURL(waveUrl).catch(() => {
-                Alert.alert('Erreur', "Impossible d'ouvrir le lien de paiement Wave.");
-              });
-            }
-          }
-        ]
-      );
+      Alert.alert('Erreur', res.error || 'Impossible d’enregistrer votre déclaration.');
     }
   };
 
@@ -549,7 +568,124 @@ export function AccountModal({
         </View>
       )}
 
-      {tvQrPlan && embedded ? (
+      {waveClaimDraft ? (
+        /* Vue Option C Wave in-app : QR Code immédiat sur TV + Numéro payeur (modifiable) */
+        <ScrollView
+          style={embedded ? styles.pageScroll : styles.modalScroll}
+          contentContainerStyle={[styles.pageBodyContent, { paddingBottom: isTvDevice ? 40 : 110 }]}
+          showsVerticalScrollIndicator={false}
+        >
+          <View
+            style={[
+              styles.tvQrModalCard,
+              {
+                backgroundColor: theme.surfaceCard,
+                borderColor: NUVIO_TOKENS.borderDefault,
+                alignSelf: 'center',
+                maxWidth: 480,
+                width: '100%',
+              },
+            ]}
+          >
+            <NuvioCardDepth radius={NUVIO_TOKENS.radius.dialog} />
+            <View style={styles.tvQrHeaderRow}>
+              <Ionicons name="wallet-outline" size={22} color={NUVIO_TOKENS.info} />
+              <Text style={styles.tvQrTitle}>Renouvellement Wave</Text>
+            </View>
+            <Text style={styles.tvQrPlan}>{waveClaimDraft.label}</Text>
+
+            {isTvDevice && (
+              <View style={styles.tvQrImageWrap}>
+                <Image
+                  source={{
+                    uri: `https://api.qrserver.com/v1/create-qr-code/?size=210x210&data=${encodeURIComponent(waveClaimDraft.url)}&bgcolor=ffffff&color=000000&margin=8`,
+                  }}
+                  style={[styles.tvQrImage, { width: 190, height: 190 }]}
+                />
+              </View>
+            )}
+
+            {waveClaimDraft.submitted ? (
+              <View style={[styles.ruleNotice, { marginTop: 14, width: '100%', backgroundColor: 'rgba(255,200,87,0.12)', borderColor: NUVIO_TOKENS.warning }]}>
+                <Ionicons name="hourglass-outline" size={18} color={NUVIO_TOKENS.warning} />
+                <Text style={[styles.ruleNoticeText, { color: NUVIO_TOKENS.textPrimary }]}>
+                  Paiement en attente de vérification par l’administrateur ({claimPayerPhone}).
+                </Text>
+              </View>
+            ) : (
+              <View style={{ width: '100%', gap: 10, marginTop: 12 }}>
+                <Pressable
+                  focusable={true}
+                  onPress={() => Linking.openURL(waveClaimDraft.url).catch(() => {})}
+                  style={[styles.planCard, { backgroundColor: NUVIO_TOKENS.info, borderColor: NUVIO_TOKENS.info, justifyContent: 'center', gap: 8 }]}
+                >
+                  <Ionicons name="open-outline" size={16} color="#111" />
+                  <Text style={{ color: '#111', fontWeight: '700', fontSize: 13.5 }}>
+                    {isTvDevice ? 'Scannez le QR ci-dessus sur Wave' : '1. Ouvrir Wave pour payer'}
+                  </Text>
+                </Pressable>
+
+                <Text style={styles.idLabel}>2. NUMÉRO WAVE AYANT PAYÉ (SI DIFFÉRENT DU COMPTE)</Text>
+                <TextInput
+                  value={claimPayerPhone}
+                  onChangeText={setClaimPayerPhone}
+                  placeholder="Ex: 77 123 45 67"
+                  placeholderTextColor={NUVIO_TOKENS.textMuted}
+                  keyboardType="phone-pad"
+                  style={{
+                    backgroundColor: theme.surface,
+                    borderWidth: 1,
+                    borderColor: NUVIO_TOKENS.borderDefault,
+                    borderRadius: 12,
+                    color: NUVIO_TOKENS.textPrimary,
+                    paddingHorizontal: 14,
+                    paddingVertical: 11,
+                    fontSize: 15,
+                  }}
+                />
+                <TextInput
+                  value={claimTxRef}
+                  onChangeText={setClaimTxRef}
+                  placeholder="Référence transaction Wave (facultatif)"
+                  placeholderTextColor={NUVIO_TOKENS.textMuted}
+                  style={{
+                    backgroundColor: theme.surface,
+                    borderWidth: 1,
+                    borderColor: NUVIO_TOKENS.borderDefault,
+                    borderRadius: 12,
+                    color: NUVIO_TOKENS.textPrimary,
+                    paddingHorizontal: 14,
+                    paddingVertical: 10,
+                    fontSize: 14,
+                  }}
+                />
+                <Pressable
+                  focusable={true}
+                  disabled={isClaimSubmitting}
+                  onPress={handleSubmitWaveOptionC}
+                  style={[styles.planCard, { backgroundColor: theme.accent, borderColor: theme.accent, justifyContent: 'center' }]}
+                >
+                  {isClaimSubmitting ? (
+                    <ActivityIndicator size="small" color={theme.onAccent} />
+                  ) : (
+                    <Text style={{ color: theme.onAccent, fontWeight: '700', fontSize: 14.5 }}>
+                      3. J’ai payé — Déclarer mon paiement
+                    </Text>
+                  )}
+                </Pressable>
+              </View>
+            )}
+
+            <Pressable
+              focusable={true}
+              onPress={() => setWaveClaimDraft(null)}
+              style={[styles.tvQrCloseBtn, { backgroundColor: theme.surface, borderColor: NUVIO_TOKENS.borderDefault, marginTop: 14 }]}
+            >
+              <Text style={styles.tvQrCloseBtnText}>← Retour aux abonnements</Text>
+            </Pressable>
+          </View>
+        </ScrollView>
+      ) : tvQrPlan && embedded ? (
         /* Vue dédiée QR Code de paiement sans aucune superposition */
         <ScrollView
           style={styles.pageScroll}

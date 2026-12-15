@@ -42,3 +42,4 @@ const withVideoProguard = (config) => {
 };
 
 module.exports = withVideoProguard;
+

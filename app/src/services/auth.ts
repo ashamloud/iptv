@@ -1,6 +1,6 @@
 // ═══════════════════════════════════════════════════════════════
 // BOKK TV — Service Authentification & Contrôle d'Accès Serveur
-// QR Code + Google Identity + Supabase (via API sécurisée Vercel)
+// QR Code + Google Identity + Firebase (via API sécurisée Vercel)
 // ═══════════════════════════════════════════════════════════════
 
 import AsyncStorage from '@react-native-async-storage/async-storage';

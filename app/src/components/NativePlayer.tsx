@@ -80,13 +80,15 @@ async function buildVideoSourceAsync(
 //    AVPlayer stabilise la lecture avant d'afficher l'image sans figer inutilement.
 // 4. prioritizeTimeOverSizeThreshold: true :
 //    Garantit les 30s de buffer indépendamment du débit vidéo.
-const OPTIMAL_BUFFER_CONFIG = {
-  preferredForwardBufferDuration: 30,
-  minBufferForPlayback: 3.5,
-  maxBufferBytes: 0,
-  waitsToMinimizeStalling: true,
-  prioritizeTimeOverSizeThreshold: true,
-};
+function getBufferConfig(isVod: boolean) {
+  return {
+    preferredForwardBufferDuration: isVod ? 45 : 30,
+    minBufferForPlayback: isVod ? 3.0 : 3.5,
+    maxBufferBytes: 0,
+    waitsToMinimizeStalling: true,
+    prioritizeTimeOverSizeThreshold: true,
+  };
+}
 
 type QualityPreset = 'eco' | 'hd' | 'max';
 
@@ -230,11 +232,15 @@ export function NativePlayer({
   const stallWatchdogRef = useRef<any>(null);
   const autoRetryCountRef = useRef<number>(0);
   const liveReconnectCountRef = useRef<number>(0);
+  const shortEofLoopCountRef = useRef<number>(0);
+  const playStartedAtRef = useRef<number>(0);
   const hasAutoSwitchedBackupRef = useRef<boolean>(false);
   const hasTriedBypassDnsRef = useRef<boolean>(false);
   const hasTriedForceHlsRef = useRef<boolean>(false);
   const hasStartedPlayingRef = useRef<boolean>(false);
   const lastErrorTimeRef = useRef<number>(0);
+  const qualityPresetRef = useRef<QualityPreset>(qualityPreset);
+  qualityPresetRef.current = qualityPreset;
   const isPlayingRef = useRef<boolean>(true);
   isPlayingRef.current = isPlaying;
   const sessionIdRef = useRef<string>('');
@@ -267,7 +273,7 @@ export function NativePlayer({
       try {
         p.loop = false;
         p.staysActiveInBackground = false;
-        p.bufferOptions = OPTIMAL_BUFFER_CONFIG;
+        p.bufferOptions = getBufferConfig(isVodItem);
         p.maxResolution = getResolutionCap(isVodItem ? 'max' : 'eco');
         if (initialSourceRef.current) {
           p.play();
@@ -285,8 +291,8 @@ export function NativePlayer({
       : targetChan;
     const nextSource = await buildVideoSourceAsync(effectiveChan, options);
     try {
-      player.bufferOptions = OPTIMAL_BUFFER_CONFIG;
-      player.maxResolution = getResolutionCap(qualityPreset);
+      player.bufferOptions = getBufferConfig(isVodItem);
+      player.maxResolution = getResolutionCap(qualityPresetRef.current);
     } catch { }
     try {
       if (typeof player.replaceAsync === 'function') {
@@ -295,10 +301,10 @@ export function NativePlayer({
         player.replace(nextSource);
       }
     } catch {
-      player.replace(nextSource);
+      try { player.replace(nextSource); } catch { }
     }
-    player.play();
-  }, [player, qualityPreset]);
+    try { player.play(); } catch { }
+  }, [player, isVodItem]);
 
   // Réinitialiser le timer d'auto-masquage des contrôles
   const resetControlsTimeout = useCallback(() => {
@@ -574,20 +580,29 @@ export function NativePlayer({
     if (now - lastErrorTimeRef.current < 2500) return;
     lastErrorTimeRef.current = now;
 
-    // EOF sur direct MPEG-TS : le serveur coupe proprement (Xtream envoie un segment de fin).
-    // → Reconnexion silencieuse DIRECTE (jamais via proxy pour éviter le cycle timeout 30s).
-    // Illimité pour les lives : un live ne "finit" jamais normalement, c'est toujours une coupure réseau.
+    // EOF sur direct MPEG-TS / HLS :
+    // Si la lecture a duré < 8s deux fois de suite, c'est une boucle de segment mort :
+    // ne pas boucler à l'infini sur la même image -> passer au flux de secours !
     if (reason === 'eof' && !isVodItem) {
-      liveReconnectCountRef.current += 1;
-      setIsBuffering(true);
-      setStatusMessage('Reconnexion directe...');
-      // Toujours en direct, jamais proxy sur EOF
-      await applySourceToPlayer(activeCandidate, {
-        useProxy: false,
-        bypassDns: hasTriedBypassDnsRef.current,
-        forceHls: hasTriedForceHlsRef.current,
-      });
-      return;
+      const playedMs = playStartedAtRef.current ? (now - playStartedAtRef.current) : 0;
+      if (playedMs < 8000) {
+        shortEofLoopCountRef.current += 1;
+      } else {
+        shortEofLoopCountRef.current = 0;
+      }
+
+      if (shortEofLoopCountRef.current < 2) {
+        liveReconnectCountRef.current += 1;
+        setIsBuffering(true);
+        setStatusMessage('Reconnexion directe...');
+        await applySourceToPlayer(activeCandidate, {
+          useProxy: false,
+          bypassDns: hasTriedBypassDnsRef.current,
+          forceHls: hasTriedForceHlsRef.current,
+        });
+        return;
+      }
+      // Chute volontaire vers Étape 1 (secours/miroir) si boucle courte répétée
     }
 
     // Étape 1 : Bascule sur flux de secours si plusieurs sources pour la chaîne
@@ -649,17 +664,16 @@ export function NativePlayer({
       if (stallWatchdogRef.current) clearTimeout(stallWatchdogRef.current);
       stallWatchdogRef.current = setTimeout(() => {
         if (!concurrencyError && !hasError && isPlayingRef.current) {
-          console.warn('[BOKK TV] Watchdog 10s déclenché (tampon bloqué), récupération automatique...');
+          console.warn('[BOKK TV] Watchdog 15s déclenché (tampon bloqué), récupération automatique...');
           recoverFromFailureOrStall('stall');
         }
-      }, 10500);
+      }, 15000);
     };
 
     const subStatus = player.addListener('statusChange', ({ status, error }) => {
       if (status === 'error' || error) {
         recoverFromFailureOrStall('error');
       } else if (status === 'idle') {
-        // Sur un flux direct MPEG-TS, une coupure TCP propre déclenche STATE_ENDED -> 'idle'
         if (!isVodItem && hasStartedPlayingRef.current && !hasError) {
           recoverFromFailureOrStall('eof');
         }
@@ -667,6 +681,7 @@ export function NativePlayer({
         clearBufferingTimers();
         autoRetryCountRef.current = 0;
         hasStartedPlayingRef.current = true;
+        if (!playStartedAtRef.current) playStartedAtRef.current = Date.now();
         setHasError(false);
         setIsBuffering(false);
         setStatusMessage('');
@@ -687,6 +702,7 @@ export function NativePlayer({
         autoRetryCountRef.current = 0;
         liveReconnectCountRef.current = 0;
         hasStartedPlayingRef.current = true;
+        playStartedAtRef.current = Date.now();
         setIsBuffering(false);
       }
     });
@@ -710,6 +726,8 @@ export function NativePlayer({
     let isCancelled = false;
     autoRetryCountRef.current = 0;
     liveReconnectCountRef.current = 0;
+    shortEofLoopCountRef.current = 0;
+    playStartedAtRef.current = 0;
     hasAutoSwitchedBackupRef.current = false;
     hasTriedBypassDnsRef.current = false;
     hasTriedForceHlsRef.current = false;

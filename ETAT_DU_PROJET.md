@@ -1,7 +1,7 @@
 # 📺 BOKK TV — JOURNAL DE BORD & ÉTAT D'AVANCEMENT DU PROJET
 
 > **Document de référence pour le développement et la reprise de session.**  
-> *Dernière mise à jour : 24 Novembre 2026 — Commits `f44f188`, `676ffba` & `979ef9f`*
+> *Dernière mise à jour : 15 Décembre 2026 — Audit & Finalisation Complète (Phases 1–5)*
 
 ---
 
@@ -11,7 +11,7 @@
 |---|---|
 | **Dépôt GitHub** | [github.com/ashamloud/iptv](https://github.com/ashamloud/iptv) (Branche principale : `main`) |
 | **Site Web PWA** | [bokktv.vercel.app](https://bokktv.vercel.app) *(Déploiement automatique Vercel à chaque push `main`)* |
-| **Panneau Admin Web** | [bokktv.vercel.app/adminee](https://bokktv.vercel.app/adminee) *(Code PIN : 1234)* |
+| **Panneau Admin Web** | [bokktv.vercel.app/adminee](https://bokktv.vercel.app/adminee) *(Authentification serveur `ADMIN_API_SECRET` — aucun PIN client)* |
 | **App Mobile & TV** | React Native (Expo SDK 58 natif), moteur `expo-video` (ExoPlayer Android) |
 | **EAS Build (APK)** | Projet EAS `loudstreamtv`, compte `ashamloud`, package `com.ashamloud.bokktv` |
 | **Base de Données** | Google Cloud Firestore (REST API sans SDK lourd) — Projet ID : `bokk-tv` |
@@ -290,9 +290,40 @@
 
 ---
 
-## 📋 5. Ce qu'il Reste à Faire (Roadmap Future)
+### H. Audit & Finalisation Globale BOKK TV (Phases 1 à 5 — 15 Décembre 2026) ✅
 
-1. **Validation & Test APK TV** : Tester la navigation CH+/CH- et le basculement secours sur la télévision physique.
-2. **Guide des Programmes (EPG) dans le dock du lecteur** : Afficher la barre de progression et le titre de l'émission en cours.
-3. **Multi-profils famille** : Permettre à un compte de créer des profils (Adulte, Enfants) sans changer de numéro.
-4. **Contrôle Parental** : Code PIN pour certaines catégories sensibles.
+#### Problèmes détectés & corrections appliquées :
+1. **Sécurité Backend, Admin & Firestore (`site/api/auth.js`, `site/adminee/index.html`, `firestore.rules`, `site/firebase-service.js`, `app/src/services/firebase.ts`)** :
+   - Suppression complète du PIN codé en dur (`VALID_PINS = ['2010']`) et du contournement `bokk_admin_auth` dans `site/adminee/index.html`. L'accès `/adminee` vérifie `ADMIN_API_SECRET` côté serveur (`/api/auth/admin`, fail-closed `503 ADMIN_NOT_CONFIGURED` si absent, rate-limit après échecs).
+   - Verrouillage strict de `firestore.rules` : `subscribers`, `payment_claims`, `admin_messages`, `admin_logs`, `users`, `devices`, `sessions`, `payments`, `renewal_requests`, `subscriptions` passent en `allow read, write: if false;`. Les lectures catalogue (`disabled_channels`, `reported_channels`, `m3u_playlists`, `app_config`) restent en lecture seule (`allow write: if false;`).
+   - Toutes les écritures clients et admin (`subscriber/*`, `payments/legacy-claim`, `channels/report`, `messages`, actions admin) passent désormais par `/api/auth/...`. Les messages admin (`GET /api/auth/messages`) sont filtrés côté serveur pour ne renvoyer que les messages globaux ou ciblés vers l'utilisateur appelant.
+   - Suppression de `site/channels.js.bak` et nettoyage de la mention Supabase obsolète dans `app/src/services/auth.ts`.
+   - Clé service account Firebase `dd9b2fa3...` vérifiée absente de l'historique Git (`git log --all -S "dd9b2fa3"` vide) — rotation à confirmer côté console Firebase/Vercel par le propriétaire.
+2. **Stabilisation Streaming Web & Natif (`site/app.js`, `site/tv/tv-app.js`, `app/src/components/NativePlayer.tsx`)** :
+   - Web MPEG-TS (`site/app.js` & `site/tv/tv-app.js`) : `autoCleanupSourceBuffer: true` activé (évite la saturation MSE), gestion propre de `LOADING_COMPLETE` (reconnexion silencieuse si lecture > 5s après coupure proxy Vercel 30s, sinon bascule secours), détection native des flux `.mp4`/`.mkv`/`vod_`, watchdog relevé à 14s et profil Hls.js calibré réseaux faibles (`abrEwmaDefaultEstimate: 800000`, `maxBufferLength: 30`, `liveSyncDurationCount: 4`).
+   - Natif Android (`NativePlayer.tsx`) : configuration tampon différenciée Live (30s / 3.5s) vs VOD (45s / 3.0s), garde anti-boucle EOF court (< 8s répété 2 fois -> bascule secours au lieu de rejouer indéfiniment la même séquence), watchdog à 15s, stabilisation closure `qualityPresetRef`.
+3. **Catalogue VOD, Synchro Chaînes Masquées & Messages (`build_vod_catalogue.py`, `app/src/data/vod.ts`, `app/src/components/VodSection.tsx`, `app/src/app/index.tsx`, `site/sw.js`)** :
+   - `build_vod_catalogue.py` : exclusion stricte par regex des titres/groupes adultes (`VOD_ADULT_HITS: 0`), suppression des notes factices par hachage et des synopsis génériques inventés, génération de `app/src/data/vodData.json` (3 600 titres) et `site/vodData.json` depuis les M3U sources.
+   - `app/src/app/index.tsx` : correction du cache des chaînes masquées (`freshDisabled !== null` met à jour même si 0 chaîne masquée), persistance des messages admin fermés dans `AsyncStorage` (`bokk_seen_admin_msgs_v1`), et ajout d'un popup messages admin persisté dans `site/app.js`.
+   - `site/sw.js` (`v26` / `sw.js?v=17`) + query strings `?v=10010` sur `site/index.html` : Network-First étendu à `firebase-service.js`, `tv/tv-app.js`, `/activate`, `/renew`.
+4. **Refonte Navigation, Accueil / Direct TV / Films & Séries & Paiements Wave Option C** :
+   - Nouveau composant `app/src/components/HomeDashboard.tsx` (portail `Accueil` Nuvio avec accès rapides, matchs masquables mémorisés dans `AsyncStorage`, reprise lecture, aperçu Direct & VOD).
+   - Ordre Mobile mis à jour dans `app/src/app/index.tsx` : `1. Accueil, 2. Direct TV, 3. Films & Séries, 4. Favoris, 5. Mon ID`. Sidebar TV (`TvSidebar.tsx`) : `Accueil, Direct TV, Sports, Films & Séries, Favoris, Recherche, Mon Compte`.
+   - Site Web (`site/index.html`, `site/style.css`, `site/app.js`) : vraie vue VOD `#page-vod` alimentée par `/vodData.json`, barre mobile Nuvio Liquid Glass à 5 onglets, palette dark cinema unifiée.
+   - Paiements Wave Option C (`AccountModal.tsx` & `site/app.js`) : suppression de la double création automatique avant saisie du numéro payeur ; formulaire intégré dans l'app avec montant, QR Code immédiat sur TV, champ numéro Wave payeur modifiable et statut `Paiement en attente de vérification` ; validation idempotente côté serveur.
+
+#### Tests effectués (résultats réels) :
+- `node --check` sur `site/api/auth.js`, `proxy.js`, `app.js`, `firebase-service.js`, `tv/tv-app.js`, `sw.js` : **exit 0**.
+- `npx tsc --noEmit` (`app/`) : **exit 0** (0 erreur TypeScript).
+- Vérification Python anti-contenu adulte (`vodData.json`, `channelsData.json`) : **0 correspondance adulte**.
+- `npx expo-doctor` : **19/20** checks passés (seul écart mineur de versions patch SDK 58 signalé).
+- Tests unitaires Node sur `/api/auth/admin` (sans env -> `503 ADMIN_NOT_CONFIGURED`, mauvais code `2010` -> `403 FORBIDDEN`).
+- Tests matériels TV physique Android TV / flux Live longue durée en conditions réelles 1.5 Mbps : **non exécutables dans l'environnement local (à tester sur appareil réel avec le prochain APK EAS)**.
+
+---
+
+## 📋 5. Ce qu'il Reste à Faire (Roadmap & Points de Vigilance)
+
+1. **Rotation clé Firebase & variable Vercel** : Révoquer la clé `dd9b2fa3...` dans Firebase Console et vérifier que `FIREBASE_SERVICE_ACCOUNT_JSON` + `ADMIN_API_SECRET` sont bien configurés en production Vercel.
+2. **Déploiement des règles Firestore** : Publier `firestore.rules` sur le projet `bokk-tv` (`firebase deploy --only firestore:rules`).
+3. **Validation APK physique & Web production** : Tester la lecture `.ts`/`.m3u8` longue durée sur Android TV / téléphone avec télécommande après build EAS et déployement Vercel.

@@ -8,6 +8,7 @@ import { StorageService } from './storage';
 
 const PROJECT_ID = 'bokk-tv';
 const FIRESTORE_BASE = `https://firestore.googleapis.com/v1/projects/${PROJECT_ID}/databases/(default)/documents`;
+const API_BASE = 'https://bokktv.vercel.app/api/auth';
 
 export interface Subscriber {
   id: string; // Identifiant clair basé sur le numéro (ex: "BK-771234567")
@@ -98,46 +99,23 @@ export interface AdminMessage {
 }
 
 export const FirebaseService = {
-  // ── 0. Messages Admin → Utilisateurs (popup in-app) ──
-  async getAdminMessages(subscriberPhone: string = ''): Promise<AdminMessage[]> {
+  // ── 0. Messages Admin → Utilisateurs (filtrés côté serveur par utilisateur/global) ──
+  async getAdminMessages(subscriberPhone: string = '', authToken: string = '', subId: string = ''): Promise<AdminMessage[]> {
     try {
-      const url = `${FIRESTORE_BASE}/admin_messages?pageSize=50&_t=${Date.now()}`;
-      const res = await fetch(url, {
-        headers: { 'Cache-Control': 'no-cache, no-store, must-revalidate', 'Pragma': 'no-cache' }
-      });
+      const headers: Record<string, string> = { 'Cache-Control': 'no-cache, no-store' };
+      if (authToken) headers.Authorization = `Bearer ${authToken}`;
+      const url = `${API_BASE}/messages?phone=${encodeURIComponent(subscriberPhone)}&subId=${encodeURIComponent(subId)}&_t=${Date.now()}`;
+      const res = await fetch(url, { headers });
       if (!res.ok) return [];
       const data = await res.json();
-      if (!data.documents) return [];
-
-      const now = new Date();
-      return data.documents
-        .map((doc: any) => {
-          const f = doc.fields || {};
-          const parts = doc.name.split('/');
-          const docId = parts[parts.length - 1];
-          return {
-            id: docId,
-            title: f.title?.stringValue || 'Message BOKK TV',
-            body: f.body?.stringValue || '',
-            targetPhone: f.targetPhone?.stringValue || '',
-            createdAt: f.createdAt?.timestampValue || '',
-            expiresAt: f.expiresAt?.timestampValue || '',
-          } as AdminMessage;
-        })
-        .filter((msg: AdminMessage) => {
-          // Filtrer les messages expirés
-          if (msg.expiresAt && new Date(msg.expiresAt) < now) return false;
-          // Filtrer : broadcast (targetPhone vide) OU ciblé vers cet abonné
-          if (msg.targetPhone && msg.targetPhone !== subscriberPhone) return false;
-          return msg.body.trim().length > 0;
-        });
+      return Array.isArray(data.messages) ? (data.messages as AdminMessage[]) : [];
     } catch {
       return [];
     }
   },
 
-  // ── 1. Chaînes désactivées ET chaînes signalées (avec pagination et anti-cache) ──
-  async getDisabledChannels(): Promise<DisabledChannelsData> {
+  // ── 1. Chaînes désactivées ET chaînes signalées (retourne null si erreur réseau pour distinguer d'un catalogue 0) ──
+  async getDisabledChannels(): Promise<DisabledChannelsData | null> {
     try {
       const allIds: string[] = [];
       const allNames: string[] = [];
@@ -209,29 +187,23 @@ export const FirebaseService = {
         names: Array.from(new Set(allNames))
       };
     } catch {
-      return { ids: [], names: [] };
+      return null;
     }
   },
 
-  // ── 2. Signalement d'une chaîne HS ──
+  // ── 2. Signalement d'une chaîne HS (via backend sécurisé rate-limité) ──
   async reportChannel(channel: Channel): Promise<boolean> {
     try {
-      const channelId = String(channel.id);
-      const url = `${FIRESTORE_BASE}/reported_channels/${channelId}`;
-      const payload = {
-        fields: {
-          id: { stringValue: channelId },
-          name: { stringValue: channel.name },
-          url: { stringValue: channel.url || '' },
-          reportCount: { integerValue: '1' },
-          status: { stringValue: 'reported' },
-          lastReportedAt: { timestampValue: new Date().toISOString() }
-        }
-      };
-      const res = await fetch(url, {
-        method: 'PATCH',
+      const res = await fetch(`${API_BASE}/channels/report`, {
+        method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(payload)
+        body: JSON.stringify({
+          channelId: String(channel.id),
+          name: channel.name,
+          group: channel.group || channel.category || 'Direct',
+          url: channel.url || '',
+          errorDetails: 'erreur_lecture'
+        })
       });
       return res.ok;
     } catch {
@@ -239,76 +211,25 @@ export const FirebaseService = {
     }
   },
 
-  // ── 3. Authentification par Numéro de Téléphone Unique (1 Compte = 1 Numéro) ──
+  // ── 3. Authentification par Numéro de Téléphone Unique (via API serveur) ──
   async loginOrRegisterWithPhone(rawPhone: string, prenom: string = ''): Promise<{ subscriber: Subscriber | null; isExisting?: boolean; error?: string }> {
     const val = validatePhone(rawPhone);
     if (!val.valid || !val.national || !val.id) {
       return { subscriber: null, error: val.error || 'Numéro invalide' };
     }
 
-    const standardId = val.id; // Ex: "BK-771234567"
-    const nationalPhone = val.national; // Ex: "771234567"
-    const candidateIds = [standardId, nationalPhone, `221${nationalPhone}`];
-
     try {
-      // A. Vérifier si le compte existe déjà sous l'un des formats d'identifiant
-      for (const candId of candidateIds) {
-        const url = `${FIRESTORE_BASE}/subscribers/${candId}`;
-        const checkRes = await fetch(url);
-        if (checkRes.ok) {
-          const doc = await checkRes.json();
-          if (doc.fields) {
-            const f = doc.fields;
-            const subObj: Subscriber = {
-              id: candId,
-              phone: f.phone?.stringValue || nationalPhone,
-              prenom: f.prenom?.stringValue || prenom.trim() || 'Abonné',
-              status: (f.status?.stringValue as any) || 'active',
-              createdAt: f.createdAt?.timestampValue || new Date().toISOString(),
-              expiresAt: f.expiresAt?.timestampValue || new Date(Date.now() + 30 * 86400000).toISOString(),
-              activeSessionId: f.activeSessionId?.stringValue,
-              activeDeviceName: f.activeDeviceName?.stringValue
-            };
-            await StorageService.setSubscriber(subObj);
-            return { subscriber: subObj, isExisting: true };
-          }
-        }
-      }
-
-      // B. Si nouveau numéro : Création avec 30 jours offerts et ID = BK-<phone>
-      const cleanPrenom = prenom.trim() || 'Abonné BOKK';
-      const now = new Date();
-      const expiresAt = new Date(now.getTime() + 30 * 24 * 60 * 60 * 1000);
-
-      const subObj: Subscriber = {
-        id: standardId,
-        phone: nationalPhone,
-        prenom: cleanPrenom,
-        status: 'active',
-        createdAt: now.toISOString(),
-        expiresAt: expiresAt.toISOString()
-      };
-
-      const payload = {
-        fields: {
-          id: { stringValue: standardId },
-          phone: { stringValue: nationalPhone },
-          prenom: { stringValue: cleanPrenom },
-          status: { stringValue: 'active' },
-          createdAt: { timestampValue: now.toISOString() },
-          expiresAt: { timestampValue: expiresAt.toISOString() }
-        }
-      };
-
-      const createUrl = `${FIRESTORE_BASE}/subscribers/${standardId}`;
-      await fetch(createUrl, {
-        method: 'PATCH',
+      const res = await fetch(`${API_BASE}/subscriber/register`, {
+        method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(payload)
+        body: JSON.stringify({ phone: rawPhone, prenom })
       });
-
-      await StorageService.setSubscriber(subObj);
-      return { subscriber: subObj, isExisting: false };
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.subscriber) {
+        return { subscriber: null, error: data.message || data.error || 'Erreur serveur' };
+      }
+      await StorageService.setSubscriber(data.subscriber);
+      return { subscriber: data.subscriber, isExisting: !!data.isExisting };
     } catch (e: any) {
       return { subscriber: null, error: e?.message || 'Erreur réseau' };
     }
@@ -318,49 +239,17 @@ export const FirebaseService = {
   async loginSubscriber(idOrPhone: string): Promise<Subscriber | null> {
     const raw = (idOrPhone || '').trim();
     if (!raw) return null;
-
-    const val = validatePhone(raw);
-    const candidateIds: string[] = [];
-
-    if (val.valid && val.id && val.national) {
-      candidateIds.push(val.id);
-      candidateIds.push(val.national);
-      candidateIds.push(`221${val.national}`);
-    } else {
-      const clean = raw.toUpperCase();
-      candidateIds.push(clean);
-      const digits = raw.replace(/\D/g, '');
-      if (digits.length >= 6) {
-        candidateIds.push(`BK-${digits}`);
-        candidateIds.push(digits);
-      }
-    }
-
     try {
-      for (const candId of candidateIds) {
-        const url = `${FIRESTORE_BASE}/subscribers/${candId}`;
-        const res = await fetch(url);
-        if (res.ok) {
-          const doc = await res.json();
-          if (doc.fields) {
-            const f = doc.fields;
-            const subObj: Subscriber = {
-              id: candId,
-              phone: f.phone?.stringValue || val.national || candId,
-              prenom: f.prenom?.stringValue || 'Abonné',
-              status: (f.status?.stringValue as any) || 'active',
-              createdAt: f.createdAt?.timestampValue || new Date().toISOString(),
-              expiresAt: f.expiresAt?.timestampValue || new Date(Date.now() + 30 * 86400000).toISOString(),
-              activeSessionId: f.activeSessionId?.stringValue,
-              activeDeviceName: f.activeDeviceName?.stringValue
-            };
-
-            await StorageService.setSubscriber(subObj);
-            return subObj;
-          }
-        }
-      }
-      return null;
+      const res = await fetch(`${API_BASE}/subscriber/login`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ idOrPhone: raw })
+      });
+      if (!res.ok) return null;
+      const data = await res.json();
+      if (!data.subscriber) return null;
+      await StorageService.setSubscriber(data.subscriber);
+      return data.subscriber;
     } catch {
       return null;
     }
@@ -368,40 +257,25 @@ export const FirebaseService = {
 
   async checkSubscriberStatus(id: string): Promise<{ status: string; expiresAt?: string } | null> {
     try {
-      const url = `${FIRESTORE_BASE}/subscribers/${id}`;
-      const res = await fetch(url);
+      const res = await fetch(`${API_BASE}/subscriber/status?id=${encodeURIComponent(id)}&_t=${Date.now()}`, {
+        headers: { 'Cache-Control': 'no-cache' }
+      });
       if (!res.ok) return null;
       const doc = await res.json();
-      if (!doc.fields) return null;
-
-      return {
-        status: doc.fields.status?.stringValue || 'active',
-        expiresAt: doc.fields.expiresAt?.timestampValue
-      };
+      return { status: doc.status || 'active', expiresAt: doc.expiresAt };
     } catch {
       return null;
     }
   },
 
-  // ── 4. Solution 3 : Gestion de la Session Unique (1 Écran Simultané) ──
-  
-  // A. Prendre possession de la session de diffusion sur cet appareil
+  // ── 4. Session Unique (1 Écran Simultané via API serveur) ──
   async claimActiveSession(subId: string, sessionId: string, deviceName: string): Promise<boolean> {
     if (!subId || !sessionId) return false;
     try {
-      const url = `${FIRESTORE_BASE}/subscribers/${subId}?updateMask.fieldPaths=activeSessionId&updateMask.fieldPaths=activeDeviceName&updateMask.fieldPaths=lastActiveAt`;
-      const payload = {
-        fields: {
-          activeSessionId: { stringValue: sessionId },
-          activeDeviceName: { stringValue: deviceName },
-          lastActiveAt: { timestampValue: new Date().toISOString() }
-        }
-      };
-
-      const res = await fetch(url, {
-        method: 'PATCH',
+      const res = await fetch(`${API_BASE}/subscriber/session`, {
+        method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(payload)
+        body: JSON.stringify({ action: 'claim', subId, sessionId, deviceName })
       });
       return res.ok;
     } catch {
@@ -409,60 +283,29 @@ export const FirebaseService = {
     }
   },
 
-  // B. Vérifier en continu si un autre appareil a pris le flux
   async verifyActiveSession(subId: string, mySessionId: string): Promise<{ isValid: boolean; otherDevice?: string; isSuspended?: boolean }> {
     if (!subId || !mySessionId) return { isValid: true };
     try {
-      const url = `${FIRESTORE_BASE}/subscribers/${subId}`;
-      const res = await fetch(url);
+      const res = await fetch(`${API_BASE}/subscriber/session`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'verify', subId, sessionId: mySessionId })
+      });
       if (!res.ok) return { isValid: true };
-      const doc = await res.json();
-      if (!doc.fields) return { isValid: true };
-
-      const f = doc.fields;
-
-      // Compte suspendu par l'administrateur
-      if (f.status?.stringValue === 'suspended') {
-        return { isValid: false, isSuspended: true };
-      }
-
-      const remoteSession = f.activeSessionId?.stringValue;
-      const remoteDevice = f.activeDeviceName?.stringValue || 'Un autre écran';
-
-      // Si un autre écran a pris la main avec un sessionId différent
-      if (remoteSession && remoteSession !== mySessionId) {
-        return {
-          isValid: false,
-          otherDevice: remoteDevice
-        };
-      }
-
-      return { isValid: true };
+      return await res.json();
     } catch {
       return { isValid: true };
     }
   },
 
-  // C. Libérer la session quand l'utilisateur quitte la vidéo
   async releaseActiveSession(subId: string, mySessionId: string): Promise<void> {
     if (!subId || !mySessionId) return;
     try {
-      const checkRes = await fetch(`${FIRESTORE_BASE}/subscribers/${subId}`);
-      if (!checkRes.ok) return;
-      const doc = await checkRes.json();
-      if (doc.fields?.activeSessionId?.stringValue === mySessionId) {
-        const url = `${FIRESTORE_BASE}/subscribers/${subId}?updateMask.fieldPaths=activeSessionId`;
-        const payload = {
-          fields: {
-            activeSessionId: { stringValue: '' }
-          }
-        };
-        await fetch(url, {
-          method: 'PATCH',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(payload)
-        });
-      }
+      await fetch(`${API_BASE}/subscriber/session`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'release', subId, sessionId: mySessionId })
+      });
     } catch {}
   },
 
@@ -545,7 +388,7 @@ export const FirebaseService = {
     }
   },
 
-  // ── 6. Déclarations de Paiements Wave (Option C - Notification Automatique & Validation 1-Clic) ──
+  // ── 6. Déclarations de Paiements Wave (Option C via API serveur sécurisée) ──
   async submitPaymentClaim(claim: {
     subscriberId: string;
     subscriberName?: string;
@@ -563,31 +406,21 @@ export const FirebaseService = {
         return { success: false, error: 'Numéro de compte et numéro Wave requis' };
       }
 
-      const cleanClaimId = `${subId.replace(/[^a-zA-Z0-9]/g, '_')}_${Date.now()}`;
-      const url = `${FIRESTORE_BASE}/payment_claims/${cleanClaimId}`;
-      const payload = {
-        fields: {
-          claimId: { stringValue: cleanClaimId },
-          subscriberId: { stringValue: subId },
-          subscriberName: { stringValue: claim.subscriberName || '' },
-          payerPhone: { stringValue: payer },
-          plan: { stringValue: claim.plan },
-          amount: { integerValue: String(claim.amount) },
-          days: { integerValue: String(claim.days) },
-          txId: { stringValue: claim.txId || '' },
-          autoCreated: { booleanValue: claim.autoCreated !== false },
-          status: { stringValue: 'pending' },
-          createdAt: { timestampValue: new Date().toISOString() }
-        }
-      };
-
-      const res = await fetch(url, {
-        method: 'PATCH',
+      const res = await fetch(`${API_BASE}/payments/legacy-claim`, {
+        method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(payload)
+        body: JSON.stringify({
+          subscriberId: subId,
+          subscriberName: claim.subscriberName || '',
+          payerPhone: payer,
+          plan: claim.plan,
+          txId: claim.txId || ''
+        })
       });
-
-      return { success: res.ok };
+      const data = await res.json().catch(() => ({}));
+      return res.ok && data.success
+        ? { success: true }
+        : { success: false, error: data.error || data.message || 'Erreur serveur' };
     } catch (e: any) {
       return { success: false, error: e?.message || 'Erreur réseau' };
     }

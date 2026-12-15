@@ -16,6 +16,14 @@ def clean_vod_title(raw_name):
     title = title.replace('"', '').strip()
     return title
 
+ADULT_REGEX = re.compile(
+    r'(\bxxx\b|\bporn\b|\bporno\b|antiporno|\berotic|\bfor adults\b|\badult\b|\b18\+|\bbrazzers\b|\bdorcel\b|\bhustler\b|\bplayboy\b|\bsex\b|\bsexy\b|\badulthood\b|\bmaxxxine\b)',
+    re.I
+)
+
+def is_adult_entry(text):
+    return bool(ADULT_REGEX.search(str(text or '')))
+
 def build_vod():
     print("=== EXTRACTION DU CATALOGUE VOD FILMS & SERIES ===")
     
@@ -86,11 +94,11 @@ def build_vod():
                 group_match = re.search(r'group-title="([^"]+)"', curr_inf, re.I)
                 group = group_match.group(1).strip() if group_match else ''
                 
-                # Exclusion adultes
-                if any(x in group.upper() for x in ['FOR ADULTS', 'XXX', '18+']):
+                # Exclusion stricte des contenus adultes (groupe OU titre)
+                if is_adult_entry(group) or is_adult_entry(curr_inf):
                     curr_inf = None
                     continue
-                    
+
                 target_info = target_groups.get(group)
                 if target_info:
                     cat_label, cat_key, content_type = target_info
@@ -98,29 +106,28 @@ def build_vod():
                         parts = curr_inf.split(',', 1)
                         raw_name = parts[1].strip() if len(parts) > 1 else ''
                         clean_name = clean_vod_title(raw_name)
-                        
+
+                        if is_adult_entry(clean_name) or is_adult_entry(raw_name):
+                            curr_inf = None
+                            continue
+
                         logo_match = re.search(r'tvg-logo="([^"]+)"', curr_inf, re.I)
                         logo = logo_match.group(1).strip() if logo_match else ''
-                        
-                        # Ne garder que les éléments avec une vraie affiche TMDB
-                        if logo and 'image.tmdb.org' in logo and clean_name and len(clean_name) > 2:
+
+                        # Ne garder que les éléments avec une vraie affiche TMDB et une URL HTTP valide
+                        if url.startswith('http') and logo and 'image.tmdb.org' in logo and clean_name and len(clean_name) > 2:
                             clean_key = clean_name.lower().strip()
                             if clean_key not in seen_titles:
                                 seen_titles.add(clean_key)
                                 cat_counts[cat_key] += 1
-                                
-                                # Extraire l'annee si presente
+
+                                # Extraire l'annee uniquement si réellement présente dans le titre
                                 year_match = re.search(r'\b(20[0-2][0-9]|19[8-9][0-9])\b', raw_name)
-                                year = year_match.group(1) if year_match else '2024'
-                                
-                                # Extraire ou generer note
-                                rating = round(7.0 + (hash(clean_key) % 25) / 10, 1)
-                                if rating > 9.4:
-                                    rating = 9.4
-                                    
+                                year = year_match.group(1) if year_match else ''
+
                                 # Backdrop HD TMDB (remplacer w500 par w1280 ou garder)
                                 backdrop = logo.replace('/w500/', '/w1280/').replace('/w600_and_h900_bestv2/', '/w1280/')
-                                
+
                                 vod_list.append({
                                     'id': f"vod_{current_id}",
                                     'title': clean_name,
@@ -131,11 +138,9 @@ def build_vod():
                                     'poster': logo,
                                     'backdrop': backdrop,
                                     'year': year,
-                                    'rating': rating,
                                     'quality': '4K' if '4K' in group or '4K' in raw_name else 'HD',
                                     'url': url,
-                                    'group': group,
-                                    'synopsis': f"{clean_name} ({year}) disponible en streaming haute définition sur BOKK TV."
+                                    'group': group
                                 })
                                 current_id += 1
                 curr_inf = None
@@ -159,18 +164,20 @@ def build_vod():
                     parts = curr_inf.split(',', 1)
                     raw_name = parts[1].strip() if len(parts) > 1 else ''
                     clean_name = clean_vod_title(raw_name)
+                    if is_adult_entry(curr_inf) or is_adult_entry(clean_name):
+                        curr_inf = None
+                        continue
                     logo_match = re.search(r'tvg-logo="([^"]+)"', curr_inf, re.I)
                     logo = logo_match.group(1).strip() if logo_match else ''
-                    
-                    if logo and 'image.tmdb.org' in logo and clean_name and len(clean_name) > 2:
+
+                    if url.startswith('http') and logo and 'image.tmdb.org' in logo and clean_name and len(clean_name) > 2:
                         clean_key = clean_name.lower().strip()
                         if clean_key not in seen_titles and file1_count < 300:
                             seen_titles.add(clean_key)
                             file1_count += 1
                             year_match = re.search(r'\b(20[0-2][0-9]|19[8-9][0-9])\b', raw_name)
-                            year = year_match.group(1) if year_match else '2023'
-                            rating = round(7.2 + (hash(clean_key) % 22) / 10, 1)
-                            
+                            year = year_match.group(1) if year_match else ''
+
                             vod_list.append({
                                 'id': f"vod_{current_id}",
                                 'title': clean_name,
@@ -181,11 +188,9 @@ def build_vod():
                                 'poster': logo,
                                 'backdrop': logo.replace('/w600_and_h900_bestv2/', '/w1280/'),
                                 'year': year,
-                                'rating': rating,
                                 'quality': 'HD',
                                 'url': url,
-                                'group': 'Blockbusters',
-                                'synopsis': f"{clean_name} ({year}) en exclusivité sur BOKK TV."
+                                'group': 'Blockbusters'
                             })
                             current_id += 1
                 curr_inf = None
@@ -200,11 +205,16 @@ def build_vod():
     for c, count in sorted(cat_final_counts.items(), key=lambda x: x[1], reverse=True):
         print(f"  • {c} : {count} titres")
         
-    # Ecriture dans app/src/data/vodData.json
+    # Ecriture dans app/src/data/vodData.json et site/vodData.json
     out_path = 'app/src/data/vodData.json'
     print(f"\nEcriture du catalogue dans {out_path}...")
     with open(out_path, 'w', encoding='utf-8') as f:
         json.dump(vod_list, f, ensure_ascii=False, indent=2)
+
+    site_vod_path = 'site/vodData.json'
+    with open(site_vod_path, 'w', encoding='utf-8') as f:
+        json.dump(vod_list, f, ensure_ascii=False)
+    print(f"Fichier web genere avec succes : {site_vod_path} ({round(os.path.getsize(site_vod_path)/1024, 1)} Ko).")
         
     print(f"Fichier genere avec succes : {round(os.path.getsize(out_path)/1024, 1)} Ko.")
     print("=== CATALOGUE VOD CREE AVEC SUCCES ===")

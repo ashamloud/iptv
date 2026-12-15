@@ -262,8 +262,12 @@
 
     function updateFilteredChannels() {
         const q = searchQuery.trim().toLowerCase();
+        const isHiddenFn = (window.BokkFirebase && typeof window.BokkFirebase.isHidden === 'function')
+            ? window.BokkFirebase.isHidden
+            : null;
         filteredChannels = channels.filter(ch => {
-            if (ch.name.startsWith('###')) return false;
+            if (!ch || !ch.name || ch.name.startsWith('###')) return false;
+            if (isHiddenFn && isHiddenFn(ch)) return false;
 
             if (q) {
                 // Recherche globale instantanée dans tout le catalogue TV
@@ -416,17 +420,28 @@
             else { loaderEl.classList.remove('visible'); errorEl.classList.add('visible'); }
         }
 
-        // Stall watchdog sur waiting/stalled
-        vid.addEventListener('waiting', () => { if (mySeq === tvChannelLoadSeq) armTvStallWatchdog(channel, stage, useFallback, 9000); });
-        vid.addEventListener('stalled', () => { if (mySeq === tvChannelLoadSeq) armTvStallWatchdog(channel, stage, useFallback, 9000); });
-        vid.addEventListener('playing', () => { clearTvStallWatchdog(); loaderEl.classList.remove('visible'); });
+        // Stall watchdog sur waiting/stalled (14s pour connexions faibles)
+        let tvStartedPlayingAt = 0;
+        vid.addEventListener('waiting', () => { if (mySeq === tvChannelLoadSeq) armTvStallWatchdog(channel, stage, useFallback, 14000); });
+        vid.addEventListener('stalled', () => { if (mySeq === tvChannelLoadSeq) armTvStallWatchdog(channel, stage, useFallback, 14000); });
+        vid.addEventListener('playing', () => { if (!tvStartedPlayingAt) tvStartedPlayingAt = Date.now(); clearTvStallWatchdog(); loaderEl.classList.remove('visible'); });
         vid.addEventListener('canplay', () => { clearTvStallWatchdog(); loaderEl.classList.remove('visible'); });
 
-        // Reconnexion transparente EOF (timeout Vercel 30s)
+        const isVodFile = lowerUrl.endsWith('.mp4') || lowerUrl.endsWith('.mkv') || lowerUrl.endsWith('.webm') || String(channel.id || '').startsWith('vod_');
+
+        // Reconnexion transparente EOF uniquement sur live (pas VOD)
         vid.addEventListener('ended', () => {
-            if (mySeq !== tvChannelLoadSeq) return;
-            playChannel(channel, stage, useFallback);
+            if (mySeq !== tvChannelLoadSeq || isVodFile) return;
+            const playedMs = tvStartedPlayingAt ? (Date.now() - tvStartedPlayingAt) : 0;
+            if (playedMs >= 5000) playChannel(channel, stage, useFallback);
+            else onRecoverStall();
         });
+
+        if (isVodFile) {
+            vid.src = stage === 0 ? activeUrl : targetUrl;
+            vid.play().then(() => { loaderEl.classList.remove('visible'); clearTvStallWatchdog(); }).catch(() => { onRecoverStall(); });
+            return;
+        }
 
         const isMpegTs = (channel.type === 'ts' || lowerUrl.endsWith('.ts') || lowerUrl.endsWith('.mpegts') ||
             (!lowerUrl.includes('.m3u8') && !lowerUrl.includes('embed') && !lowerUrl.includes('youtube')));
@@ -439,22 +454,25 @@
             }, {
                 enableWorker: false,
                 lazyLoad: false,
-                liveBufferLatencyChasing: true,
-                liveBufferLatencyMaxLatency: 12.0,
-                liveBufferLatencyMinRemain: 2.0,
+                liveBufferLatencyChasing: false,
                 enableStashBuffer: true,
                 stashInitialSize: 512,
                 autoCleanupSourceBuffer: true,
-                autoCleanupMaxBackwardDuration: 30,
-                autoCleanupMinBackwardDuration: 15
+                autoCleanupMaxBackwardDuration: 25,
+                autoCleanupMinBackwardDuration: 12
             });
             mpegtsInstance.attachMediaElement(vid);
             mpegtsInstance.load();
 
-            // Reconnexion transparente sur fin de segment (Vercel 30s timeout)
+            // Reconnexion transparente sur fin de segment (Vercel 30s timeout) si lecture > 5s, sinon secours
             mpegtsInstance.on(mpegts.Events.LOADING_COMPLETE, () => {
                 if (mySeq !== tvChannelLoadSeq) return;
-                setTimeout(() => { if (mySeq === tvChannelLoadSeq) playChannel(channel, stage, useFallback); }, 300);
+                const playedMs = tvStartedPlayingAt ? (Date.now() - tvStartedPlayingAt) : 0;
+                if (playedMs >= 5000) {
+                    setTimeout(() => { if (mySeq === tvChannelLoadSeq) playChannel(channel, stage, useFallback); }, 250);
+                } else {
+                    onRecoverStall();
+                }
             });
 
             mpegtsInstance.on(mpegts.Events.ERROR, () => {
@@ -780,7 +798,21 @@
         focusedIndex = 0;
         focusCurrentElement();
 
-        // Synchronisation des chaînes M3U ajoutées par l'administrateur
+        // Synchronisation des chaînes masquées / signalées & M3U Cloud
+        if (window.BokkFirebase) {
+            const refreshTvGrid = () => {
+                renderCategories();
+                renderBouquets();
+                updateFilteredChannels();
+                renderGrid();
+            };
+            if (typeof window.BokkFirebase.listenDisabledChannels === 'function') {
+                window.BokkFirebase.listenDisabledChannels(refreshTvGrid);
+            }
+            if (typeof window.BokkFirebase.listenReports === 'function') {
+                window.BokkFirebase.listenReports(refreshTvGrid);
+            }
+        }
         if (window.BokkFirebase && typeof window.BokkFirebase.listenActiveM3uChannels === 'function') {
             window.BokkFirebase.listenActiveM3uChannels(m3uChannels => {
                 if (!Array.isArray(m3uChannels)) return;

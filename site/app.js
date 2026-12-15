@@ -1012,10 +1012,12 @@
 
         const lowerUrl = (activeUrl || '').toLowerCase().split('?')[0];
 
-        // Détection précise du type de flux IPTV
+        // Détection précise du type de flux IPTV / VOD
         let streamType = 'hls';
         if (activeUrl.includes('embed') || activeUrl.includes('youtube.com') || activeUrl.includes('dailymotion.com')) {
             streamType = 'embed';
+        } else if (lowerUrl.endsWith('.mp4') || lowerUrl.endsWith('.mkv') || lowerUrl.endsWith('.webm') || lowerUrl.endsWith('.m4v') || String(channel.id || '').startsWith('vod_')) {
+            streamType = 'vod';
         } else if (lowerUrl.endsWith('.ts') || lowerUrl.endsWith('.mpegts')) {
             streamType = 'ts';
         } else if (lowerUrl.endsWith('.m3u8') || activeUrl.toLowerCase().includes('.m3u8')) {
@@ -1033,15 +1035,15 @@
         const absoluteFinalUrl = finalUrl.startsWith('/') ? (window.location.origin + finalUrl) : finalUrl;
         console.log(`[BOKK TV] Chargement chaîne: "${channel.name}" [${streamType.toUpperCase()}] (Stage: ${retryStage}) URL:`, absoluteFinalUrl);
 
-        // Watchdog anti-calage web (8.5s bloqué en waiting/stalled => relance ou bascule automatique)
+        // Watchdog anti-calage web (14s bloqué en waiting/stalled => relance ou bascule automatique)
         const armStallWatchdog = (onStallFn) => {
             clearWebStallWatchdog();
             webStallWatchdog = setTimeout(() => {
                 if (loadSeq === channelLoadSeq && !videoEl.paused) {
-                    console.warn('[BOKK TV Web Watchdog] Tampon figé > 8.5s, récupération automatique...');
+                    console.warn('[BOKK TV Web Watchdog] Tampon figé > 14s, récupération automatique...');
                     onStallFn();
                 }
-            }, 8500);
+            }, 14000);
         };
 
         if (streamType === 'embed') {
@@ -1050,11 +1052,26 @@
             iframeEl.onload = () => {
                 clearPlayerOverlays();
             };
+        } else if (streamType === 'vod') {
+            videoEl.style.display = 'block';
+            videoEl.src = retryStage === 0 ? activeUrl : absoluteFinalUrl;
+            videoEl.onloadeddata = () => clearPlayerOverlays();
+            videoEl.oncanplay = () => clearPlayerOverlays();
+            videoEl.onplaying = () => { clearWebStallWatchdog(); clearPlayerOverlays(); startStreamPreviewTimer(); };
+            videoEl.onerror = () => {
+                if (loadSeq !== channelLoadSeq) return;
+                if (retryStage < 1) loadChannel(index, useFallback, retryStage + 1);
+                else showPlayerError('Impossible de lire cette vidéo.', channel, index);
+            };
+            attemptAutoPlay(videoEl);
         } else if (streamType === 'ts') {
-            // ── LECTEUR MPEG-TS PRO (Tampon 512 KB + Reconnexion transparente Vercel 30s) ──
+            // ── LECTEUR MPEG-TS PRO (Tampon 512 KB + Nettoyage MSE auto + Reconnexion 30s Vercel) ──
             videoEl.style.display = 'block';
 
             if (typeof mpegts !== 'undefined' && mpegts.isSupported()) {
+                let tsPlayedMs = 0;
+                let tsStartAt = 0;
+
                 mpegtsInstance = mpegts.createPlayer({
                     type: 'mse',
                     isLive: true,
@@ -1062,10 +1079,12 @@
                 }, {
                     enableWorker: false,
                     lazyLoad: false,
-                    liveBufferLatencyChasing: false,     // DÉSACTIVÉ : Ne jamais forcer de saut vers le direct (source principale des calages 1s/2s/8s)
+                    liveBufferLatencyChasing: false,
                     enableStashBuffer: true,
-                    stashInitialSize: 384,               // Tampon initial 384 Ko (~1.5s de vidéo stable avant de lancer)
-                    autoCleanupSourceBuffer: false       // Ne pas vider le tampon en continu (évite les micro-gels du décodeur)
+                    stashInitialSize: 512,
+                    autoCleanupSourceBuffer: true,
+                    autoCleanupMaxBackwardDuration: 25,
+                    autoCleanupMinBackwardDuration: 12
                 });
 
                 mpegtsInstance.attachMediaElement(videoEl);
@@ -1091,7 +1110,6 @@
                     } else if (retryStage < 2) {
                         loadChannel(index, useFallback, retryStage + 1);
                     } else if (!channel._forceHls && !lowerUrl.endsWith('.ts')) {
-                        // Certains flux Xtream redirigent vers du .m3u8 (chaînes FAST)
                         channel._forceHls = true;
                         loadChannel(index, false, 0);
                     } else if (channel.backupChannels && channel.backupChannels.length > 0 && !channel._triedBackup) {
@@ -1105,12 +1123,15 @@
                     }
                 };
 
-                videoEl.onplaying = () => { clearWebStallWatchdog(); clearPlayerOverlays(); startStreamPreviewTimer(); };
+                videoEl.onplaying = () => {
+                    tsStartAt = Date.now();
+                    clearWebStallWatchdog();
+                    clearPlayerOverlays();
+                    startStreamPreviewTimer();
+                };
                 videoEl.onloadeddata = () => clearPlayerOverlays();
                 videoEl.oncanplay = () => clearPlayerOverlays();
-                // Ne pas détruire le lecteur sur une simple mise en mémoire tampon passagère
                 videoEl.onwaiting = () => {
-                    // Si bloqué plus de 15s en attente continue, alors tenter la récupération
                     clearWebStallWatchdog();
                     webStallWatchdog = setTimeout(() => {
                         console.warn('[BOKK TV] Attente tampon prolongée (>15s), bascule flux de secours...');
@@ -1121,18 +1142,27 @@
 
                 attemptAutoPlay(mpegtsInstance);
 
-                // Pour un flux live continu, ne pas relancer le lecteur sur simple fin de paquet
+                // Quand le proxy Vercel ferme la connexion TS à ~30s ou que le flux s'interrompt :
+                // si la vidéo a déjà tourné > 5s, reconnecter proprement ; sinon basculer vers le secours
                 mpegtsInstance.on(mpegts.Events.LOADING_COMPLETE, () => {
-                    // Ne rien faire : mpegts continue de lire le tampon existant
+                    if (loadSeq !== channelLoadSeq) return;
+                    tsPlayedMs = tsStartAt ? (Date.now() - tsStartAt) : 0;
+                    if (tsPlayedMs >= 5000) {
+                        setTimeout(() => {
+                            if (loadSeq === channelLoadSeq) {
+                                loadChannel(index, useFallback, retryStage);
+                            }
+                        }, 250);
+                    } else {
+                        triggerTsRecovery();
+                    }
                 });
 
                 mpegtsInstance.on(mpegts.Events.ERROR, (type, detail) => {
                     console.warn(`[BOKK TV] Info MPEG-TS (${type}, ${detail}, Stage ${retryStage})`);
-                    if (type === 'NetworkError' && (detail === 'networkTimeout' || detail === 'networkError')) {
-                        console.warn('[BOKK TV] Déconnexion réseau MPEG-TS prolongée, bascule secours...');
+                    if (type === 'NetworkError' && (detail === 'networkTimeout' || detail === 'networkError' || detail === 'HttpStatusCodeInvalid')) {
                         triggerTsRecovery();
                     }
-                    // Pour toute erreur média (PTS jitter, décalage frame) : laisser le décodeur continuer naturellement
                 });
             } else {
                 videoEl.src = finalUrl;
@@ -1146,28 +1176,28 @@
                 hlsInstance = new Hls({
                     enableWorker: true,
                     lowLatencyMode: false,
-                    startLevel: -1,                    // Sélectionné proprement par débit réel dans MANIFEST_PARSED
+                    startLevel: -1,
                     capLevelToPlayerSize: true,
-                    liveSyncDurationCount: 3,          // ~8-12s de coussin stable anti-calage
-                    liveMaxLatencyDurationCount: 8,
+                    liveSyncDurationCount: 4,          // ~12-16s de coussin stable anti-calage
+                    liveMaxLatencyDurationCount: 10,
                     backBufferLength: 12,
-                    maxBufferLength: 25,               // 25s d'avance tampon pour absorber 100% des baisses 1.5 Mbps
-                    maxMaxBufferLength: 45,
-                    maxBufferSize: 50 * 1000 * 1000,
+                    maxBufferLength: 30,               // 30s d'avance tampon pour réseaux faibles 1.5 Mbps
+                    maxMaxBufferLength: 60,
+                    maxBufferSize: 60 * 1000 * 1000,
                     maxBufferHole: 1.0,
                     highBufferWatchdogPeriod: 2,
-                    manifestLoadingTimeOut: 9000,
+                    manifestLoadingTimeOut: 10000,
                     manifestLoadingMaxRetry: 4,
-                    manifestLoadingRetryDelay: 500,
-                    levelLoadingTimeOut: 9000,
+                    manifestLoadingRetryDelay: 600,
+                    levelLoadingTimeOut: 10000,
                     levelLoadingMaxRetry: 4,
-                    fragLoadingTimeOut: 12000,
+                    fragLoadingTimeOut: 15000,
                     fragLoadingMaxRetry: 6,
-                    fragLoadingRetryDelay: 500,
+                    fragLoadingRetryDelay: 600,
                     xhrSetup: function(xhr) {
                         xhr.setRequestHeader('Accept', '*/*');
                     },
-                    abrEwmaDefaultEstimate: 950000,    // Calibré prudent (950 kbps) pour éviter le choix 1080p 5Mbps au départ
+                    abrEwmaDefaultEstimate: 800000,    // Calibré prudent (800 kbps) pour connexions faibles
                     abrBandWidthFactor: 0.65,
                     abrBandWidthUpFactor: 0.5,
                     startFragPrefetch: true,
@@ -3239,9 +3269,156 @@
     function setupViewSwitching() {
         const pageHome      = document.getElementById('page-home');
         const pageCatalogue = document.getElementById('page-catalogue');
+        const pageVod       = document.getElementById('page-vod');
         const pageDiscover  = document.getElementById('page-discover');
         const pageFavorites = document.getElementById('page-favorites');
         const pw            = document.getElementById('player-wrapper');
+
+        let vodItemsCache = null;
+        let vodSelectedCat = 'tous';
+        let vodSearchText = '';
+        let vodShownLimit = 60;
+
+        const VOD_CATS = [
+            { key: 'tous', label: 'Tout' },
+            { key: 'recents', label: 'Récents' },
+            { key: 'netflix', label: 'Netflix' },
+            { key: 'disney', label: 'Disney+' },
+            { key: 'prime', label: 'Prime Video' },
+            { key: 'apple', label: 'Apple TV+' },
+            { key: 'hbo', label: 'HBO Max' },
+            { key: 'series', label: 'Séries' },
+            { key: 'action', label: 'Action' },
+            { key: 'comedie', label: 'Comédie' },
+            { key: 'scifi', label: 'Sci-Fi' },
+            { key: 'animation', label: 'Animation' }
+        ];
+
+        function playVodWebItem(item) {
+            if (!item || !item.url) return;
+            const tempChannel = {
+                id: item.id,
+                name: item.title,
+                url: item.url,
+                logo: item.poster || '',
+                category: 'cinema',
+                group: item.group || item.categoryLabel || 'VOD',
+                badge: item.quality || 'HD',
+                type: 'vod'
+            };
+            channels.unshift(tempChannel);
+            revealPlayer();
+            loadChannel(0);
+        }
+
+        async function renderVodPage() {
+            const grid = document.getElementById('vod-grid');
+            const catBar = document.getElementById('vod-cat-bar');
+            const loadMoreBtn = document.getElementById('vod-load-more');
+            const searchVod = document.getElementById('vod-search-input');
+            if (!grid) return;
+
+            if (!vodItemsCache) {
+                grid.innerHTML = '<p style="color:#969CA3;grid-column:1/-1;text-align:center;padding:40px;">Chargement du catalogue Films &amp; Séries...</p>';
+                try {
+                    const res = await fetch('/vodData.json', { cache: 'no-cache' });
+                    if (res.ok) {
+                        const raw = await res.json();
+                        vodItemsCache = Array.isArray(raw) ? raw : [];
+                    } else {
+                        vodItemsCache = [];
+                    }
+                } catch (e) {
+                    vodItemsCache = [];
+                }
+            }
+
+            if (catBar && catBar.childElementCount === 0) {
+                VOD_CATS.forEach(cat => {
+                    const btn = document.createElement('button');
+                    btn.className = 'vod-cat-pill' + (vodSelectedCat === cat.key ? ' active' : '');
+                    btn.textContent = cat.label;
+                    btn.onclick = () => {
+                        vodSelectedCat = cat.key;
+                        vodShownLimit = 60;
+                        catBar.querySelectorAll('.vod-cat-pill').forEach(b => b.classList.remove('active'));
+                        btn.classList.add('active');
+                        renderVodGrid();
+                    };
+                    catBar.appendChild(btn);
+                });
+            }
+
+            if (searchVod && !searchVod.dataset.bound) {
+                searchVod.dataset.bound = '1';
+                searchVod.addEventListener('input', (e) => {
+                    vodSearchText = (e.target.value || '').trim().toLowerCase();
+                    vodShownLimit = 60;
+                    renderVodGrid();
+                });
+            }
+
+            function renderVodGrid() {
+                const list = (vodItemsCache || []).filter(it => {
+                    if (vodSelectedCat !== 'tous' && it.category !== vodSelectedCat) return false;
+                    if (vodSearchText && !(it.title || '').toLowerCase().includes(vodSearchText)) return false;
+                    return true;
+                });
+
+                const hero = list[0] || (vodItemsCache && vodItemsCache[0]);
+                if (hero) {
+                    const heroBg = document.getElementById('vod-hero-bg');
+                    const heroTitle = document.getElementById('vod-hero-title');
+                    const heroCat = document.getElementById('vod-hero-cat');
+                    const heroMeta = document.getElementById('vod-hero-meta');
+                    const heroPlay = document.getElementById('vod-hero-play');
+                    if (heroBg) heroBg.style.backgroundImage = `url('${hero.backdrop || hero.poster}')`;
+                    if (heroTitle) heroTitle.textContent = hero.title;
+                    if (heroCat) heroCat.textContent = hero.categoryLabel || 'FILMS & SÉRIES';
+                    if (heroMeta) heroMeta.textContent = [hero.year, hero.quality, hero.group].filter(Boolean).join(' • ');
+                    if (heroPlay) heroPlay.onclick = () => playVodWebItem(hero);
+                }
+
+                grid.innerHTML = '';
+                if (!list.length) {
+                    grid.innerHTML = '<p style="color:#969CA3;grid-column:1/-1;text-align:center;padding:40px;">Aucun film ou série trouvé.</p>';
+                    if (loadMoreBtn) loadMoreBtn.style.display = 'none';
+                    return;
+                }
+
+                const slice = list.slice(0, vodShownLimit);
+                slice.forEach(item => {
+                    const card = document.createElement('div');
+                    card.className = 'vod-poster-card';
+                    card.innerHTML = `
+                        <div class="vod-poster-frame">
+                            <img loading="lazy" src="${item.poster}" alt="">
+                            <span class="vod-poster-qbadge">${item.quality || 'HD'}</span>
+                        </div>
+                        <div class="vod-poster-title"></div>
+                        <div class="vod-poster-sub"></div>
+                    `;
+                    card.querySelector('.vod-poster-title').textContent = item.title;
+                    card.querySelector('.vod-poster-sub').textContent = [item.year, item.categoryLabel].filter(Boolean).join(' • ');
+                    card.onclick = () => playVodWebItem(item);
+                    grid.appendChild(card);
+                });
+
+                if (loadMoreBtn) {
+                    if (list.length > vodShownLimit) {
+                        loadMoreBtn.style.display = 'inline-block';
+                        loadMoreBtn.onclick = () => {
+                            vodShownLimit += 60;
+                            renderVodGrid();
+                        };
+                    } else {
+                        loadMoreBtn.style.display = 'none';
+                    }
+                }
+            }
+
+            renderVodGrid();
+        }
 
         function switchView(view, skipScroll = false) {
             // Mettre à jour les onglets actifs desktop et mobile
@@ -3255,11 +3432,16 @@
             // Masquer toutes les vues
             if (pageHome) pageHome.style.display = 'none';
             if (pageCatalogue) pageCatalogue.style.display = 'none';
+            if (pageVod) pageVod.style.display = 'none';
             if (pageDiscover) pageDiscover.style.display = 'none';
             if (pageFavorites) pageFavorites.style.display = 'none';
 
             if (view === 'home') {
                 if (pageHome) pageHome.style.display = 'block';
+                if (!skipScroll) window.scrollTo({ top: 0, behavior: 'smooth' });
+            } else if (view === 'films' || view === 'series') {
+                if (pageVod) pageVod.style.display = 'block';
+                renderVodPage();
                 if (!skipScroll) window.scrollTo({ top: 0, behavior: 'smooth' });
             } else if (view === 'discover') {
                 if (pageDiscover) pageDiscover.style.display = 'block';
@@ -3270,18 +3452,16 @@
                 renderFavoritesPage();
                 if (!skipScroll) window.scrollTo({ top: 0, behavior: 'smooth' });
             } else {
-                // Vue TV / Catalogue
+                // Vue Direct TV / Catalogue
                 if (pageCatalogue) pageCatalogue.style.display = 'block';
                 if (!skipScroll) window.scrollTo({ top: 0, behavior: 'smooth' });
 
                 // Activer la bonne catégorie selon l'onglet
                 const catMap = {
-                    'tv': 'tous',          // Sur TV : TOUTES les 6 039 chaînes sont là, plus de filtre forcé !
+                    'tv': 'tous',
                     'live': 'tous',
                     'catalogue': 'tous',
                     'sport': 'sport',
-                    'films': 'cinema',
-                    'series': 'cinema',
                     'senegal': 'senegal'
                 };
                 const targetCat = catMap[view] || (view === 'tous' ? 'tous' : view);
@@ -4484,6 +4664,8 @@
             if (accountModal) accountModal.style.display = 'none';
         }
 
+        const mnavBtnAccount = document.getElementById('mnav-btn-account');
+        if (mnavBtnAccount) mnavBtnAccount.onclick = openModal;
         if (btnOpenAccount) btnOpenAccount.onclick = openModal;
         if (moreActionAccount) moreActionAccount.onclick = openModal;
         if (btnCloseAccount) btnCloseAccount.onclick = closeModal;
@@ -4513,11 +4695,11 @@
             };
         }
 
-        // ── Gestion des Boutons de Paiement Wave (Notification Immédiate à l'Admin) ──
+        // ── Gestion des Boutons de Paiement Wave (Option C sans doublon automatique) ──
         function setupWavePaymentButtons() {
             const waveBtns = document.querySelectorAll('.btn-wave-plan');
             waveBtns.forEach(btn => {
-                btn.onclick = async (e) => {
+                btn.onclick = (e) => {
                     e.preventDefault();
                     e.stopPropagation();
 
@@ -4525,9 +4707,8 @@
                         ? window.BokkFirebase.getCurrentSubscriber()
                         : null;
 
-                    // Si l'utilisateur n'est pas encore inscrit/connecté, lui demander d'abord son numéro pour lier son compte
                     if (!curSub || !curSub.id) {
-                        showToast('ℹ️ Veuillez d\'abord entrer votre numéro pour associer votre paiement.');
+                        showToast('ℹ️ Identifiez votre compte gratuit avant de renouveler.');
                         openModal();
                         if (tabRegister) tabRegister.style.display = 'block';
                         if (tabLogin) tabLogin.style.display = 'none';
@@ -4538,37 +4719,19 @@
 
                     const plan = btn.getAttribute('data-plan') || '1m';
                     const amount = Number(btn.getAttribute('data-amount')) || 3000;
-                    const days = Number(btn.getAttribute('data-days')) || 30;
 
-                    const subId = curSub.id;
-                    const subName = curSub.prenom || 'Abonné';
-                    const payerPhone = curSub.phone || curSub.phoneDisplay || curSub.id;
-
-                    // 1. Notification automatique et instantanée enregistrée dans Firestore (pour l'admin dans /adminee)
-                    if (window.BokkFirebase && typeof window.BokkFirebase.submitPaymentClaim === 'function') {
-                        window.BokkFirebase.submitPaymentClaim({
-                            subscriberId: subId,
-                            subscriberName: subName,
-                            payerPhone: payerPhone,
-                            plan: plan,
-                            amount: amount,
-                            days: days,
-                            autoCreated: true
-                        }).then(res => {
-                            console.log('[BOKK TV] 🔔 Notification de paiement envoyée à l\'admin:', res);
-                        }).catch(err => {
-                            console.warn('[BOKK TV] Erreur submitPaymentClaim:', err);
-                        });
+                    openModal();
+                    const selClaim = document.getElementById('select-claim-plan');
+                    const inputPayer = document.getElementById('input-claim-payer-phone');
+                    if (selClaim) selClaim.value = plan;
+                    if (inputPayer && !inputPayer.value) {
+                        inputPayer.value = curSub.phone || '';
                     }
 
-                    // 2. Feedback rassurant pour l'utilisateur
-                    showToast('🚀 Demande transmise à l\'administrateur ! Ouverture de Wave...');
-
-                    // 3. Ouverture du lien officiel Wave correspondant au montant
                     const waveUrl = `https://pay.wave.com/m/M_sn_cop5B9UJYF8P/c/sn/?amount=${amount}`;
-                    setTimeout(() => {
-                        window.open(waveUrl, '_blank');
-                    }, 250);
+                    window.open(waveUrl, '_blank');
+                    showToast('🌊 Effectuez votre paiement Wave puis déclarez votre numéro ci-dessous.');
+                    if (inputPayer) setTimeout(() => inputPayer.focus(), 200);
                 };
             });
         }
@@ -5086,12 +5249,51 @@ function init() {
                 }
             } else if (window.location.protocol === 'https:') {
                 window.addEventListener('load', () => {
-                    navigator.serviceWorker.register('/sw.js?v=16').then((reg) => {
+                    navigator.serviceWorker.register('/sw.js?v=17').then((reg) => {
                         reg.update();
                     }).catch(() => {});
                 });
             }
         }
+
+        // ── Messagerie Admin Web (filtrée serveur + fermeture mémorisée) ──
+        (async function checkWebAdminMessages() {
+            try {
+                if (!window.BokkFirebase || typeof window.BokkFirebase.getAdminMessages !== 'function') return;
+                const sub = typeof window.BokkFirebase.getCurrentSubscriber === 'function' ? window.BokkFirebase.getCurrentSubscriber() : null;
+                const phone = sub ? (sub.phone || sub.id || '') : '';
+                const subId = sub ? (sub.id || '') : '';
+                const msgs = await window.BokkFirebase.getAdminMessages(phone, subId);
+                if (!Array.isArray(msgs) || msgs.length === 0) return;
+
+                let seenList = [];
+                try { seenList = JSON.parse(localStorage.getItem('bokk_seen_admin_msgs_v1') || '[]'); } catch (e) {}
+                const seenSet = new Set(Array.isArray(seenList) ? seenList : []);
+                const unseen = msgs.find(m => m && m.id && !seenSet.has(String(m.id)));
+                if (!unseen) return;
+
+                const backdrop = document.createElement('div');
+                backdrop.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,0.82);display:flex;align-items:center;justify-content:center;z-index:99999;padding:20px;backdrop-filter:blur(8px);';
+                backdrop.innerHTML = `
+                    <div style="background:#1A1A1A;border:1px solid #252A2A;border-radius:24px;max-width:440px;width:100%;padding:24px;color:#F5F7F8;box-shadow:none;">
+                        <div style="display:flex;align-items:center;gap:10px;margin-bottom:12px;">
+                            <span style="font-size:1.35rem;">📢</span>
+                            <h3 style="margin:0;font-size:1.1rem;font-weight:700;color:#F5F7F8;"></h3>
+                        </div>
+                        <p style="margin:0 0 20px 0;font-size:0.92rem;line-height:1.5;color:#B8BEC5;white-space:pre-wrap;"></p>
+                        <button type="button" style="width:100%;height:46px;border-radius:14px;border:none;background:#F5F5F5;color:#111111;font-weight:700;font-size:0.95rem;cursor:pointer;">OK</button>
+                    </div>
+                `;
+                backdrop.querySelector('h3').textContent = unseen.title || 'Information BOKK TV';
+                backdrop.querySelector('p').textContent = unseen.body || '';
+                backdrop.querySelector('button').onclick = () => {
+                    seenSet.add(String(unseen.id));
+                    try { localStorage.setItem('bokk_seen_admin_msgs_v1', JSON.stringify(Array.from(seenSet).slice(-100))); } catch (e) {}
+                    backdrop.remove();
+                };
+                document.body.appendChild(backdrop);
+            } catch (e) {}
+        })();
     }
 
     // Lancement au chargement du DOM

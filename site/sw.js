@@ -3,7 +3,7 @@
  * v16 — Network-First absolu pour la racine / et index.html, auto-refresh des mises à jour
  */
 
-const CACHE_NAME = 'bokk-tv-shell-v25';
+const CACHE_NAME = 'bokk-tv-shell-v26';
 const STATIC_ASSETS = [
   '/',
   '/index.html',
@@ -60,7 +60,7 @@ self.addEventListener('fetch', (event) => {
   // RÈGLE 2 : Les fichiers critiques (racine /, index.html, JS et CSS) → Network-First TOUJOURS
   // L'utilisateur doit TOUJOURS voir la version en ligne la plus récente instantanément
   const criticalFiles = [
-    '/', 'index.html', 'channels.js', 'app.js', 'epg.js', 'epg-data.js', 'epg_data.json', 'matches.js', 'style.css'
+    '/', 'index.html', 'channels.js', 'app.js', 'firebase-service.js', 'epg.js', 'epg-data.js', 'epg_data.json', 'matches.js', 'style.css', 'tv/index.html', 'tv/tv-app.js', 'activate/index.html', 'renew/index.html'
   ];
   const isCritical = url.pathname === '/' || criticalFiles.some(f => url.pathname.endsWith(f));
 
