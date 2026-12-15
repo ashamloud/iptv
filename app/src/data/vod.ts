@@ -28,6 +28,7 @@ export interface VodCategory {
 
 export const VOD_CATEGORIES: VodCategory[] = [
   { key: 'tous',       label: 'Tout le Cinéma',         icon: 'sparkles' },
+  { key: 'm3u_vod',    label: 'Ajouts Admin M3U',       icon: 'cloud-download' },
   { key: 'recents',    label: 'Récents & Populaires',   icon: 'flame' },
   { key: 'netflix',    label: 'Netflix',                icon: 'film' },
   { key: 'disney',     label: 'Disney+',                icon: 'star' },

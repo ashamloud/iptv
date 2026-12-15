@@ -3281,6 +3281,7 @@
 
         const VOD_CATS = [
             { key: 'tous', label: 'Tout' },
+            { key: 'm3u_vod', label: 'Ajouts Admin M3U' },
             { key: 'recents', label: 'Récents' },
             { key: 'netflix', label: 'Netflix' },
             { key: 'disney', label: 'Disney+' },
@@ -3359,7 +3360,30 @@
             }
 
             function renderVodGrid() {
-                const list = (vodItemsCache || []).filter(it => {
+                // Inclure dynamiquement les films/séries des playlists M3U Cloud de l'admin en tête
+                const m3uVod = (channels || [])
+                    .filter(c => c && c.name && c.url && (
+                        String(c.id || '').startsWith('m3u_') && (
+                            c.category === 'cinema' ||
+                            /\.(mp4|mkv|avi|mov|m4v|webm)$/i.test(String(c.url).split('?')[0]) ||
+                            /(film|movie|cinema|cinéma|vod|serie|série|netflix|disney|prime|apple|hbo)/i.test(c.group || '')
+                        )
+                    ))
+                    .slice(0, 300)
+                    .map(c => ({
+                        id: 'm3uvod_' + c.id,
+                        title: c.name,
+                        category: 'm3u_vod',
+                        categoryLabel: c.group || 'Ajouts M3U',
+                        poster: (c.logo && c.logo.startsWith('http')) ? c.logo : 'https://images.unsplash.com/photo-1536440136628-849c177e76a1?w=800&q=80',
+                        backdrop: (c.logo && c.logo.startsWith('http')) ? c.logo : '',
+                        year: '',
+                        quality: c.badge || 'HD',
+                        url: c.url,
+                        group: c.group || 'M3U Cloud'
+                    }));
+                const allMergedVod = m3uVod.length ? [...m3uVod, ...(vodItemsCache || [])] : (vodItemsCache || []);
+                const list = allMergedVod.filter(it => {
                     if (vodSelectedCat !== 'tous' && it.category !== vodSelectedCat) return false;
                     if (vodSearchText && !(it.title || '').toLowerCase().includes(vodSearchText)) return false;
                     return true;

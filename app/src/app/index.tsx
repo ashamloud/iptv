@@ -368,17 +368,16 @@ export default function NativeBokkApp() {
   const [tvFocusedIndex, setTvFocusedIndex] = useState<number>(-1);
 
   // ── Fonction de déduplication & liaison des chaînes de secours ──
-  // Si deux chaînes ont le même nom (ex: TF1 HD et TF1, ou deux serveurs Canal+ Sport),
-  // on n'affiche qu'UNE seule carte et on rattache l'autre en flux de secours (backupChannels).
+  // Les chaînes M3U ajoutées via l'admin passent EN PREMIER pour être visibles tout en haut
+  // et servir de flux principal si un nom existe déjà dans le catalogue statique.
   const allChannels = useMemo(() => {
-    const rawList = !m3uChannels.length ? channelsAll : [...channelsAll, ...m3uChannels];
+    const rawList = !m3uChannels.length ? channelsAll : [...m3uChannels, ...channelsAll];
     const map = new Map<string, Channel>();
 
     for (let i = 0; i < rawList.length; i++) {
       const ch = rawList[i];
       if (!ch || !ch.name) continue;
 
-      // Normaliser le nom pour identifier les doublons
       const cleanName = ch.name
         .toLowerCase()
         .replace(/\b(fhd|hd|hevc|4k|uhd|sd|raw|50fps|h265|h264|1080p|720p)\b/gi, '')
@@ -393,7 +392,7 @@ export default function NativeBokkApp() {
       if (!existing) {
         map.set(key, { ...ch, backupChannels: [] });
       } else {
-        // Si l'URL est différente, l'enregistrer comme flux de secours
+        if (ch.isM3u) existing.isM3u = true;
         if (existing.url !== ch.url) {
           if (!existing.backupChannels) {
             existing.backupChannels = [];
@@ -841,10 +840,13 @@ export default function NativeBokkApp() {
       // Filtre catégorie
       if (selectedCategory === 'favoris') {
         if (!favorites.includes(String(ch.id))) return false;
+      } else if (selectedCategory === 'm3u_cloud') {
+        if (!ch.isM3u && !String(ch.id).startsWith('m3u_')) return false;
       } else if (selectedCategory !== 'tous') {
         const catKey = (ch.category || '').toLowerCase();
         const grpKey = (ch.group || '').toLowerCase();
-        if (!catKey.includes(selectedCategory) && !grpKey.includes(selectedCategory)) {
+        const plKey = (ch.playlistName || '').toLowerCase();
+        if (!catKey.includes(selectedCategory) && !grpKey.includes(selectedCategory) && !plKey.includes(selectedCategory)) {
           return false;
         }
       }

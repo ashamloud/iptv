@@ -18,6 +18,8 @@ export interface Channel {
   logo?: string;
   userAgent?: string;
   referrer?: string;
+  isM3u?: boolean;
+  playlistName?: string;
 }
 
 export interface Category {
@@ -28,8 +30,9 @@ export interface Category {
 }
 
 export const CATEGORIES: Category[] = [
-  { key: 'tous',         label: 'Toutes les chaînes', icon: 'grid-outline',          color: '#6366f1' },
-  { key: 'favoris',      label: 'Favoris',            icon: 'star-outline',          color: '#f59e0b' },
+  { key: 'tous',         label: 'Toutes les chaînes', icon: 'grid-outline',           color: '#6366f1' },
+  { key: 'm3u_cloud',    label: 'Ajouts M3U',         icon: 'cloud-download-outline', color: '#38bdf8' },
+  { key: 'favoris',      label: 'Favoris',            icon: 'star-outline',           color: '#f59e0b' },
   { key: 'senegal',      label: 'Sénégal',            icon: 'location-outline',      color: '#10b981' },
   { key: 'cinema',       label: 'Films & Séries',     icon: 'film-outline',          color: '#a855f7' },
   { key: 'francophone',  label: 'France',             icon: 'flag-outline',          color: '#3b82f6' },

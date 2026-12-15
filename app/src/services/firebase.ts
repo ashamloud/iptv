@@ -331,58 +331,62 @@ export const FirebaseService = {
 
       if (!playlistDocs.length) return [];
 
-      const activePlaylists = playlistDocs.filter((doc: any) => {
-        const fields = doc.fields || {};
-        return fields.enabled?.booleanValue !== false;
-      });
+      const activePlaylists = playlistDocs
+        .filter((doc: any) => {
+          const fields = doc.fields || {};
+          return fields.enabled?.booleanValue !== false;
+        })
+        // Plus récentes en premier (les derniers ajouts admin apparaissent tout en haut)
+        .sort((a: any, b: any) => {
+          const ta = Date.parse(a.fields?.createdAt?.timestampValue || '') || 0;
+          const tb = Date.parse(b.fields?.createdAt?.timestampValue || '') || 0;
+          return tb - ta;
+        });
 
       const allChannels: Channel[] = [];
-      const MAX_CHUNK_PAGES_PER_PLAYLIST = 25; // Jusqu'à ~5 000 chaînes / playlist (évite OOM Android sur exports Xtream 1M+)
+      const ADULT_RE = /(\bxxx\b|\bporn|\bporno|\bfor adults|\badult\b|\b18\+|\berotic|\bbrazzers|\bdorcel|\bhustler|\bplayboy|\bsex story|\bhow to have sex)/i;
 
       const chunkResults = await Promise.allSettled(
         activePlaylists.map(async (doc: any) => {
           const playlistList: Channel[] = [];
+          const playlistName = doc.fields?.name?.stringValue || 'M3U Cloud';
           const docBaseUrl = String(doc.name || '').startsWith('http')
             ? doc.name
             : `https://firestore.googleapis.com/v1/${doc.name}`;
-          let chunkToken = '';
-          let pageCount = 0;
-          do {
-            const cParam = chunkToken ? `&pageToken=${encodeURIComponent(chunkToken)}` : '';
-            const chunksUrl = `${docBaseUrl}/chunks?pageSize=100&_t=${Date.now()}${cParam}`;
-            const chunksRes = await fetch(chunksUrl, {
-              headers: {
-                'Cache-Control': 'no-cache, no-store, must-revalidate',
-                'Pragma': 'no-cache'
+          // 15 chunks x 200 chaînes = max 3 000 chaînes par playlist en 1 seule requête HTTP (< 1s, zéro OOM)
+          const chunksUrl = `${docBaseUrl}/chunks?pageSize=15&_t=${Date.now()}`;
+          const chunksRes = await fetch(chunksUrl, {
+            headers: {
+              'Cache-Control': 'no-cache, no-store, must-revalidate',
+              'Pragma': 'no-cache'
+            }
+          });
+          if (!chunksRes.ok) return playlistList;
+          const chunksData = await chunksRes.json();
+          if (Array.isArray(chunksData.documents)) {
+            chunksData.documents.forEach((cd: any) => {
+              const rawJson = cd.fields?.channelsJson?.stringValue;
+              if (rawJson) {
+                try {
+                  const parsed = JSON.parse(rawJson);
+                  if (Array.isArray(parsed)) {
+                    parsed.forEach((c: any) => {
+                      if (c && c.name && c.url && !ADULT_RE.test(`${c.name} ${c.group || ''}`)) {
+                        playlistList.push({
+                          ...c,
+                          id: c.id || `m3u_${playlistList.length}_${c.name}`,
+                          category: c.category || 'tous',
+                          group: c.group || playlistName,
+                          isM3u: true,
+                          playlistName,
+                        });
+                      }
+                    });
+                  }
+                } catch {}
               }
             });
-            if (!chunksRes.ok) break;
-            const chunksData = await chunksRes.json();
-            if (Array.isArray(chunksData.documents)) {
-              chunksData.documents.forEach((cd: any) => {
-                const rawJson = cd.fields?.channelsJson?.stringValue;
-                if (rawJson) {
-                  try {
-                    const parsed = JSON.parse(rawJson);
-                    if (Array.isArray(parsed)) {
-                      parsed.forEach((c: any) => {
-                        if (c && c.name && c.url) {
-                          playlistList.push({
-                            ...c,
-                            id: c.id || `m3u_${playlistList.length}_${c.name}`,
-                            category: c.category || 'tous',
-                            group: c.group || 'M3U Cloud',
-                          });
-                        }
-                      });
-                    }
-                  } catch {}
-                }
-              });
-            }
-            chunkToken = chunksData.nextPageToken || '';
-            pageCount++;
-          } while (chunkToken && pageCount < MAX_CHUNK_PAGES_PER_PLAYLIST);
+          }
           return playlistList;
         })
       );

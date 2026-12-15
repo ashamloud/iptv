@@ -29,15 +29,61 @@ interface VodSectionProps {
 }
 
 const STREAMING_PLATFORMS = [
-  { key: 'netflix', name: 'Netflix', color: '#e50914', bg: '#1B1315', logo: 'https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/united-states/netflix-us.png' },
-  { key: 'prime', name: 'Prime Video', color: '#00a8e1', bg: '#111A24', logo: 'https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/united-states/amazon-prime-video-us.png' },
-  { key: 'disney', name: 'Disney+', color: '#3185F5', bg: '#101829', logo: 'https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/united-states/disney-plus-us.png' },
-  { key: 'apple', name: 'Apple TV+', color: '#F5F7F8', bg: '#1A1A1A', logo: 'https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/united-states/apple-tv-plus-us.png' },
-  { key: 'hbo', name: 'HBO Max', color: '#9933ff', bg: '#181224', logo: 'https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/united-states/max-us.png' },
-  { key: 'series', name: 'Séries TV', color: '#42A5F5', bg: '#131A24', logo: null },
-  { key: 'recents', name: 'Nouveautés', color: '#FFC857', bg: '#1E1A12', logo: null },
-  { key: 'animation', name: 'Animation', color: '#EC70A9', bg: '#21141C', logo: null },
+  { key: 'netflix', name: 'NETFLIX', sub: 'Films & Séries', color: '#E50914', bg: '#1B1113', wordmarkStyle: 'netflix' },
+  { key: 'prime', name: 'prime video', sub: 'Amazon Originals', color: '#00A8E1', bg: '#0F1924', wordmarkStyle: 'prime' },
+  { key: 'disney', name: 'Disney+', sub: 'Marvel • Pixar', color: '#3185F5', bg: '#0E1729', wordmarkStyle: 'disney' },
+  { key: 'apple', name: 'TV+', sub: 'Apple Originals', color: '#F5F7F8', bg: '#18191B', wordmarkStyle: 'apple' },
+  { key: 'hbo', name: 'HBO MAX', sub: 'Séries Cultes', color: '#B75AFF', bg: '#171124', wordmarkStyle: 'hbo' },
+  { key: 'm3u_vod', name: 'Ajouts M3U', sub: 'Admin Cloud', color: '#38BDF8', bg: '#0F1C24', wordmarkStyle: 'default' },
+  { key: 'series', name: 'Séries TV', sub: 'Catalogue complet', color: '#42A5F5', bg: '#131A24', wordmarkStyle: 'default' },
+  { key: 'recents', name: 'Nouveautés', sub: 'Récents & 4K', color: '#FFC857', bg: '#1E1A12', wordmarkStyle: 'default' },
+  { key: 'animation', name: 'Animation', sub: 'Anime & Famille', color: '#EC70A9', bg: '#21141C', wordmarkStyle: 'default' },
 ];
+
+function isVodChannelEntry(ch: Channel): boolean {
+  const cat = String(ch.category || '').toLowerCase();
+  const grp = String(ch.group || '').toLowerCase();
+  const url = String(ch.url || '').toLowerCase().split('?')[0];
+  const isM3u = Boolean(ch.isM3u || String(ch.id || '').startsWith('m3u_'));
+  if (!isM3u && cat !== 'cinema') return false;
+  return (
+    cat === 'cinema' ||
+    /\.(mp4|mkv|avi|mov|m4v|webm)$/.test(url) ||
+    url.includes('/movie/') ||
+    url.includes('/series/') ||
+    /(film|movie|cinema|cinéma|vod|serie|série|netflix|disney|prime|apple|hbo)/i.test(grp)
+  );
+}
+
+function mapChannelToVodItem(ch: Channel): VodItem {
+  const grp = String(ch.group || '').toLowerCase();
+  let catKey = 'm3u_vod';
+  let catLabel = ch.playlistName || ch.group || 'Ajouts M3U';
+  if (grp.includes('netflix')) { catKey = 'netflix'; catLabel = 'Netflix'; }
+  else if (grp.includes('disney')) { catKey = 'disney'; catLabel = 'Disney+'; }
+  else if (grp.includes('prime') || grp.includes('amazon')) { catKey = 'prime'; catLabel = 'Prime Video'; }
+  else if (grp.includes('apple')) { catKey = 'apple'; catLabel = 'Apple TV+'; }
+  else if (grp.includes('hbo') || grp.includes('max')) { catKey = 'hbo'; catLabel = 'HBO Max'; }
+  else if (grp.includes('serie') || grp.includes('série')) { catKey = 'series'; catLabel = 'Séries'; }
+  else if (grp.includes('anim') || grp.includes('kid')) { catKey = 'animation'; catLabel = 'Animation'; }
+
+  const fallbackBackdrop = ch.logo && ch.logo.startsWith('http')
+    ? ch.logo
+    : 'https://images.unsplash.com/photo-1536440136628-849c177e76a1?w=800&q=80';
+  return {
+    id: `m3uvod_${ch.id}`,
+    title: ch.name,
+    category: catKey,
+    categoryLabel: catLabel,
+    type: catKey === 'series' ? 'serie' : 'film',
+    poster: fallbackBackdrop,
+    backdrop: fallbackBackdrop,
+    year: '',
+    quality: ch.badge === '4K' ? '4K' : 'HD',
+    url: ch.url,
+    group: ch.group || ch.playlistName || 'M3U Cloud',
+  };
+}
 
 interface VodPosterCardProps {
   item: VodItem;
@@ -119,6 +165,7 @@ const VodPosterCard = memo(function VodPosterCard({
 });
 
 export const VodSection = memo(function VodSection({
+  channels,
   onPlayVod,
   isTvMode = false,
 }: VodSectionProps) {
@@ -130,12 +177,34 @@ export const VodSection = memo(function VodSection({
   const [focusedCardId, setFocusedCardId] = useState<string | null>(null);
   const [selectedVodForModal, setSelectedVodForModal] = useState<VodItem | null>(null);
 
+  // Fusionner les films/séries des playlists M3U Cloud de l'admin EN PREMIER avec le catalogue VOD statique
+  const m3uVodItems = useMemo(() => {
+    const out: VodItem[] = [];
+    const seen = new Set<string>();
+    for (const ch of channels || []) {
+      if (!ch || !ch.name || !ch.url) continue;
+      if (!isVodChannelEntry(ch)) continue;
+      const isCloudM3u = Boolean(ch.isM3u || String(ch.id || '').startsWith('m3u_'));
+      if (!isCloudM3u) continue;
+      const k = `${ch.name.toLowerCase()}__${ch.url}`;
+      if (!seen.has(k)) {
+        seen.add(k);
+        out.push(mapChannelToVodItem(ch));
+      }
+    }
+    return out.slice(0, 300);
+  }, [channels]);
+
+  const combinedVodItems = useMemo(() => {
+    return m3uVodItems.length > 0 ? [...m3uVodItems, ...allVodItems] : allVodItems;
+  }, [m3uVodItems]);
+
   const heroItems = useMemo(() => {
-    const picks = allVodItems.filter(
-      (v) => v.poster && v.poster.includes('image.tmdb.org') && v.title.length > 3
+    const picks = combinedVodItems.filter(
+      (v) => v.poster && v.poster.startsWith('http') && v.title.length > 3
     );
     return picks.slice(0, 8);
-  }, []);
+  }, [combinedVodItems]);
 
   const currentHero = heroItems[heroIndex] || heroItems[0];
 
@@ -148,16 +217,17 @@ export const VodSection = memo(function VodSection({
     return () => clearInterval(timer);
   }, [selectedCategory, selectedVodForModal, heroItems.length]);
 
-  const recentMovies = useMemo(() => allVodItems.filter((v) => v.category === 'recents').slice(0, 25), []);
-  const netflixItems = useMemo(() => allVodItems.filter((v) => v.category === 'netflix').slice(0, 25), []);
-  const disneyItems = useMemo(() => allVodItems.filter((v) => v.category === 'disney').slice(0, 25), []);
-  const primeItems = useMemo(() => allVodItems.filter((v) => v.category === 'prime').slice(0, 25), []);
-  const seriesItems = useMemo(() => allVodItems.filter((v) => v.category === 'series').slice(0, 25), []);
+  const recentMovies = useMemo(() => combinedVodItems.filter((v) => v.category === 'recents').slice(0, 25), [combinedVodItems]);
+  const netflixItems = useMemo(() => combinedVodItems.filter((v) => v.category === 'netflix').slice(0, 25), [combinedVodItems]);
+  const disneyItems = useMemo(() => combinedVodItems.filter((v) => v.category === 'disney').slice(0, 25), [combinedVodItems]);
+  const primeItems = useMemo(() => combinedVodItems.filter((v) => v.category === 'prime').slice(0, 25), [combinedVodItems]);
+  const seriesItems = useMemo(() => combinedVodItems.filter((v) => v.category === 'series').slice(0, 25), [combinedVodItems]);
 
   const filteredCategoryItems = useMemo(() => {
     if (selectedCategory === 'tous') return null;
-    return allVodItems.filter((v) => v.category === selectedCategory).slice(0, 120);
-  }, [selectedCategory]);
+    if (selectedCategory === 'm3u_vod') return m3uVodItems.slice(0, 150);
+    return combinedVodItems.filter((v) => v.category === selectedCategory).slice(0, 120);
+  }, [selectedCategory, combinedVodItems, m3uVodItems]);
 
   // Formats Nuvio : Portrait 126x189 (ratio 0.675, rayon 12dp)
   const cardWidth = isTvMode ? 144 : 126;
@@ -166,13 +236,19 @@ export const VodSection = memo(function VodSection({
   const platformCardHeight = isTvMode ? 90 : 76;
   const heroHeight = isTvMode ? 320 : Math.min(Math.max(Math.round(height * 0.56), 360), 540);
 
-  const railConfigs = [
-    { key: 'recents', title: 'Films Récents & Populaires', items: recentMovies, badge: undefined },
-    { key: 'netflix', title: 'Netflix Exclusivités', items: netflixItems, badge: undefined },
-    { key: 'disney', title: 'Disney+ & Marvel', items: disneyItems, badge: undefined },
-    { key: 'prime', title: 'Prime Video & Action', items: primeItems, badge: undefined },
-    { key: 'series', title: 'Séries Incontournables', items: seriesItems, badge: 'SÉRIE' },
-  ];
+  const railConfigs = useMemo(() => {
+    const rails = [
+      ...(m3uVodItems.length > 0
+        ? [{ key: 'm3u_vod', title: `Ajouts Admin M3U (${m3uVodItems.length})`, items: m3uVodItems.slice(0, 25), badge: 'M3U' }]
+        : []),
+      { key: 'recents', title: 'Films Récents & Populaires', items: recentMovies, badge: undefined },
+      { key: 'netflix', title: 'Netflix Exclusivités', items: netflixItems, badge: undefined },
+      { key: 'disney', title: 'Disney+ & Marvel', items: disneyItems, badge: undefined },
+      { key: 'prime', title: 'Prime Video & Action', items: primeItems, badge: undefined },
+      { key: 'series', title: 'Séries Incontournables', items: seriesItems, badge: 'SÉRIE' },
+    ];
+    return rails;
+  }, [m3uVodItems, recentMovies, netflixItems, disneyItems, primeItems, seriesItems]);
 
   if (selectedVodForModal) {
     const detailItem = selectedVodForModal;
@@ -502,20 +578,31 @@ export const VodSection = memo(function VodSection({
                     ]}
                   >
                     <NuvioCardDepth radius={NUVIO_TOKENS.radius.poster} />
-                    {item.logo ? (
-                      <Image
-                        source={{ uri: item.logo }}
-                        style={{ width: '78%', height: 30 }}
-                        contentFit="contain"
-                      />
-                    ) : (
-                      <View style={{ alignItems: 'center', justifyContent: 'center' }}>
-                        <Ionicons name="layers-outline" size={20} color={item.color} />
-                        <Text style={[styles.liveCardName, { marginTop: 4, color: item.color }]}>
-                          {item.name}
-                        </Text>
-                      </View>
-                    )}
+                    <View style={{ alignItems: 'center', justifyContent: 'center', paddingHorizontal: 8 }}>
+                      <Text
+                        style={{
+                          color: item.color,
+                          fontSize: item.wordmarkStyle === 'netflix' ? 17 : item.wordmarkStyle === 'hbo' ? 16 : 15,
+                          fontWeight: '800',
+                          letterSpacing: item.wordmarkStyle === 'netflix' ? 1.4 : item.wordmarkStyle === 'hbo' ? 1.2 : 0.2,
+                          textAlign: 'center',
+                        }}
+                        numberOfLines={1}
+                      >
+                        {item.wordmarkStyle === 'apple' ? ' TV+' : item.name}
+                      </Text>
+                      <Text
+                        style={{
+                          color: NUVIO_TOKENS.textMuted,
+                          fontSize: 10.5,
+                          fontWeight: '600',
+                          marginTop: 3,
+                        }}
+                        numberOfLines={1}
+                      >
+                        {item.sub}
+                      </Text>
+                    </View>
                   </Pressable>
                 );
               })}

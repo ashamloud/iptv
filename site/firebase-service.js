@@ -651,9 +651,17 @@
             const allChannels = [];
             const chunkPromises = [];
 
-            playlistsSnap.forEach(doc => {
+            const sortedDocs = [];
+            playlistsSnap.forEach(doc => sortedDocs.push(doc));
+            sortedDocs.sort((a, b) => {
+                const ta = a.data()?.createdAt?.toMillis ? a.data().createdAt.toMillis() : 0;
+                const tb = b.data()?.createdAt?.toMillis ? b.data().createdAt.toMillis() : 0;
+                return tb - ta;
+            });
+
+            sortedDocs.forEach(doc => {
                 chunkPromises.push(
-                    doc.ref.collection('chunks').limit(25).get().then(cs => {
+                    doc.ref.collection('chunks').limit(15).get().then(cs => {
                         cs.forEach(cd => {
                             const data = cd.data();
                             if (data && data.channelsJson) {
