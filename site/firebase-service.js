@@ -653,7 +653,7 @@
 
             playlistsSnap.forEach(doc => {
                 chunkPromises.push(
-                    doc.ref.collection('chunks').get().then(cs => {
+                    doc.ref.collection('chunks').limit(25).get().then(cs => {
                         cs.forEach(cd => {
                             const data = cd.data();
                             if (data && data.channelsJson) {

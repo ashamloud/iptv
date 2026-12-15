@@ -337,12 +337,16 @@ export const FirebaseService = {
       });
 
       const allChannels: Channel[] = [];
-      const chunkPromises = activePlaylists.map(async (doc: any) => {
-        try {
+      const MAX_CHUNK_PAGES_PER_PLAYLIST = 25; // Jusqu'à ~5 000 chaînes / playlist (évite OOM Android sur exports Xtream 1M+)
+
+      const chunkResults = await Promise.allSettled(
+        activePlaylists.map(async (doc: any) => {
+          const playlistList: Channel[] = [];
           const docBaseUrl = String(doc.name || '').startsWith('http')
             ? doc.name
             : `https://firestore.googleapis.com/v1/${doc.name}`;
           let chunkToken = '';
+          let pageCount = 0;
           do {
             const cParam = chunkToken ? `&pageToken=${encodeURIComponent(chunkToken)}` : '';
             const chunksUrl = `${docBaseUrl}/chunks?pageSize=100&_t=${Date.now()}${cParam}`;
@@ -363,10 +367,10 @@ export const FirebaseService = {
                     if (Array.isArray(parsed)) {
                       parsed.forEach((c: any) => {
                         if (c && c.name && c.url) {
-                          allChannels.push({
+                          playlistList.push({
                             ...c,
-                            id: c.id || `m3u_${allChannels.length}_${c.name}`,
-                            category: c.category || 'general',
+                            id: c.id || `m3u_${playlistList.length}_${c.name}`,
+                            category: c.category || 'tous',
                             group: c.group || 'M3U Cloud',
                           });
                         }
@@ -377,11 +381,17 @@ export const FirebaseService = {
               });
             }
             chunkToken = chunksData.nextPageToken || '';
-          } while (chunkToken);
-        } catch {}
-      });
+            pageCount++;
+          } while (chunkToken && pageCount < MAX_CHUNK_PAGES_PER_PLAYLIST);
+          return playlistList;
+        })
+      );
 
-      await Promise.all(chunkPromises);
+      for (const r of chunkResults) {
+        if (r.status === 'fulfilled' && Array.isArray(r.value)) {
+          allChannels.push(...r.value);
+        }
+      }
       return allChannels;
     } catch {
       return [];

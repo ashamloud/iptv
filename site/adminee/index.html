@@ -2451,7 +2451,12 @@
                         }
 
                         const pfx = 'm3u_' + Date.now();
-                        const parsed = parseM3uText(rawContent, pfx);
+                        let parsed = parseM3uText(rawContent, pfx);
+                        const rawCount = parsed.length;
+                        if (parsed.length > 5000) {
+                            const liveOnly = parsed.filter(c => !/\.(mp4|mkv|avi|mov)$/i.test(String(c.url || '').split('?')[0]));
+                            parsed = (liveOnly.length > 0 ? liveOnly : parsed).slice(0, 5000);
+                        }
 
                         if (!parsed.length) {
                             statusEl.textContent = '❌ Aucun flux valide détecté dans cette source.';
@@ -2460,7 +2465,9 @@
                         }
 
                         parsedM3uChannelsBuffer = parsed;
-                        statusEl.textContent = `✅ ${parsed.length.toLocaleString('fr-FR')} chaînes détectées !`;
+                        statusEl.textContent = rawCount > parsed.length
+                            ? `✅ ${parsed.length.toLocaleString('fr-FR')} chaînes Live optimisées (filtrées sur ${rawCount.toLocaleString('fr-FR')} entrées pour fluidité mobile/TV) !`
+                            : `✅ ${parsed.length.toLocaleString('fr-FR')} chaînes détectées !`;
                         previewSummary.textContent = `Aperçu : ${parsed.length.toLocaleString('fr-FR')} chaînes prêtes à être injectées`;
 
                         // Afficher 6 échantillons

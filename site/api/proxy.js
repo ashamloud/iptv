@@ -208,7 +208,28 @@ module.exports = async function handler(req, res) {
         );
 
         if (isRawMode) {
-            const buf = await streamToBuffer(upstream);
+            const MAX_RAW_BYTES = 4 * 1024 * 1024; // 4 Mo max pour rester sous le plafond Serverless Vercel (4.5 Mo)
+            const chunks = [];
+            let totalBytes = 0;
+            await new Promise((resolve, reject) => {
+                upstream.on("data", (chunk) => {
+                    if (totalBytes < MAX_RAW_BYTES) {
+                        const slice = totalBytes + chunk.length > MAX_RAW_BYTES
+                            ? chunk.subarray(0, MAX_RAW_BYTES - totalBytes)
+                            : chunk;
+                        chunks.push(slice);
+                        totalBytes += slice.length;
+                    }
+                    if (totalBytes >= MAX_RAW_BYTES) {
+                        upstream.destroy();
+                        resolve();
+                    }
+                });
+                upstream.on("end", resolve);
+                upstream.on("close", resolve);
+                upstream.on("error", reject);
+            });
+            const buf = Buffer.concat(chunks);
             res.statusCode = 200;
             res.setHeader("Content-Type", "text/plain; charset=utf-8");
             res.setHeader("Content-Length", buf.length);
