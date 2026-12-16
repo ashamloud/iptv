@@ -19,6 +19,7 @@ export interface Channel {
   userAgent?: string;
   referrer?: string;
   isM3u?: boolean;
+  playlistId?: string;
   playlistName?: string;
 }
 

@@ -3,6 +3,7 @@
 // Solution 3 : 1 Compte = 1 Numéro Unique = 1 Seul Écran Actif
 // ═══════════════════════════════════════════════════════════════
 
+import { Platform } from 'react-native';
 import { Channel } from '../data/channels';
 import { StorageService } from './storage';
 
@@ -87,6 +88,18 @@ export function normalizePhone(rawPhone: string): string {
 export interface DisabledChannelsData {
   ids: string[];
   names: string[];
+  urls: string[];
+  deletedIds: string[];
+  deletedNames: string[];
+  deletedUrls: string[];
+}
+
+export interface CatalogSyncData {
+  disabled: { ids: string[]; names: string[]; urls: string[] };
+  deleted: { ids: string[]; names: string[]; urls: string[] };
+  m3uChannels: Channel[];
+  playlistsCount: number;
+  source: 'server' | 'firestore';
 }
 
 export interface AdminMessage {
@@ -114,86 +127,138 @@ export const FirebaseService = {
     }
   },
 
-  // ── 1. Chaînes désactivées ET chaînes signalées (retourne null si erreur réseau pour distinguer d'un catalogue 0) ──
+  // ── 1. Chaînes masquées (disabled_channels) et supprimées (deleted_channels) ──
+  // Note: reported_channels n'est PAS masqué automatiquement avant décision de l'admin.
+  // Retourne null en cas d'erreur réseau/HTTP pour ne jamais écraser le cache local.
   async getDisabledChannels(): Promise<DisabledChannelsData | null> {
-    try {
-      const allIds: string[] = [];
-      const allNames: string[] = [];
-
-      // A. Chaînes masquées par l'admin (disabled_channels)
+    const readCollection = async (collectionName: string) => {
+      const ids: string[] = [];
+      const names: string[] = [];
+      const urls: string[] = [];
       let pageToken = '';
       do {
         const tokenParam = pageToken ? `&pageToken=${encodeURIComponent(pageToken)}` : '';
-        const url = `${FIRESTORE_BASE}/disabled_channels?pageSize=300${tokenParam}`;
+        const url = `${FIRESTORE_BASE}/${collectionName}?pageSize=300${tokenParam}`;
         const res = await fetch(url, {
           headers: {
             'Cache-Control': 'no-cache, no-store, must-revalidate',
             'Pragma': 'no-cache'
           }
         });
-        if (!res.ok) break;
+        if (!res.ok) {
+          throw new Error(`HTTP_${res.status}_${collectionName}`);
+        }
         const data = await res.json();
-        if (data.documents) {
+        if (Array.isArray(data.documents)) {
           data.documents.forEach((doc: any) => {
-            const parts = doc.name.split('/');
+            const parts = String(doc.name || '').split('/');
             const docId = parts[parts.length - 1];
-            if (docId) allIds.push(String(docId));
+            if (docId) ids.push(String(docId));
             const chId =
               doc.fields?.channelId?.stringValue ||
               doc.fields?.channelId?.integerValue ||
               doc.fields?.id?.stringValue ||
               doc.fields?.id?.integerValue;
-            if (chId) allIds.push(String(chId));
+            if (chId) ids.push(String(chId));
             const name = doc.fields?.name?.stringValue;
-            if (name) allNames.push(name.toLowerCase().trim());
+            if (name) names.push(name.toLowerCase().trim());
+            const chUrl = doc.fields?.url?.stringValue;
+            if (chUrl) urls.push(chUrl.trim());
           });
         }
         pageToken = data.nextPageToken || '';
       } while (pageToken);
+      return {
+        ids: Array.from(new Set(ids)),
+        names: Array.from(new Set(names)),
+        urls: Array.from(new Set(urls)),
+      };
+    };
 
-      // B. Chaînes signalées comme HS (reported_channels) — Masquées pour le public
-      pageToken = '';
-      do {
-        const tokenParam = pageToken ? `&pageToken=${encodeURIComponent(pageToken)}` : '';
-        const url = `${FIRESTORE_BASE}/reported_channels?pageSize=300${tokenParam}`;
-        const res = await fetch(url, {
-          headers: {
-            'Cache-Control': 'no-cache, no-store, must-revalidate',
-            'Pragma': 'no-cache'
-          }
-        });
-        if (!res.ok) break;
-        const data = await res.json();
-        if (data.documents) {
-          data.documents.forEach((doc: any) => {
-            const parts = doc.name.split('/');
-            const docId = parts[parts.length - 1];
-            if (docId) allIds.push(String(docId));
-            const chId =
-              doc.fields?.id?.stringValue ||
-              doc.fields?.id?.integerValue ||
-              doc.fields?.channelId?.stringValue ||
-              doc.fields?.channelId?.integerValue;
-            if (chId) allIds.push(String(chId));
-            const name = doc.fields?.name?.stringValue;
-            if (name) allNames.push(name.toLowerCase().trim());
-          });
-        }
-        pageToken = data.nextPageToken || '';
-      } while (pageToken);
+    try {
+      const [disabled, deleted] = await Promise.all([
+        readCollection('disabled_channels'),
+        readCollection('deleted_channels').catch(() => ({ ids: [], names: [], urls: [] })),
+      ]);
 
       return {
-        ids: Array.from(new Set(allIds)),
-        names: Array.from(new Set(allNames))
+        ids: disabled.ids,
+        names: disabled.names,
+        urls: disabled.urls,
+        deletedIds: deleted.ids,
+        deletedNames: deleted.names,
+        deletedUrls: deleted.urls,
       };
     } catch {
       return null;
     }
   },
 
-  // ── 2. Signalement d'une chaîne HS (via backend sécurisé rate-limité) ──
-  async reportChannel(channel: Channel): Promise<boolean> {
+  // ── 1b. Synchronisation Catalogue Complète (API Serveur prioritaire + Fallback Firestore REST) ──
+  async getCatalogSync(): Promise<CatalogSyncData | null> {
+    // 1) Tenter l'endpoint serveur Vercel (/api/auth/catalog/sync) — rapide et contournant les limites client
     try {
+      const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+      const timer = controller ? setTimeout(() => controller.abort(), 7000) : null;
+      const res = await fetch(`${API_BASE}/catalog/sync`, {
+        headers: { 'Cache-Control': 'no-cache, no-store' },
+        ...(controller ? { signal: controller.signal } : {}),
+      });
+      if (timer) clearTimeout(timer);
+      if (res.ok) {
+        const data = await res.json();
+        if (data && data.disabled && Array.isArray(data.m3uChannels)) {
+          return {
+            disabled: {
+              ids: Array.isArray(data.disabled.ids) ? data.disabled.ids : [],
+              names: Array.isArray(data.disabled.names) ? data.disabled.names : [],
+              urls: Array.isArray(data.disabled.urls) ? data.disabled.urls : [],
+            },
+            deleted: {
+              ids: Array.isArray(data.deleted?.ids) ? data.deleted.ids : [],
+              names: Array.isArray(data.deleted?.names) ? data.deleted.names : [],
+              urls: Array.isArray(data.deleted?.urls) ? data.deleted.urls : [],
+            },
+            m3uChannels: data.m3uChannels as Channel[],
+            playlistsCount: Array.isArray(data.playlists) ? data.playlists.length : 0,
+            source: 'server',
+          };
+        }
+      }
+    } catch {}
+
+    // 2) Fallback direct sur Firestore REST (strict sur les erreurs HTTP)
+    const [disabledData, m3uChannels] = await Promise.all([
+      this.getDisabledChannels(),
+      this.getM3uChannels(),
+    ]);
+
+    if (!disabledData && !m3uChannels) return null;
+
+    return {
+      disabled: disabledData
+        ? { ids: disabledData.ids, names: disabledData.names, urls: disabledData.urls }
+        : { ids: [], names: [], urls: [] },
+      deleted: disabledData
+        ? { ids: disabledData.deletedIds, names: disabledData.deletedNames, urls: disabledData.deletedUrls }
+        : { ids: [], names: [], urls: [] },
+      m3uChannels: m3uChannels || [],
+      playlistsCount: 0,
+      source: 'firestore',
+    };
+  },
+
+  // ── 2. Signalement d'une chaîne HS (via backend sécurisé rate-limité) ──
+  async reportChannel(
+    channel: Channel,
+    options?: { reason?: string; source?: string; reportedBy?: string }
+  ): Promise<{ success: boolean; error?: string }> {
+    try {
+      const platform = Platform.isTV ? 'Android TV' : Platform.OS === 'android' ? 'Android Mobile' : Platform.OS;
+      const source =
+        options?.source ||
+        channel.playlistName ||
+        (channel.isM3u ? 'M3U Cloud' : channel.group || channel.category || 'Catalogue BOKK');
       const res = await fetch(`${API_BASE}/channels/report`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -201,13 +266,20 @@ export const FirebaseService = {
           channelId: String(channel.id),
           name: channel.name,
           group: channel.group || channel.category || 'Direct',
+          source,
+          platform,
+          reportedBy: options?.reportedBy || 'Utilisateur App',
           url: channel.url || '',
-          errorDetails: 'erreur_lecture'
+          errorDetails: options?.reason || 'erreur_lecture'
         })
       });
-      return res.ok;
-    } catch {
-      return false;
+      const data = await res.json().catch(() => ({}));
+      if (res.ok && data.success) {
+        return { success: true };
+      }
+      return { success: false, error: data.message || data.error || `HTTP ${res.status}` };
+    } catch (e: any) {
+      return { success: false, error: e?.message || 'Erreur réseau' };
     }
   },
 
@@ -309,8 +381,8 @@ export const FirebaseService = {
     } catch {}
   },
 
-  // ── 5. Chaînes M3U Cloud synchronisées (avec anti-cache + préfixe HTTPS complet) ──
-  async getM3uChannels(): Promise<Channel[]> {
+  // ── 5. Chaînes M3U Cloud synchronisées (tri chunkIndex numérique + deletedKeys + null sur erreur HTTP) ──
+  async getM3uChannels(): Promise<Channel[] | null> {
     try {
       const playlistDocs: any[] = [];
       let plPageToken = '';
@@ -323,7 +395,7 @@ export const FirebaseService = {
             'Pragma': 'no-cache'
           }
         });
-        if (!res.ok) break;
+        if (!res.ok) return null;
         const data = await res.json();
         if (Array.isArray(data.documents)) playlistDocs.push(...data.documents);
         plPageToken = data.nextPageToken || '';
@@ -349,7 +421,15 @@ export const FirebaseService = {
       const chunkResults = await Promise.allSettled(
         activePlaylists.map(async (doc: any) => {
           const playlistList: Channel[] = [];
+          const docParts = String(doc.name || '').split('/');
+          const playlistId = docParts[docParts.length - 1] || 'm3u';
           const playlistName = doc.fields?.name?.stringValue || 'M3U Cloud';
+          const rawDeleted = doc.fields?.deletedKeys?.arrayValue?.values || [];
+          const deletedSet = new Set(
+            rawDeleted
+              .map((v: any) => String(v?.stringValue || '').toLowerCase().trim())
+              .filter(Boolean)
+          );
           const docBaseUrl = String(doc.name || '').startsWith('http')
             ? doc.name
             : `https://firestore.googleapis.com/v1/${doc.name}`;
@@ -364,23 +444,32 @@ export const FirebaseService = {
           if (!chunksRes.ok) return playlistList;
           const chunksData = await chunksRes.json();
           if (Array.isArray(chunksData.documents)) {
-            chunksData.documents.forEach((cd: any) => {
+            const sortedChunks = [...chunksData.documents].sort((ca: any, cb: any) => {
+              const ia = Number(ca.fields?.chunkIndex?.integerValue ?? ca.fields?.chunkIndex?.stringValue ?? 0);
+              const ib = Number(cb.fields?.chunkIndex?.integerValue ?? cb.fields?.chunkIndex?.stringValue ?? 0);
+              return ia - ib;
+            });
+            sortedChunks.forEach((cd: any) => {
               const rawJson = cd.fields?.channelsJson?.stringValue;
               if (rawJson) {
                 try {
                   const parsed = JSON.parse(rawJson);
                   if (Array.isArray(parsed)) {
                     parsed.forEach((c: any) => {
-                      if (c && c.name && c.url && !ADULT_RE.test(`${c.name} ${c.group || ''}`)) {
-                        playlistList.push({
-                          ...c,
-                          id: c.id || `m3u_${playlistList.length}_${c.name}`,
-                          category: c.category || 'tous',
-                          group: c.group || playlistName,
-                          isM3u: true,
-                          playlistName,
-                        });
-                      }
+                      if (!c || !c.name || !c.url) return;
+                      if (ADULT_RE.test(`${c.name} ${c.group || ''}`)) return;
+                      const sigUrl = `url:${String(c.url || '').trim().toLowerCase()}`;
+                      const sigName = `name:${String(c.name || '').toLowerCase().trim()}`;
+                      if (deletedSet.has(sigUrl) || deletedSet.has(sigName)) return;
+                      playlistList.push({
+                        ...c,
+                        id: c.id || `m3u_${playlistId}_${playlistList.length}`,
+                        category: c.category || 'tous',
+                        group: c.group || playlistName,
+                        isM3u: true,
+                        playlistId,
+                        playlistName,
+                      });
                     });
                   }
                 } catch {}
@@ -398,7 +487,7 @@ export const FirebaseService = {
       }
       return allChannels;
     } catch {
-      return [];
+      return null;
     }
   },
 

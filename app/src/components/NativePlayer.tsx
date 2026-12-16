@@ -42,6 +42,7 @@ export interface NativePlayerProps {
   onToggleFavorite?: () => void;
   isFullscreen?: boolean;
   onToggleFullscreen?: (fullscreen: boolean) => void;
+  userAccount?: string;
 }
 
 function isStreamHls(uri: string, channel?: Channel, forceHls: boolean = false): boolean {
@@ -195,7 +196,8 @@ export function NativePlayer({
   isFavorite = false,
   onToggleFavorite,
   isFullscreen,
-  onToggleFullscreen
+  onToggleFullscreen,
+  userAccount
 }: NativePlayerProps) {
   const [internalFullscreen, setInternalFullscreen] = useState<boolean>(false);
   const isPlayerFullscreen = isFullscreen !== undefined ? isFullscreen : internalFullscreen;
@@ -775,14 +777,30 @@ export function NativePlayer({
     };
   }, [channel.id]);
 
-  const handleReport = async () => {
+  const handleReport = async (reasonOverride?: string) => {
     if (isReported) return;
-    const ok = await FirebaseService.reportChannel(channel);
-    if (ok) {
+    const reason =
+      typeof reasonOverride === 'string' && reasonOverride.trim()
+        ? reasonOverride.trim()
+        : (statusMessage || 'Chaîne signalée par un utilisateur');
+    const reporter =
+      userAccount ||
+      (subscriber ? `${subscriber.prenom || 'Abonné'} (${subscriber.phone || subscriber.id})` : 'Visiteur');
+    const res = await FirebaseService.reportChannel(channel, {
+      reason,
+      source: channel.playlistName || (channel.isM3u ? 'M3U Cloud' : channel.group || 'Catalogue BOKK'),
+      reportedBy: reporter,
+    });
+    if (res.success) {
       setIsReported(true);
       Alert.alert(
         'Signalement transmis',
         `Le problème sur "${channel.name}" a été envoyé à l'administrateur.`
+      );
+    } else {
+      Alert.alert(
+        'Envoi impossible',
+        `Impossible de transmettre le signalement pour le moment (${res.error || 'Erreur réseau'}).`
       );
     }
   };
@@ -918,7 +936,7 @@ export function NativePlayer({
 
                 <PlayerButton
                   style={[styles.reportBtn, isReported && styles.reportBtnDone]}
-                  onPress={handleReport}
+                  onPress={() => handleReport('Signalement lecteur')}
                   accessibilityLabel="Signaler un flux HS"
                 >
                   <Ionicons
@@ -1118,7 +1136,7 @@ export function NativePlayer({
 
               <ModalActionBtn
                 style={styles.ghostModalBtn}
-                onPress={handleReport}
+                onPress={() => handleReport(statusMessage || 'Flux HS depuis écran erreur')}
               >
                 <Text style={styles.ghostModalBtnText}>Signaler</Text>
               </ModalActionBtn>

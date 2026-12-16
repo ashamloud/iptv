@@ -36,6 +36,10 @@ service cloud.firestore {
       allow read: if true;
       allow write: if false;
     }
+    match /deleted_channels/{docId} {
+      allow read: if true;
+      allow write: if false;
+    }
     match /reported_channels/{docId} {
       allow read: if true;
       allow write: if false;

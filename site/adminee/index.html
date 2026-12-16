@@ -736,9 +736,12 @@
                 </div>
 
                 <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px;">
-                    <div style="display:flex; gap:10px;">
+                    <div style="display:flex; gap:10px; flex-wrap:wrap;">
                         <button class="btn-action" id="btn-parse-m3u" style="background:var(--brand); color:#fff; font-weight:700;">
                             🔍 Analyser & Prévisualiser les chaînes
+                        </button>
+                        <button class="btn-action" id="btn-direct-url-m3u" style="background:#10b981; color:#fff; font-weight:700;" title="Téléchargement direct côté serveur (idéal pour Xtream Codes et grosses listes)">
+                            ⚡ Importer l'URL via Serveur
                         </button>
                         <button class="btn-action btn-action-secondary" id="btn-cancel-m3u">
                             Annuler
@@ -757,6 +760,48 @@
                     </div>
                     <div id="m3u-preview-samples" style="max-height:220px; overflow-y:auto; background:rgba(0,0,0,0.5); border-radius:10px; padding:10px; border:1px solid var(--border);"></div>
                 </div>
+            </div>
+
+            <!-- Panneau d'édition d'une playlist existante -->
+            <div id="m3u-edit-box" style="display:none; background:rgba(255,255,255,0.03); border:1px solid var(--brand); border-radius:14px; padding:18px; margin-bottom:20px;">
+                <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:12px;">
+                    <strong style="color:#fff;">✏️ Modifier la Playlist : <span id="m3u-edit-label" style="color:#60a5fa;"></span></strong>
+                    <button class="btn-action btn-action-secondary" id="btn-close-edit-m3u" style="padding:4px 10px;">✕</button>
+                </div>
+                <input type="hidden" id="m3u-edit-id">
+                <div style="display:grid; grid-template-columns:1fr 2fr; gap:12px; margin-bottom:12px;">
+                    <div>
+                        <label style="font-size:0.75rem; color:var(--text-muted); display:block; margin-bottom:4px;">Nom de la Playlist</label>
+                        <input type="text" id="m3u-edit-name" style="width:100%; background:rgba(0,0,0,0.4); border:1px solid var(--border); color:#fff; padding:9px 12px; border-radius:8px;">
+                    </div>
+                    <div>
+                        <label style="font-size:0.75rem; color:var(--text-muted); display:block; margin-bottom:4px;">Lien URL M3U / Xtream</label>
+                        <input type="url" id="m3u-edit-url" style="width:100%; background:rgba(0,0,0,0.4); border:1px solid var(--border); color:#fff; padding:9px 12px; border-radius:8px;">
+                    </div>
+                </div>
+                <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px;">
+                    <label style="display:flex; align-items:center; gap:8px; font-size:0.82rem; color:#cbd5e1; cursor:pointer;">
+                        <input type="checkbox" id="m3u-edit-refresh" checked>
+                        Réactualiser les chaînes depuis cette URL (conserve vos suppressions individuelles)
+                    </label>
+                    <button class="btn-action" id="btn-save-edit-m3u" style="background:#10b981; color:#fff; font-weight:700;">💾 Enregistrer les modifications</button>
+                </div>
+            </div>
+
+            <!-- Panneau d'inspection & suppression individuelle des chaînes d'une playlist -->
+            <div id="m3u-channels-drawer" style="display:none; background:rgba(15,23,42,0.85); border:1px solid var(--border); border-radius:14px; padding:18px; margin-bottom:20px;">
+                <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; margin-bottom:12px;">
+                    <div>
+                        <strong style="color:#fff; font-size:1rem;">📺 Chaînes de : <span id="m3u-drawer-title" style="color:#60a5fa;"></span></strong>
+                        <span id="m3u-drawer-count" style="font-size:0.8rem; color:var(--text-muted); margin-left:8px;"></span>
+                    </div>
+                    <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
+                        <input type="text" id="m3u-drawer-search" placeholder="Filtrer cette playlist..." style="background:rgba(0,0,0,0.4); border:1px solid var(--border); color:#fff; padding:7px 12px; border-radius:8px; font-size:0.82rem; width:220px;">
+                        <button class="btn-action btn-action-secondary" id="btn-close-m3u-drawer" style="padding:6px 12px;">✕ Fermer</button>
+                    </div>
+                </div>
+                <div id="m3u-drawer-list" style="max-height:420px; overflow-y:auto;"></div>
+                <div id="m3u-drawer-pager" style="display:flex; justify-content:space-between; align-items:center; margin-top:12px;"></div>
             </div>
 
             <!-- Liste des playlists déjà enregistrées -->
@@ -859,7 +904,7 @@
     <!-- Scripts -->
     <script src="https://www.gstatic.com/firebasejs/10.8.0/firebase-app-compat.js"></script>
     <script src="https://www.gstatic.com/firebasejs/10.8.0/firebase-firestore-compat.js"></script>
-    <script src="/firebase-service.js?v=10007"></script>
+    <script src="/firebase-service.js?v=10011"></script>
     <script src="/mpegts.js"></script>
     <script src="/hls.min.js"></script>
     <script src="/channels.js?v=10006"></script>
@@ -869,6 +914,10 @@
         'use strict';
 
         let disabledIdsSet = new Set();
+        let disabledList = [];
+        let deletedIdsSet = new Set();
+        let deletedList = [];
+        let m3uCloudChannelsCache = [];
         let reportedList = [];
         let hlsInstance = null;
         let mpegtsInstance = null;
@@ -947,11 +996,45 @@
             };
         });
 
+        function escHtml(v) {
+            return String(v ?? '')
+                .replace(/&/g, '&amp;')
+                .replace(/</g, '&lt;')
+                .replace(/>/g, '&gt;')
+                .replace(/"/g, '&quot;')
+                .replace(/'/g, '&#39;');
+        }
+
+        function formatAdminDate(val) {
+            if (!val) return 'Date inconnue';
+            const d = new Date(val);
+            if (isNaN(d.getTime())) return String(val);
+            return d.toLocaleString('fr-FR', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' });
+        }
+
+        function getMergedAdminChannels() {
+            const base = (window.channels || window.CHANNELS || []);
+            const map = new Map();
+            m3uCloudChannelsCache.forEach(c => {
+                if (c && c.id && !deletedIdsSet.has(String(c.id))) map.set(String(c.id), c);
+            });
+            base.forEach(c => {
+                if (c && c.id && !deletedIdsSet.has(String(c.id)) && !map.has(String(c.id))) {
+                    map.set(String(c.id), c);
+                }
+            });
+            return Array.from(map.values());
+        }
+
         function applyAdminSnapshot(data) {
             if (!data) return;
             latestAdminData = data;
             const dis = Array.isArray(data.disabledChannels) ? data.disabledChannels : [];
+            disabledList = dis;
             disabledIdsSet = new Set(dis.map(d => String(d.channelId || d.id)));
+            const del = Array.isArray(data.deletedChannels) ? data.deletedChannels : [];
+            deletedList = del;
+            deletedIdsSet = new Set(del.map(d => String(d.channelId || d.id)));
             reportedList = Array.isArray(data.reportedChannels) ? data.reportedChannels : [];
             subscribersList = Array.isArray(data.subscribers) ? data.subscribers : [];
             paymentClaimsList = Array.isArray(data.paymentClaims) ? data.paymentClaims : [];
@@ -961,6 +1044,7 @@
             updatePaywallButtonUI();
             renderReports();
             renderDisabledChannels();
+            renderAllChannels();
             renderSubscribers(document.getElementById('search-subscribers-input')?.value || '');
             renderPaymentClaims();
             renderM3uPlaylists();
@@ -1000,6 +1084,17 @@
                 forceAdminRelogin('Authentification administrateur requise.');
                 return;
             }
+
+            // Charger aussi les chaînes M3U Cloud actives pour l'onglet "Toutes les Chaînes"
+            try {
+                const syncRes = await fetch('/api/auth/catalog/sync');
+                if (syncRes.ok) {
+                    const syncData = await syncRes.json();
+                    if (Array.isArray(syncData.m3uChannels)) {
+                        m3uCloudChannelsCache = syncData.m3uChannels;
+                    }
+                }
+            } catch (e) {}
 
             renderAllChannels();
 
@@ -1850,42 +1945,49 @@
                     : scanStatus === 'offline'
                     ? '<span style="color:#e63946; font-weight:800; font-size:0.75rem; margin-left:6px; background:rgba(230,57,70,0.15); padding:2px 6px; border-radius:6px;" title="Flux HS ou inaccessible">❌</span>'
                     : '';
+                const repDate = formatAdminDate(r.lastReportedAt || r.firstReportedAt);
+                const repSource = r.source || r.group || 'Catalogue BOKK';
+                const repPlatform = r.platform || 'Client';
+                const repReason = r.lastError || r.reason || 'erreur_lecture';
+                const repUser = r.reportedBy || 'Visiteur';
 
                 const row = document.createElement('div');
                 row.className = 'channel-row' + (isDisabled ? ' is-disabled' : '');
                 row.innerHTML = `
                     <div class="ch-info">
-                        <span class="ch-id">#${idStr}</span>
+                        <span class="ch-id">#${escHtml(idStr)}</span>
                         <div>
-                            <div class="ch-name" style="display:flex; align-items:center; gap:6px;">
-                                <span>${r.name || 'Chaîne'}</span>
-                                <span class="scan-badge" id="scan-badge-${idStr}">${scanBadgeHtml}</span>
+                            <div class="ch-name" style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
+                                <span>${escHtml(r.name || 'Chaîne')}</span>
+                                <span class="scan-badge" id="scan-badge-${escHtml(idStr)}">${scanBadgeHtml}</span>
+                                <span style="font-size:0.7rem; background:rgba(245,158,11,0.14); color:#fbbf24; padding:2px 7px; border-radius:6px;">${Number(r.reportCount || 1)}×</span>
                             </div>
-                            <div class="ch-group">${r.group || 'Direct'} • Signalé ${r.reportCount || 1} fois</div>
+                            <div class="ch-group" style="display:flex; flex-wrap:wrap; gap:8px; margin-top:3px; font-size:0.75rem;">
+                                <span>📡 Source : <strong style="color:#cbd5e1;">${escHtml(repSource)}</strong></span>
+                                <span>📱 Plateforme : <strong style="color:#cbd5e1;">${escHtml(repPlatform)}</strong></span>
+                                <span>⚠ Motif : <strong style="color:#fca5a5;">${escHtml(repReason)}</strong></span>
+                                <span>👤 Par : <strong style="color:#93c5fd;">${escHtml(repUser)}</strong></span>
+                                <span>🕒 ${escHtml(repDate)}</span>
+                            </div>
                         </div>
                     </div>
-                    <div class="ch-actions">
-                        <button class="btn-icon btn-icon-test" data-chid="${idStr}">▶ Tester</button>
+                    <div class="ch-actions" style="flex-wrap:wrap;">
+                        <button class="btn-icon btn-icon-test" data-chid="${escHtml(idStr)}">▶ Tester</button>
                         ${isDisabled 
-                            ? `<button class="btn-icon btn-icon-enable" data-chid="${idStr}">✅ Réactiver</button>`
-                            : `<button class="btn-icon btn-icon-disable" data-chid="${idStr}">🚫 Masquer</button>`
+                            ? `<button class="btn-icon btn-icon-enable" data-chid="${escHtml(idStr)}">✅ Réactiver</button>`
+                            : `<button class="btn-icon btn-icon-disable" data-chid="${escHtml(idStr)}">🚫 Masquer</button>`
                         }
-                        <button class="btn-icon" style="background:transparent; color:var(--text-muted);" data-delid="${idStr}" title="Effacer le signalement">✕</button>
+                        <button class="btn-icon btn-icon-perm-del" style="background:rgba(239,68,68,0.18); color:#f87171; border:1px solid rgba(239,68,68,0.35);" data-chid="${escHtml(idStr)}" title="Supprimer définitivement la chaîne (ne revient plus après rafraîchissement)">🗑 Supprimer</button>
+                        <button class="btn-icon btn-icon-clear-report" style="background:transparent; color:var(--text-muted);" data-delid="${escHtml(idStr)}" title="Effacer le signalement sans masquer la chaîne">✕</button>
                     </div>
                 `;
 
-                // Actions
-                row.querySelector('[data-chid]')?.addEventListener('click', (e) => {
-                    if (e.target.classList.contains('btn-icon-test')) {
-                        testChannel(idStr, r.name, r.url);
-                    } else if (e.target.classList.contains('btn-icon-disable')) {
-                        toggleDisableChannel(idStr, r, true);
-                    } else if (e.target.classList.contains('btn-icon-enable')) {
-                        toggleDisableChannel(idStr, r, false);
-                    }
-                });
+                row.querySelector('.btn-icon-test')?.addEventListener('click', () => testChannel(idStr, r.name, r.url));
+                row.querySelector('.btn-icon-disable')?.addEventListener('click', () => toggleDisableChannel(idStr, r, true));
+                row.querySelector('.btn-icon-enable')?.addEventListener('click', () => toggleDisableChannel(idStr, r, false));
+                row.querySelector('.btn-icon-perm-del')?.addEventListener('click', () => permanentDeleteChannel(idStr, r));
 
-                row.querySelector('[data-delid]')?.addEventListener('click', async () => {
+                row.querySelector('.btn-icon-clear-report')?.addEventListener('click', async () => {
                     await adminApiPost('delete_report', { channelId: idStr });
                     row.remove();
                     showToast('Signalement effacé');
@@ -1941,10 +2043,9 @@
             }
 
             function getM3uSourcePrefix(ch) {
-                // Les chaînes M3U ont un id de type "m3u_TIMESTAMP_N" ou "m3u_<playlistId>_N"
                 const idStr = String(ch.id || '');
-                if (idStr.startsWith('m3u_')) {
-                    // Trouver quelle playlist
+                if (ch.playlistId) return ch.playlistId;
+                if (ch.isM3u || idStr.startsWith('m3u_')) {
                     for (const p of m3uPlaylistsList) {
                         if (ch.sourcePlaylistId === p.id || idStr.includes(p.id)) return p.id;
                     }
@@ -1953,14 +2054,29 @@
                 return '__static__';
             }
 
+            // Mettre à jour les options M3U du sélecteur source si de nouvelles playlists existent
+            const srcSelect = document.getElementById('ch-filter-source');
+            if (srcSelect) {
+                const currentVal = srcSelect.value;
+                Array.from(srcSelect.querySelectorAll('option[data-dynamic-m3u="1"]')).forEach(o => o.remove());
+                m3uPlaylistsList.forEach(p => {
+                    const opt = document.createElement('option');
+                    opt.value = p.id;
+                    opt.dataset.dynamicM3u = '1';
+                    opt.textContent = `🔗 ${p.name} (${(p.channelCount || 0).toLocaleString('fr-FR')} ch.)`;
+                    srcSelect.appendChild(opt);
+                });
+                srcSelect.value = currentVal;
+            }
+
             function applyFilters() {
                 const q = (searchInput ? searchInput.value : '').toLowerCase().trim();
                 const srcFilter = document.getElementById('ch-filter-source')?.value || '';
                 const catFilter = document.getElementById('ch-filter-cat')?.value || '';
 
-                const allChannels = window.channels || window.CHANNELS || [];
+                const allChannels = getMergedAdminChannels();
                 const filtered = allChannels.filter(c => {
-                    if (q && !String(c.id).includes(q) && !(c.name || '').toLowerCase().includes(q) && !(c.group || '').toLowerCase().includes(q)) return false;
+                    if (q && !String(c.id).toLowerCase().includes(q) && !(c.name || '').toLowerCase().includes(q) && !(c.group || '').toLowerCase().includes(q)) return false;
                     if (srcFilter) {
                         const src = getM3uSourcePrefix(c);
                         if (srcFilter === '__static__' && src !== '__static__') return false;
@@ -1986,31 +2102,33 @@
                         const src = getM3uSourcePrefix(ch);
                         if (src === '__static__') return '<span style="font-size:0.65rem; background:rgba(16,185,129,0.15); color:#10b981; padding:2px 6px; border-radius:6px;">📌 Statique</span>';
                         const pl = m3uPlaylistsList.find(p => src === p.id || String(ch.id).includes(p.id));
-                        return `<span style="font-size:0.65rem; background:rgba(0,112,243,0.12); color:#60a5fa; padding:2px 6px; border-radius:6px; max-width:140px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; display:inline-block;" title="${pl ? pl.url || pl.name : 'M3U'}">🔗 ${pl ? pl.name : 'M3U'}</span>`;
+                        return `<span style="font-size:0.65rem; background:rgba(0,112,243,0.12); color:#60a5fa; padding:2px 6px; border-radius:6px; max-width:140px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; display:inline-block;" title="${escHtml(pl ? pl.url || pl.name : 'M3U')}">🔗 ${escHtml(pl ? pl.name : (ch.playlistName || 'M3U'))}</span>`;
                     })();
 
                     const row = document.createElement('div');
                     row.className = 'channel-row' + (isDisabled ? ' is-disabled' : '');
                     row.innerHTML = `
                         <div class="ch-info">
-                            <span class="ch-id">#${idStr}</span>
+                            <span class="ch-id">#${escHtml(idStr)}</span>
                             <div>
-                                <div class="ch-name" style="display:flex; align-items:center; gap:6px;">${ch.name} ${srcLabel}</div>
-                                <div class="ch-group">${ch.group || ch.category || 'Direct'}</div>
+                                <div class="ch-name" style="display:flex; align-items:center; gap:6px;">${escHtml(ch.name)} ${srcLabel}</div>
+                                <div class="ch-group">${escHtml(ch.group || ch.category || 'Direct')}</div>
                             </div>
                         </div>
                         <div class="ch-actions">
-                            <button class="btn-icon btn-icon-test" data-chid="${idStr}">▶ Tester</button>
+                            <button class="btn-icon btn-icon-test" data-chid="${escHtml(idStr)}">▶ Tester</button>
                             ${isDisabled 
-                                ? `<button class="btn-icon btn-icon-enable" data-chid="${idStr}">✅ Réactiver</button>`
-                                : `<button class="btn-icon btn-icon-disable" data-chid="${idStr}">🚫 Masquer</button>`
+                                ? `<button class="btn-icon btn-icon-enable" data-chid="${escHtml(idStr)}">✅ Réactiver</button>`
+                                : `<button class="btn-icon btn-icon-disable" data-chid="${escHtml(idStr)}">🚫 Masquer</button>`
                             }
+                            <button class="btn-icon btn-icon-perm-del" style="background:rgba(239,68,68,0.18); color:#f87171; border:1px solid rgba(239,68,68,0.35);" title="Supprimer définitivement">🗑 Supprimer</button>
                         </div>
                     `;
 
                     row.querySelector('.btn-icon-test')?.addEventListener('click', () => testChannel(idStr, ch.name, ch.url));
                     row.querySelector('.btn-icon-disable')?.addEventListener('click', () => toggleDisableChannel(idStr, ch, true));
                     row.querySelector('.btn-icon-enable')?.addEventListener('click', () => toggleDisableChannel(idStr, ch, false));
+                    row.querySelector('.btn-icon-perm-del')?.addEventListener('click', () => permanentDeleteChannel(idStr, ch));
 
                     container.appendChild(row);
                 });
@@ -2020,10 +2138,10 @@
             if (searchInput) searchInput.oninput = applyFilters;
         }
 
-        // ── Rendu Chaînes Masquées ──
+        // ── Rendu Chaînes Masquées (uniquement masquage réversible — jamais les supprimées définitives) ──
         function renderDisabledChannels() {
             const container = document.getElementById('disabled-channels-list');
-            const allChannels = window.channels || window.CHANNELS || [];
+            const allChannels = getMergedAdminChannels();
 
             if (disabledIdsSet.size === 0) {
                 container.innerHTML = '<p style="text-align:center; color:var(--text-muted); padding:30px;">Aucune chaîne masquée pour le moment.</p>';
@@ -2032,25 +2150,54 @@
 
             container.innerHTML = '';
             disabledIdsSet.forEach(idStr => {
-                const ch = allChannels.find(c => String(c.id) === idStr) || { id: idStr, name: `Chaîne #${idStr}`, group: '' };
+                const savedDis = disabledList.find(d => String(d.channelId || d.id) === idStr);
+                const ch = allChannels.find(c => String(c.id) === idStr) || savedDis || { id: idStr, name: `Chaîne #${idStr}`, group: '' };
 
                 const row = document.createElement('div');
                 row.className = 'channel-row is-disabled';
                 row.innerHTML = `
                     <div class="ch-info">
-                        <span class="ch-id">#${idStr}</span>
+                        <span class="ch-id">#${escHtml(idStr)}</span>
                         <div>
-                            <div class="ch-name">${ch.name}</div>
-                            <div class="ch-group">${ch.group || ''}</div>
+                            <div class="ch-name">${escHtml(ch.name || `Chaîne #${idStr}`)}</div>
+                            <div class="ch-group">${escHtml(ch.group || 'Masquée du catalogue public')}</div>
                         </div>
                     </div>
                     <div class="ch-actions">
-                        <button class="btn-icon btn-icon-enable" data-chid="${idStr}">✅ Réactiver</button>
+                        <button class="btn-icon btn-icon-enable" data-chid="${escHtml(idStr)}">✅ Réactiver</button>
+                        <button class="btn-icon btn-icon-perm-del" style="background:rgba(239,68,68,0.18); color:#f87171; border:1px solid rgba(239,68,68,0.35);">🗑 Supprimer définitivement</button>
                     </div>
                 `;
                 row.querySelector('.btn-icon-enable').onclick = () => toggleDisableChannel(idStr, ch, false);
+                row.querySelector('.btn-icon-perm-del').onclick = () => permanentDeleteChannel(idStr, ch);
                 container.appendChild(row);
             });
+        }
+
+        // ── Action : Supprimer DÉFINITIVEMENT une chaîne (statique ou M3U) ──
+        async function permanentDeleteChannel(channelId, channelData) {
+            const idStr = String(channelId || channelData?.id || '').trim();
+            const chName = channelData?.name || `Chaîne #${idStr}`;
+            if (!confirm(`Supprimer DÉFINITIVEMENT "${chName}" (#${idStr}) ?\n\nCette chaîne sera retirée de toutes les plateformes (App, TV, Site Web) et ne reviendra pas lors du rafraîchissement M3U.`)) {
+                return;
+            }
+            const res = await adminApiPost('delete_channel_permanent', {
+                channelId: idStr,
+                playlistId: channelData?.playlistId || channelData?.sourcePlaylistId || '',
+                name: chName,
+                url: channelData?.url || '',
+                group: channelData?.group || '',
+            });
+            if (res.ok && res.data?.success) {
+                disabledIdsSet.delete(idStr);
+                deletedIdsSet.add(idStr);
+                m3uCloudChannelsCache = m3uCloudChannelsCache.filter(c => String(c.id) !== idStr && (!channelData?.url || c.url !== channelData.url));
+                logAdminAction('Supprimer chaîne définitivement', idStr, chName, 'Retrait permanent du catalogue');
+                showToast(`🗑 "${chName}" supprimée définitivement !`);
+                refreshAdminData();
+            } else {
+                showToast('❌ Erreur suppression : ' + (res.data?.message || res.data?.error || 'Échec'));
+            }
         }
 
         // ── Action : Masquer / Réactiver une chaîne ──
@@ -2120,6 +2267,7 @@
             const lines = cleanContent.split(/\r?\n/);
             const list = [];
             let cur = null;
+            let skipNextUrl = false;
             let counter = 1;
 
             for (let i = 0; i < lines.length; i++) {
@@ -2127,6 +2275,7 @@
                 if (!line) continue;
 
                 if (line.toUpperCase().startsWith('#EXTINF:')) {
+                    skipNextUrl = false;
                     const logoMatch = line.match(/tvg-logo=["']([^"']+)["']/i);
                     const logo = logoMatch ? logoMatch[1].trim() : '';
 
@@ -2141,6 +2290,7 @@
                     const lowName = name.toLowerCase();
                     if (/(\bxxx\b|\bporn|\bporno|\bfor adults|\badult\b|\b18\+|\berotic|\bbrazzers|\bdorcel|\bhustler|\bplayboy|\bsex story|\bhow to have sex|\bsexy\b)/i.test(lowGroup + ' ' + lowName)) {
                         cur = null;
+                        skipNextUrl = true;
                         continue;
                     }
 
@@ -2184,6 +2334,11 @@
                         type: 'hls'
                     };
                 } else if (/^https?:\/\//i.test(line)) {
+                    if (skipNextUrl) {
+                        skipNextUrl = false;
+                        cur = null;
+                        continue;
+                    }
                     if (!cur) {
                         cur = {
                             id: `${prefix}_${counter}`,
@@ -2501,6 +2656,89 @@
                 };
             }
 
+            const btnDirectUrl = document.getElementById('btn-direct-url-m3u');
+            if (btnDirectUrl) {
+                btnDirectUrl.onclick = async () => {
+                    const name = inputName.value.trim() || 'Playlist M3U';
+                    const url = inputUrl.value.trim();
+                    if (!url) {
+                        showToast('❌ Saisissez une URL M3U ou Xtream Codes ci-dessus.');
+                        return;
+                    }
+                    btnDirectUrl.disabled = true;
+                    btnDirectUrl.textContent = '⏳ Import serveur en cours...';
+                    statusEl.textContent = 'Téléchargement, filtrage et injection sur Firebase via le serveur...';
+                    try {
+                        const res = await adminApiPost('m3u_import_url', { name, url });
+                        if (res.ok && res.data?.success) {
+                            showToast(`✅ "${name}" (+${res.data.channelCount} chaînes) importée & synchronisée !`);
+                            form.style.display = 'none';
+                            previewBox.style.display = 'none';
+                            inputName.value = '';
+                            inputUrl.value = '';
+                            inputText.value = '';
+                            if (inputFile) inputFile.value = '';
+                            if (fileInfo) fileInfo.textContent = '';
+                            uploadedM3uFileText = '';
+                            statusEl.textContent = '';
+                            parsedM3uChannelsBuffer = [];
+                            logAdminAction('Importer Playlist M3U URL', res.data.playlistId || '', name, `${res.data.channelCount} chaînes importées`);
+                            await refreshAdminData();
+                            try {
+                                const syncRes = await fetch('/api/auth/catalog/sync');
+                                if (syncRes.ok) {
+                                    const sData = await syncRes.json();
+                                    if (Array.isArray(sData.m3uChannels)) {
+                                        m3uCloudChannelsCache = sData.m3uChannels;
+                                        renderAllChannels();
+                                    }
+                                }
+                            } catch {}
+                        } else {
+                            statusEl.textContent = '❌ ' + (res.data?.message || res.data?.error || 'Impossible de charger cette URL côté serveur');
+                            showToast('❌ Import serveur échoué : ' + (res.data?.message || 'Erreur'));
+                        }
+                    } catch (err) {
+                        statusEl.textContent = '❌ Erreur réseau : ' + err.message;
+                    } finally {
+                        btnDirectUrl.disabled = false;
+                        btnDirectUrl.textContent = '⚡ Importer l\'URL via Serveur';
+                    }
+                };
+            }
+
+            // Gestionnaires panneau Modifier & Tiroir Chaînes d'une Playlist M3U
+            document.getElementById('btn-close-edit-m3u')?.addEventListener('click', () => {
+                document.getElementById('m3u-edit-box').style.display = 'none';
+            });
+            document.getElementById('btn-save-edit-m3u')?.addEventListener('click', async () => {
+                const playlistId = document.getElementById('m3u-edit-id').value;
+                const nextName = document.getElementById('m3u-edit-name').value.trim();
+                const nextUrl = document.getElementById('m3u-edit-url').value.trim();
+                const refreshNow = document.getElementById('m3u-edit-refresh').checked;
+                const btn = document.getElementById('btn-save-edit-m3u');
+                btn.disabled = true;
+                btn.textContent = '⏳ Mise à jour...';
+                try {
+                    const res = await adminApiPost('m3u_update', { playlistId, name: nextName, url: nextUrl, refreshNow });
+                    if (res.ok && res.data?.success) {
+                        showToast(`✅ Playlist "${nextName}" mise à jour${res.data.channelCount ? ` (${res.data.channelCount} ch.)` : ''} !`);
+                        document.getElementById('m3u-edit-box').style.display = 'none';
+                        logAdminAction('Modifier Playlist M3U', playlistId, nextName, refreshNow ? 'Lien modifié & actualisé' : 'Métadonnées modifiées');
+                        await refreshAdminData();
+                    } else {
+                        showToast('❌ Erreur modification : ' + (res.data?.message || res.data?.error || 'Échec'));
+                    }
+                } finally {
+                    btn.disabled = false;
+                    btn.textContent = '💾 Enregistrer les modifications';
+                }
+            });
+
+            document.getElementById('btn-close-m3u-drawer')?.addEventListener('click', () => {
+                document.getElementById('m3u-channels-drawer').style.display = 'none';
+            });
+
             if (btnSave) {
                 btnSave.onclick = async () => {
                     if (!parsedM3uChannelsBuffer.length) {
@@ -2560,11 +2798,121 @@
                         statusEl.textContent = '';
                         logAdminAction('Ajouter Playlist M3U', res.playlistId || '', name, `${parsedM3uChannelsBuffer.length} chaînes diffusées`);
                         parsedM3uChannelsBuffer = [];
+                        await refreshAdminData();
+                        try {
+                            const syncRes = await fetch('/api/auth/catalog/sync');
+                            if (syncRes.ok) {
+                                const sData = await syncRes.json();
+                                if (Array.isArray(sData.m3uChannels)) {
+                                    m3uCloudChannelsCache = sData.m3uChannels;
+                                    renderAllChannels();
+                                }
+                            }
+                        } catch {}
                     } else {
                         showToast('❌ Erreur de sauvegarde: ' + (res ? res.error : 'Erreur inconnue'));
                     }
                 };
             }
+        }
+
+        let currentDrawerPlaylist = { id: '', name: '', offset: 0, search: '' };
+        async function loadM3uDrawerChannels() {
+            const listEl = document.getElementById('m3u-drawer-list');
+            const countEl = document.getElementById('m3u-drawer-count');
+            const pagerEl = document.getElementById('m3u-drawer-pager');
+            if (!listEl || !currentDrawerPlaylist.id) return;
+
+            listEl.innerHTML = '<p style="text-align:center; color:var(--text-muted); padding:20px;">⏳ Chargement des chaînes...</p>';
+            const res = await adminApiPost('m3u_list_channels', {
+                playlistId: currentDrawerPlaylist.id,
+                search: currentDrawerPlaylist.search,
+                offset: currentDrawerPlaylist.offset,
+                limit: 80,
+            });
+            if (!res.ok || !res.data?.success) {
+                listEl.innerHTML = '<p style="color:#f87171; padding:16px;">Impossible de lire les chaînes de cette playlist.</p>';
+                return;
+            }
+            const items = res.data.channels || [];
+            const total = Number(res.data.total || 0);
+            if (countEl) countEl.textContent = `${total.toLocaleString('fr-FR')} chaîne(s)`;
+
+            if (!items.length) {
+                listEl.innerHTML = '<p style="text-align:center; color:var(--text-muted); padding:20px;">Aucune chaîne trouvée.</p>';
+                pagerEl.innerHTML = '';
+                return;
+            }
+
+            listEl.innerHTML = '';
+            items.forEach(ch => {
+                const idStr = String(ch.id || '');
+                const isDisabled = disabledIdsSet.has(idStr);
+                const row = document.createElement('div');
+                row.className = 'channel-row' + (isDisabled ? ' is-disabled' : '');
+                row.innerHTML = `
+                    <div class="ch-info">
+                        <span class="ch-id">#${escHtml(idStr)}</span>
+                        <div>
+                            <div class="ch-name">${escHtml(ch.name)}</div>
+                            <div class="ch-group">${escHtml(ch.group || ch.category || 'M3U')}</div>
+                        </div>
+                    </div>
+                    <div class="ch-actions">
+                        <button class="btn-icon btn-icon-test">▶ Tester</button>
+                        ${isDisabled
+                            ? '<button class="btn-icon btn-icon-enable">✅ Réactiver</button>'
+                            : '<button class="btn-icon btn-icon-disable">🚫 Masquer</button>'
+                        }
+                        <button class="btn-icon btn-icon-del-pl" style="background:rgba(239,68,68,0.18); color:#f87171; border:1px solid rgba(239,68,68,0.35);">🗑 Retirer</button>
+                    </div>
+                `;
+                row.querySelector('.btn-icon-test').onclick = () => testChannel(idStr, ch.name, ch.url);
+                row.querySelector('.btn-icon-disable')?.addEventListener('click', async () => {
+                    await toggleDisableChannel(idStr, ch, true);
+                    loadM3uDrawerChannels();
+                });
+                row.querySelector('.btn-icon-enable')?.addEventListener('click', async () => {
+                    await toggleDisableChannel(idStr, ch, false);
+                    loadM3uDrawerChannels();
+                });
+                row.querySelector('.btn-icon-del-pl').onclick = async () => {
+                    if (!confirm(`Retirer définitivement "${ch.name}" de "${currentDrawerPlaylist.name}" ?\nElle ne réapparaîtra plus même après actualisation de cette playlist.`)) return;
+                    const delRes = await adminApiPost('m3u_delete_channel', {
+                        playlistId: currentDrawerPlaylist.id,
+                        channelId: idStr,
+                        url: ch.url || '',
+                        name: ch.name || '',
+                    });
+                    if (delRes.ok && delRes.data?.success) {
+                        row.remove();
+                        showToast(`🗑 "${ch.name}" retirée définitivement de la playlist`);
+                        logAdminAction('Retirer chaîne M3U', idStr, ch.name, `Playlist ${currentDrawerPlaylist.name}`);
+                        refreshAdminData();
+                    } else {
+                        showToast('❌ Erreur lors du retrait');
+                    }
+                };
+                listEl.appendChild(row);
+            });
+
+            const start = currentDrawerPlaylist.offset + 1;
+            const end = Math.min(total, currentDrawerPlaylist.offset + items.length);
+            pagerEl.innerHTML = `
+                <span style="font-size:0.78rem; color:var(--text-muted);">Affichage ${start}–${end} sur ${total}</span>
+                <div style="display:flex; gap:8px;">
+                    <button id="m3u-prev-page" class="btn-action btn-action-secondary" style="padding:5px 12px;" ${currentDrawerPlaylist.offset === 0 ? 'disabled' : ''}>◀ Préc.</button>
+                    <button id="m3u-next-page" class="btn-action btn-action-secondary" style="padding:5px 12px;" ${end >= total ? 'disabled' : ''}>Suiv. ▶</button>
+                </div>
+            `;
+            document.getElementById('m3u-prev-page')?.addEventListener('click', () => {
+                currentDrawerPlaylist.offset = Math.max(0, currentDrawerPlaylist.offset - 80);
+                loadM3uDrawerChannels();
+            });
+            document.getElementById('m3u-next-page')?.addEventListener('click', () => {
+                currentDrawerPlaylist.offset += 80;
+                loadM3uDrawerChannels();
+            });
         }
 
         function renderM3uPlaylists() {
@@ -2578,39 +2926,109 @@
 
             container.innerHTML = m3uPlaylistsList.map(p => {
                 const isAct = (p.enabled !== false);
+                const deletedCount = Array.isArray(p.deletedKeys) ? p.deletedKeys.length : 0;
                 return `
-                    <div class="m3u-card">
-                        <div class="m3u-card-info">
+                    <div class="m3u-card" style="flex-wrap:wrap; gap:12px;">
+                        <div class="m3u-card-info" style="min-width:260px;">
                             <div class="m3u-card-title">
-                                <span>${p.name || 'Playlist M3U'}</span>
+                                <span>${escHtml(p.name || 'Playlist M3U')}</span>
                                 <span class="m3u-badge-count">+${(Number(p.channelCount) || 0).toLocaleString('fr-FR')} chaînes</span>
+                                ${deletedCount > 0 ? `<span style="font-size:0.7rem; background:rgba(239,68,68,0.14); color:#fca5a5; padding:2px 7px; border-radius:999px;">${deletedCount} retirée(s)</span>` : ''}
                                 ${isAct 
                                     ? '<span class="m3u-status-active">● Active (En direct)</span>' 
                                     : '<span class="m3u-status-inactive">○ Désactivée</span>'}
                             </div>
                             <div class="m3u-card-meta">
-                                <span>Ajoutée le : <strong>${p.createdAt || 'Récemment'}</strong></span>
+                                <span>Ajoutée le : <strong>${escHtml(p.createdAt || 'Récemment')}</strong></span>
                                 ${p.url 
                                     ? `<div style="display:flex; align-items:center; gap:6px; margin-top:4px; flex-wrap:wrap;">
                                         <span style="font-size:0.75rem; color:var(--text-muted);">🔗 Source :</span>
-                                        <code style="color:#60a5fa; font-size:0.72rem; background:rgba(96,165,250,0.08); padding:3px 8px; border-radius:6px; max-width:320px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; display:inline-block;" title="${p.url}">${p.url}</code>
-                                        <button onclick="navigator.clipboard.writeText('${p.url.replace(/'/g,"\\'")}'); showToast('🔗 Lien copié !')" style="background:transparent; border:1px solid var(--border); color:var(--text-muted); font-size:0.68rem; padding:2px 7px; border-radius:5px; cursor:pointer;">📋 Copier</button>
+                                        <code style="color:#60a5fa; font-size:0.72rem; background:rgba(96,165,250,0.08); padding:3px 8px; border-radius:6px; max-width:320px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; display:inline-block;" title="${escHtml(p.url)}">${escHtml(p.url)}</code>
+                                        <button class="btn-copy-m3u" data-url="${escHtml(p.url)}" style="background:transparent; border:1px solid var(--border); color:var(--text-muted); font-size:0.68rem; padding:2px 7px; border-radius:5px; cursor:pointer;">📋 Copier</button>
                                        </div>`
-                                    : '<span style="font-size:0.75rem; color:var(--text-muted);">📄 Source : Import texte direct</span>'
+                                    : '<span style="font-size:0.75rem; color:var(--text-muted);">📄 Source : Import fichier / texte</span>'
                                 }
                             </div>
                         </div>
-                        <div style="display:flex; gap:8px; align-items:center;">
-                            <button class="btn-action ${isAct ? 'btn-action-secondary' : 'btn-action-primary'} btn-toggle-m3u" data-id="${p.id}" data-enabled="${isAct}">
+                        <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
+                            <button class="btn-action btn-action-secondary btn-view-m3u" data-id="${escHtml(p.id)}" data-name="${escHtml(p.name || 'Playlist')}">
+                                👁 Chaînes
+                            </button>
+                            ${p.url ? `<button class="btn-action btn-action-secondary btn-refresh-m3u" data-id="${escHtml(p.id)}" data-name="${escHtml(p.name || 'Playlist')}">🔄 Actualiser</button>` : ''}
+                            <button class="btn-action btn-action-secondary btn-edit-m3u" data-id="${escHtml(p.id)}" data-name="${escHtml(p.name || 'Playlist')}" data-url="${escHtml(p.url || '')}">
+                                ✏️ Modifier
+                            </button>
+                            <button class="btn-action ${isAct ? 'btn-action-secondary' : 'btn-action-primary'} btn-toggle-m3u" data-id="${escHtml(p.id)}" data-enabled="${isAct}">
                                 ${isAct ? '⏸ Désactiver' : '▶ Activer'}
                             </button>
-                            <button class="btn-action btn-action-danger btn-delete-m3u" data-id="${p.id}" data-name="${p.name || 'Playlist'}">
+                            <button class="btn-action btn-action-danger btn-delete-m3u" data-id="${escHtml(p.id)}" data-name="${escHtml(p.name || 'Playlist')}">
                                 🗑 Supprimer
                             </button>
                         </div>
                     </div>
                 `;
             }).join('');
+
+            container.querySelectorAll('.btn-copy-m3u').forEach(btn => {
+                btn.onclick = () => {
+                    navigator.clipboard?.writeText(btn.dataset.url || '');
+                    showToast('🔗 Lien copié !');
+                };
+            });
+
+            container.querySelectorAll('.btn-view-m3u').forEach(btn => {
+                btn.onclick = () => {
+                    const drawer = document.getElementById('m3u-channels-drawer');
+                    document.getElementById('m3u-drawer-title').textContent = btn.dataset.name;
+                    const searchInp = document.getElementById('m3u-drawer-search');
+                    searchInp.value = '';
+                    currentDrawerPlaylist = { id: btn.dataset.id, name: btn.dataset.name, offset: 0, search: '' };
+                    drawer.style.display = 'block';
+                    drawer.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+                    searchInp.oninput = () => {
+                        currentDrawerPlaylist.search = searchInp.value.trim();
+                        currentDrawerPlaylist.offset = 0;
+                        loadM3uDrawerChannels();
+                    };
+                    loadM3uDrawerChannels();
+                };
+            });
+
+            container.querySelectorAll('.btn-edit-m3u').forEach(btn => {
+                btn.onclick = () => {
+                    document.getElementById('m3u-edit-id').value = btn.dataset.id;
+                    document.getElementById('m3u-edit-label').textContent = btn.dataset.name;
+                    document.getElementById('m3u-edit-name').value = btn.dataset.name;
+                    document.getElementById('m3u-edit-url').value = btn.dataset.url || '';
+                    document.getElementById('m3u-edit-refresh').checked = Boolean(btn.dataset.url);
+                    const box = document.getElementById('m3u-edit-box');
+                    box.style.display = 'block';
+                    box.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+                };
+            });
+
+            container.querySelectorAll('.btn-refresh-m3u').forEach(btn => {
+                btn.onclick = async () => {
+                    const id = btn.dataset.id;
+                    const name = btn.dataset.name;
+                    btn.disabled = true;
+                    const oldTxt = btn.textContent;
+                    btn.textContent = '⏳...';
+                    try {
+                        const res = await adminApiPost('m3u_refresh', { playlistId: id });
+                        if (res.ok && res.data?.success) {
+                            showToast(`🔄 "${name}" actualisée : ${res.data.channelCount} chaînes`);
+                            logAdminAction('Actualiser Playlist M3U', id, name, `${res.data.channelCount} chaînes`);
+                            await refreshAdminData();
+                        } else {
+                            showToast('❌ ' + (res.data?.message || res.data?.error || 'Erreur actualisation'));
+                        }
+                    } finally {
+                        btn.disabled = false;
+                        btn.textContent = oldTxt;
+                    }
+                };
+            });
 
             container.querySelectorAll('.btn-toggle-m3u').forEach(btn => {
                 btn.onclick = async () => {
@@ -2628,7 +3046,12 @@
                     const name = btn.dataset.name;
                     if (confirm(`Voulez-vous vraiment supprimer définitivement la playlist "${name}" et toutes ses chaînes ?`)) {
                         await adminApiPost('m3u_delete', { playlistId: id });
+                        m3uCloudChannelsCache = m3uCloudChannelsCache.filter(c => String(c.playlistId || '') !== String(id));
+                        if (currentDrawerPlaylist.id === id) {
+                            document.getElementById('m3u-channels-drawer').style.display = 'none';
+                        }
                         showToast(`🗑 Playlist "${name}" supprimée`);
+                        logAdminAction('Supprimer Playlist M3U', id, name, 'Suppression complète');
                         refreshAdminData();
                     }
                 };

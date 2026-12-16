@@ -21,6 +21,10 @@
     let disabledChannelsCache = new Set();
     let reportedChannelNamesCache = new Set();
     let disabledChannelNamesCache = new Set();
+    let disabledUrlsCache = new Set();
+    let deletedChannelsCache = new Set();
+    let deletedChannelNamesCache = new Set();
+    let deletedUrlsCache = new Set();
 
     function getAuthApiBase() {
         try {
@@ -68,11 +72,25 @@
     async function reportBrokenChannel(channel, errorDetails = 'flux_indisponible') {
         if (!channel || !channel.id) return { success: false };
         reportedChannelsCache.add(String(channel.id));
+        let reportedBy = 'Visiteur Web';
+        try {
+            const sub = typeof getCurrentSubscriber === 'function' ? getCurrentSubscriber() : null;
+            if (sub && (sub.prenom || sub.phone || sub.id)) {
+                reportedBy = `${sub.prenom || 'Abonné'} (${sub.phone || sub.id})`;
+            }
+        } catch (e) {}
+        const platform = (typeof window !== 'undefined' && window.location && window.location.pathname && window.location.pathname.includes('/tv'))
+            ? 'Web TV'
+            : 'Site Web';
+        const source = channel.playlistName || (channel.isM3u ? 'M3U Cloud' : (channel.group || channel.category || 'Catalogue BOKK'));
         try {
             const { ok, data } = await callAuthApi('/channels/report', 'POST', {
                 channelId: String(channel.id),
                 name: channel.name || 'Inconnue',
                 group: channel.group || channel.category || 'Général',
+                source,
+                platform,
+                reportedBy,
                 url: channel.url || '',
                 errorDetails
             });
@@ -180,29 +198,59 @@
         }
     }
 
-    // ── Écouter les chaînes désactivées en temps réel ──
+    // ── Écouter les chaînes masquées & supprimées en temps réel ──
     function listenDisabledChannels(callback) {
         if (!isInitialized || !db) return () => {};
 
+        let unsubDisabled = () => {};
+        let unsubDeleted = () => {};
+
+        const emitUpdate = () => {
+            if (typeof callback === 'function') {
+                callback(Array.from(new Set([...disabledChannelsCache, ...deletedChannelsCache])));
+            }
+        };
+
         try {
-            return db.collection('disabled_channels').onSnapshot(snapshot => {
+            unsubDisabled = db.collection('disabled_channels').onSnapshot(snapshot => {
                 const disabledIds = new Set();
                 const disabledNames = new Set();
+                const disabledUrls = new Set();
                 snapshot.forEach(doc => {
                     const d = doc.data() || {};
                     disabledIds.add(String(doc.id));
                     if (d.channelId !== undefined && d.channelId !== null) disabledIds.add(String(d.channelId));
                     if (d.name) disabledNames.add(String(d.name).toLowerCase().trim());
+                    if (d.url) disabledUrls.add(String(d.url).trim());
                 });
                 disabledChannelsCache = disabledIds;
                 disabledChannelNamesCache = disabledNames;
-                if (typeof callback === 'function') {
-                    callback(Array.from(disabledIds));
-                }
+                disabledUrlsCache = disabledUrls;
+                emitUpdate();
             }, err => console.warn(err));
-        } catch (e) {
-            return () => {};
-        }
+
+            unsubDeleted = db.collection('deleted_channels').onSnapshot(snapshot => {
+                const delIds = new Set();
+                const delNames = new Set();
+                const delUrls = new Set();
+                snapshot.forEach(doc => {
+                    const d = doc.data() || {};
+                    delIds.add(String(doc.id));
+                    if (d.channelId !== undefined && d.channelId !== null) delIds.add(String(d.channelId));
+                    if (d.name) delNames.add(String(d.name).toLowerCase().trim());
+                    if (d.url) delUrls.add(String(d.url).trim());
+                });
+                deletedChannelsCache = delIds;
+                deletedChannelNamesCache = delNames;
+                deletedUrlsCache = delUrls;
+                emitUpdate();
+            }, err => console.warn(err));
+        } catch (e) {}
+
+        return () => {
+            try { unsubDisabled(); } catch (e) {}
+            try { unsubDeleted(); } catch (e) {}
+        };
     }
 
     // ── Écouter les signalements en temps réel ──
@@ -643,13 +691,21 @@
     }
 
     async function getActiveM3uChannels() {
-        if (!isInitialized || !db) return [];
+        const ADULT_RE = /(\bxxx\b|\bporn|\bporno|\bfor adults|\badult\b|\b18\+|\berotic|\bbrazzers|\bdorcel|\bhustler|\bplayboy|\bsex story|\bhow to have sex)/i;
+
+        // Fallback serveur si Firestore client indisponible
+        if (!isInitialized || !db) {
+            try {
+                const { ok, data } = await callAuthApi('/catalog/sync', 'GET');
+                return ok && Array.isArray(data.m3uChannels) ? data.m3uChannels : [];
+            } catch (e) {
+                return [];
+            }
+        }
+
         try {
             const playlistsSnap = await db.collection('m3u_playlists').where('enabled', '==', true).get();
             if (playlistsSnap.empty) return [];
-
-            const allChannels = [];
-            const chunkPromises = [];
 
             const sortedDocs = [];
             playlistsSnap.forEach(doc => sortedDocs.push(doc));
@@ -659,27 +715,59 @@
                 return tb - ta;
             });
 
-            sortedDocs.forEach(doc => {
-                chunkPromises.push(
-                    doc.ref.collection('chunks').limit(15).get().then(cs => {
-                        cs.forEach(cd => {
-                            const data = cd.data();
-                            if (data && data.channelsJson) {
-                                try {
-                                    const parsed = JSON.parse(data.channelsJson);
-                                    if (Array.isArray(parsed)) allChannels.push(...parsed);
-                                } catch (e) {}
-                            }
-                        });
-                    })
-                );
-            });
+            const playlistResults = await Promise.all(
+                sortedDocs.map(async doc => {
+                    const meta = doc.data() || {};
+                    const playlistId = doc.id;
+                    const playlistName = meta.name || 'M3U Cloud';
+                    const deletedSet = new Set(
+                        (Array.isArray(meta.deletedKeys) ? meta.deletedKeys : [])
+                            .map(k => String(k || '').toLowerCase().trim())
+                            .filter(Boolean)
+                    );
+                    const cs = await doc.ref.collection('chunks').limit(30).get();
+                    const chunkDocs = [];
+                    cs.forEach(cd => chunkDocs.push(cd.data() || {}));
+                    chunkDocs.sort((a, b) => Number(a.chunkIndex ?? 0) - Number(b.chunkIndex ?? 0));
 
-            await Promise.all(chunkPromises);
-            return allChannels;
+                    const list = [];
+                    chunkDocs.forEach(data => {
+                        if (!data || !data.channelsJson) return;
+                        try {
+                            const parsed = JSON.parse(data.channelsJson);
+                            if (Array.isArray(parsed)) {
+                                parsed.forEach(c => {
+                                    if (!c || !c.name || !c.url) return;
+                                    if (ADULT_RE.test(`${c.name} ${c.group || ''}`)) return;
+                                    const sigUrl = `url:${String(c.url || '').trim().toLowerCase()}`;
+                                    const sigName = `name:${String(c.name || '').toLowerCase().trim()}`;
+                                    if (deletedSet.has(sigUrl) || deletedSet.has(sigName)) return;
+                                    list.push({
+                                        ...c,
+                                        id: c.id || `m3u_${playlistId}_${list.length}`,
+                                        category: c.category || 'tous',
+                                        group: c.group || playlistName,
+                                        isM3u: true,
+                                        playlistId,
+                                        playlistName
+                                    });
+                                });
+                            }
+                        } catch (e) {}
+                    });
+                    return list;
+                })
+            );
+
+            return playlistResults.flat();
         } catch (err) {
             console.warn('[BOKK TV] Erreur getActiveM3uChannels:', err);
-            return [];
+            try {
+                const { ok, data } = await callAuthApi('/catalog/sync', 'GET');
+                return ok && Array.isArray(data.m3uChannels) ? data.m3uChannels : [];
+            } catch (e) {
+                return [];
+            }
         }
     }
 
@@ -796,13 +884,16 @@
         enableChannel: enableChannel,
         getDisabledChannels: getDisabledChannels,
         listenDisabledChannels: listenDisabledChannels,
-        isDisabled: (id) => disabledChannelsCache.has(String(id)),
+        isDisabled: (id) => disabledChannelsCache.has(String(id)) || deletedChannelsCache.has(String(id)),
         isReported: (id) => reportedChannelsCache.has(String(id)),
         isHidden: (chOrId, optName) => {
-            const idStr = chOrId && typeof chOrId === 'object' ? String(chOrId.id) : String(chOrId || '');
-            const cleanName = String((chOrId && typeof chOrId === 'object' ? chOrId.name : optName) || '').toLowerCase().trim();
-            if (disabledChannelsCache.has(idStr) || reportedChannelsCache.has(idStr)) return true;
-            if (cleanName && (disabledChannelNamesCache.has(cleanName) || reportedChannelNamesCache.has(cleanName))) return true;
+            const isObj = chOrId && typeof chOrId === 'object';
+            const idStr = isObj ? String(chOrId.id ?? '').trim() : String(chOrId || '').trim();
+            const cleanName = String((isObj ? chOrId.name : optName) || '').toLowerCase().trim();
+            const urlStr = isObj && chOrId.url ? String(chOrId.url).trim() : '';
+            if (idStr && (disabledChannelsCache.has(idStr) || deletedChannelsCache.has(idStr))) return true;
+            if (cleanName && (disabledChannelNamesCache.has(cleanName) || deletedChannelNamesCache.has(cleanName))) return true;
+            if (urlStr && (disabledUrlsCache.has(urlStr) || deletedUrlsCache.has(urlStr))) return true;
             return false;
         },
 

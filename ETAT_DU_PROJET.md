@@ -1,7 +1,7 @@
 # 📺 BOKK TV — JOURNAL DE BORD & ÉTAT D'AVANCEMENT DU PROJET
 
 > **Document de référence pour le développement et la reprise de session.**  
-> *Dernière mise à jour : 15 Décembre 2026 — Audit & Finalisation Complète (Phases 1–5)*
+> *Dernière mise à jour : 16 Décembre 2026 — Priorité Synchronisation M3U, Signalements & Masquage/Suppression Complète*
 
 ---
 
@@ -319,6 +319,41 @@
 - `npx expo-doctor` : **19/20** checks passés (seul écart mineur de versions patch SDK 58 signalé).
 - Tests unitaires Node sur `/api/auth/admin` (sans env -> `503 ADMIN_NOT_CONFIGURED`, mauvais code `2010` -> `403 FORBIDDEN`).
 - Tests matériels TV physique Android TV / flux Live longue durée en conditions réelles 1.5 Mbps : **non exécutables dans l'environnement local (à tester sur appareil réel avec le prochain APK EAS)**.
+
+---
+
+### I. Correction Synchronisation M3U, Gestion Complète Admin, Signalements & Masquage/Suppression (16 Décembre 2026) ✅
+
+> **Problèmes traités** :
+> 1. Chaînes M3U Cloud bloquées / invisibles dans l'app (~1 996 chaînes statiques), erreur HTTP 400 `_t=` sur Firestore REST, lots JSON M3U tronqués au-delà de 64 Ko.
+> 2. Besoin de gestion complète des playlists M3U dans `/adminee` (ajout URL/fichier, modification du lien/nom, actualisation sans restaurer les chaînes supprimées individuellement, consultation & suppression d'une chaîne unique, suppression complète de playlist).
+> 3. Signalements depuis l'application absents ou incomplets dans `/adminee` et confusion entre *Masquer* (réversible) et *Supprimer* (permanent).
+> 4. Chaînes masquées restant visibles sur mobile/TV/web à cause des doublons, `backupChannels`, correspondance URL manquante ou écrasement du cache local en cas d'erreur HTTP.
+
+#### Corrections apportées :
+1. **Backend & API (`/api/auth/...` — `site/api/auth.js`)** :
+   - Passage de la limite `readJsonBody` de 64 Ko à **2 Mo** (les lots `m3u_chunk` de 200 chaînes ne sont plus jamais tronqués silencieusement).
+   - Nouvel endpoint `GET /api/auth/catalog/sync` regroupant `disabled`, `deleted`, `playlists` et `m3uChannels` actifs triés par date décroissante et `chunkIndex` numérique, avec filtrage adulte corrigé (`skipNextUrl = true` évite les entrées orphelines `Chaîne N`).
+   - Nouvelles actions `/adminee` côté serveur : `m3u_import_url`, `m3u_update`, `m3u_refresh` (conserve `deletedKeys`), `m3u_list_channels`, `m3u_delete_channel` (mémorise `deletedKeys`), `delete_channel_permanent` (retire de la playlist / `deleted_channels` + marqueur `disabled_channels` sans apparaître dans « Chaînes Masquées »).
+   - Correction `handleChannelReport` : normalisation des ID Firestore (`sanitizeDocId`), enregistrement complet de `source`, `platform`, `reportedBy`, `lastError`, `firstReportedAt` et `lastReportedAt`.
+2. **Application Mobile & Android TV (`app/src/services/firebase.ts`, `storage.ts`, `channels.ts`, `NativePlayer.tsx`, `app/src/app/index.tsx`)** :
+   - Synchronisation prioritaire via `/api/auth/catalog/sync` avec repli automatique strict sur Firestore REST (sans paramètre `_t=`, retour `null` si erreur HTTP afin de préserver le cache local) + cache `AsyncStorage` dédié pour les chaînes M3U (`bokk_m3u_cache_v1`) et les blocages (`bokk_disabled_cache_v2`).
+   - Séparation claire : les signalements non traités (`reported_channels`) ne masquent plus automatiquement la chaîne au public avant décision admin ; seules `disabled_channels` et `deleted_channels` masquent/suppriment.
+   - Filtrage unifié (`isChannelBlocked`) par ID, nom normalisé et URL **avant** la déduplication `allChannels` (éliminant aussi tout flux masqué dans `backupChannels`), étendu à `recentWatchedChannels`, `handleSelectMatch` et fermeture automatique si le canal en cours est masqué.
+   - `NativePlayer.tsx` transmet désormais motif, source, plateforme et identifiant utilisateur lors d'un signalement avec alerte explicite en cas d'échec réseau.
+3. **Site Web, `/tv` & Règles Firestore (`site/firebase-service.js`, `site/app.js`, `site/tv/tv-app.js`, `site/index.html`, `site/tv/index.html`, `site/sw.js`, `firestore.rules`)** :
+   - Alignement complet de `BokkFirebase.isHidden` (ID + nom + URL sur `disabled_channels` et `deleted_channels`), priorité M3U (`channels.unshift`), actualisation de « Vues récemment » et arrêt immédiat si la chaîne en cours est masquée/supprimée.
+   - Intégration de `firebase-service.js` sur `/tv` (`site/tv/index.html`), incrémentation cache `sw.js` (`v27` / `?v=10011`).
+4. **Administration `/adminee` (`site/adminee/index.html`)** :
+   - Onglet **Signalements HS** enrichi (Source, Plateforme, Motif, Utilisateur, Date, Nombre, actions `▶ Tester`, `🚫 Masquer`, `🗑 Supprimer`).
+   - Onglet **Toutes les Chaînes** fusionné avec le catalogue M3U Cloud et bouton de suppression définitive distinct du masquage.
+   - Onglet **Playlists M3U** complet : import direct URL via serveur (`⚡ Importer l'URL via Serveur`), bouton `👁 Chaînes` (recherche, pagination, masquage/retrait individuel permanent), `🔄 Actualiser`, `✏️ Modifier`, `⏸ Désactiver / ▶ Activer`, `🗑 Supprimer`.
+
+#### Tests réellement exécutés (16 Décembre 2026) :
+- `node --check` sur `site/api/auth.js`, `site/firebase-service.js`, `site/app.js`, `site/tv/tv-app.js` + validation syntaxique du script inline `site/adminee/index.html` via `vm.Script` : **PASS (exit 0)**.
+- `npx tsc --noEmit` dans `app/` : **PASS (0 erreur)**.
+- Lecture réelle Firestore (`bokk-tv`) sur les 4 playlists actives existantes (`fr2`, `xtream`, `sport`, `france`) : **4 055 chaînes M3U** valides chargées sans erreur HTTP 400 (`disabled_channels` HTTP 200 avec 2 docs, `reported_channels` HTTP 200 avec 18 docs ; `deleted_channels` HTTP 403 avant déploiement de `firestore.rules`, contourné côté client par le marqueur `deleted:true` + `/api/auth/catalog/sync`).
+- Test d'intégration Node bout-en-bout (`test_auth_e2e.js` sur `site/api/auth.js` avec serveur M3U HTTP local et store Firestore simulé) : **END_TO_END_AUTH_FLOW_PASS** (import URL avec filtrage adulte, retrait d'une chaîne individuelle, rafraîchissement conservant la suppression via `deletedKeys`, ajout de nouvelles chaînes, signalement app avec métadonnées complètes, distinction masquage vs suppression définitive, suppression de playlist complète).
 
 ---
 

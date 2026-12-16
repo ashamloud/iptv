@@ -309,6 +309,10 @@ export default function NativeBokkApp() {
   const [authSession, setAuthSession] = useState<AuthSessionState | null>(null);
   const [disabledIds, setDisabledIds] = useState<string[]>([]);
   const [disabledNames, setDisabledNames] = useState<string[]>([]);
+  const [disabledUrls, setDisabledUrls] = useState<string[]>([]);
+  const [deletedIds, setDeletedIds] = useState<string[]>([]);
+  const [deletedNames, setDeletedNames] = useState<string[]>([]);
+  const [deletedUrls, setDeletedUrls] = useState<string[]>([]);
   const [m3uChannels, setM3uChannels] = useState<Channel[]>([]);
   const [matches, setMatches] = useState<MatchItem[]>([]);
   const [isRefreshing, setIsRefreshing] = useState<boolean>(false);
@@ -367,9 +371,39 @@ export default function NativeBokkApp() {
   // State pour forcer le re-render de la carte sélectionnée (surbrillance visible)
   const [tvFocusedIndex, setTvFocusedIndex] = useState<number>(-1);
 
+  // ── Prédicat unifié de masquage / suppression (ID + Nom normalisé + URL) ──
+  const hiddenSets = useMemo(() => {
+    const idSet = new Set<string>([
+      ...disabledIds.map((id) => String(id).trim()),
+      ...deletedIds.map((id) => String(id).trim()),
+    ].filter(Boolean));
+    const nameSet = new Set<string>([
+      ...disabledNames.map((n) => n.toLowerCase().trim()),
+      ...deletedNames.map((n) => n.toLowerCase().trim()),
+    ].filter(Boolean));
+    const urlSet = new Set<string>([
+      ...disabledUrls.map((u) => u.trim()),
+      ...deletedUrls.map((u) => u.trim()),
+    ].filter(Boolean));
+    return { idSet, nameSet, urlSet };
+  }, [disabledIds, disabledNames, disabledUrls, deletedIds, deletedNames, deletedUrls]);
+
+  const isChannelBlocked = useCallback(
+    (ch: Channel | null | undefined) => {
+      if (!ch) return false;
+      if (hiddenSets.idSet.has(String(ch.id).trim())) return true;
+      if (ch.name && hiddenSets.nameSet.has(ch.name.toLowerCase().trim())) return true;
+      if (ch.url && hiddenSets.urlSet.has(ch.url.trim())) return true;
+      return false;
+    },
+    [hiddenSets]
+  );
+
   // ── Fonction de déduplication & liaison des chaînes de secours ──
   // Les chaînes M3U ajoutées via l'admin passent EN PREMIER pour être visibles tout en haut
   // et servir de flux principal si un nom existe déjà dans le catalogue statique.
+  // Le filtrage des chaînes masquées / supprimées s'applique AVANT le regroupement pour
+  // qu'aucune chaîne masquée ne réapparaisse ni dans la liste ni dans backupChannels.
   const allChannels = useMemo(() => {
     const rawList = !m3uChannels.length ? channelsAll : [...m3uChannels, ...channelsAll];
     const map = new Map<string, Channel>();
@@ -377,6 +411,7 @@ export default function NativeBokkApp() {
     for (let i = 0; i < rawList.length; i++) {
       const ch = rawList[i];
       if (!ch || !ch.name) continue;
+      if (isChannelBlocked(ch)) continue;
 
       const cleanName = ch.name
         .toLowerCase()
@@ -405,7 +440,7 @@ export default function NativeBokkApp() {
     }
 
     return Array.from(map.values());
-  }, [channelsAll, m3uChannels]);
+  }, [channelsAll, m3uChannels, isChannelBlocked]);
 
   // Détermination du nombre de colonnes (Smartphone: 2 en Grille, Tablettes: 3 à 5, Smart TV / TV Box: 5)
   const numColumns = useMemo(() => {
@@ -417,19 +452,32 @@ export default function NativeBokkApp() {
     return 2;
   }, [width, viewMode, isTvMode]);
 
-  // ── Synchronisation Temps Réel avec le Panneau Admin ──
+  // ── Synchronisation Temps Réel avec le Panneau Admin (API Serveur + Fallback Firestore) ──
   const syncAdminData = useCallback(async () => {
     try {
-      const [disabledData, cloudM3u] = await Promise.all([
-        FirebaseService.getDisabledChannels(),
-        FirebaseService.getM3uChannels()
-      ]);
-      if (disabledData !== null) {
-        setDisabledIds(disabledData.ids);
-        setDisabledNames(disabledData.names);
-        await StorageService.setCachedDisabledIds(disabledData.ids, disabledData.names);
+      const sync = await FirebaseService.getCatalogSync();
+      if (!sync) return;
+
+      setDisabledIds(sync.disabled.ids);
+      setDisabledNames(sync.disabled.names);
+      setDisabledUrls(sync.disabled.urls);
+      setDeletedIds(sync.deleted.ids);
+      setDeletedNames(sync.deleted.names);
+      setDeletedUrls(sync.deleted.urls);
+
+      await StorageService.setCachedDisabledIds(
+        sync.disabled.ids,
+        sync.disabled.names,
+        sync.disabled.urls,
+        sync.deleted.ids,
+        sync.deleted.names,
+        sync.deleted.urls
+      );
+
+      if (Array.isArray(sync.m3uChannels)) {
+        setM3uChannels(sync.m3uChannels);
+        await StorageService.setCachedM3uChannels(sync.m3uChannels);
       }
-      setM3uChannels(cloudM3u);
     } catch {}
   }, []);
 
@@ -469,34 +517,65 @@ export default function NativeBokkApp() {
 
     async function initApp() {
       try {
-        // Toujours récupérer les chaînes masquées / signalées & playlists M3U à jour dès le lancement
-        const cachedDisabled = await StorageService.getCachedDisabledIds();
+        // Charger immédiatement les caches locaux (hors-ligne / démarrage instantané)
+        const [cachedDisabled, cachedM3u] = await Promise.all([
+          StorageService.getCachedDisabledIds(true),
+          StorageService.getCachedM3uChannels<Channel>(true),
+        ]);
 
-        const [favs, sub, storedAuth, lastWatchedIds, cloudM3u, liveMatches, freshDisabled, tickerPref] = await Promise.all([
+        if (isMounted && cachedDisabled) {
+          setDisabledIds(cachedDisabled.ids);
+          setDisabledNames(cachedDisabled.names);
+          setDisabledUrls(cachedDisabled.urls);
+          setDeletedIds(cachedDisabled.deletedIds);
+          setDeletedNames(cachedDisabled.deletedNames);
+          setDeletedUrls(cachedDisabled.deletedUrls);
+        }
+        if (isMounted && cachedM3u && cachedM3u.length > 0) {
+          setM3uChannels(cachedM3u);
+        }
+
+        const [favs, sub, storedAuth, lastWatchedIds, catalogSync, liveMatches, tickerPref] = await Promise.all([
           StorageService.getFavorites(),
           StorageService.getSubscriber(),
           AuthService.getStoredSession(),
           StorageService.getLastWatched(),
-          FirebaseService.getM3uChannels(),
+          FirebaseService.getCatalogSync(),
           MatchesService.getLiveAndUpcomingMatches(),
-          FirebaseService.getDisabledChannels(),
           AsyncStorage.getItem('bokk_show_match_ticker_v1').catch(() => null),
         ]);
         if (isMounted && tickerPref !== null) {
           setShowMatchTicker(tickerPref !== '0');
         }
 
-        // Si freshDisabled est non-null (même vide = toutes réactivées), on met à jour le cache réel.
-        // Le cache local n'est utilisé qu'en repli hors-ligne (freshDisabled === null).
-        const disabledData =
-          freshDisabled !== null
-            ? freshDisabled
-            : cachedDisabled
-            ? { ids: cachedDisabled.ids, names: cachedDisabled.names }
-            : { ids: [], names: [] };
+        const disabledPayload = catalogSync
+          ? {
+              ids: catalogSync.disabled.ids,
+              names: catalogSync.disabled.names,
+              urls: catalogSync.disabled.urls,
+              deletedIds: catalogSync.deleted.ids,
+              deletedNames: catalogSync.deleted.names,
+              deletedUrls: catalogSync.deleted.urls,
+            }
+          : cachedDisabled || {
+              ids: [],
+              names: [],
+              urls: [],
+              deletedIds: [],
+              deletedNames: [],
+              deletedUrls: [],
+            };
 
-        if (freshDisabled !== null) {
-          await StorageService.setCachedDisabledIds(disabledData.ids, disabledData.names);
+        if (catalogSync) {
+          await StorageService.setCachedDisabledIds(
+            disabledPayload.ids,
+            disabledPayload.names,
+            disabledPayload.urls,
+            disabledPayload.deletedIds,
+            disabledPayload.deletedNames,
+            disabledPayload.deletedUrls
+          );
+          await StorageService.setCachedM3uChannels(catalogSync.m3uChannels);
         }
 
         if (isMounted) {
@@ -504,9 +583,15 @@ export default function NativeBokkApp() {
           setSubscriber(sub);
           setAuthSession(storedAuth);
           setLastWatched(lastWatchedIds);
-          setDisabledIds(disabledData.ids);
-          setDisabledNames(disabledData.names);
-          setM3uChannels(cloudM3u);
+          setDisabledIds(disabledPayload.ids);
+          setDisabledNames(disabledPayload.names);
+          setDisabledUrls(disabledPayload.urls);
+          setDeletedIds(disabledPayload.deletedIds);
+          setDeletedNames(disabledPayload.deletedNames);
+          setDeletedUrls(disabledPayload.deletedUrls);
+          if (catalogSync) {
+            setM3uChannels(catalogSync.m3uChannels);
+          }
           if (liveMatches && liveMatches.length > 0) setMatches(liveMatches);
           setIsInitLoaded(true);
         }
@@ -821,16 +906,18 @@ export default function NativeBokkApp() {
     [activeChannel, pageFadeAnim]
   );
 
-  // Liste de base toujours débarrassée des chaînes masquées / signalées
+  // Liste de base toujours débarrassée des chaînes masquées / supprimées
   const visibleBaseChannels = useMemo(() => {
-    const disabledSet = new Set(disabledIds.map((id) => String(id)));
-    const disabledNameSet = new Set(disabledNames.map((n) => n.toLowerCase().trim()));
-    return allChannels.filter((ch) => {
-      if (disabledSet.has(String(ch.id))) return false;
-      if (disabledNameSet.has(ch.name.toLowerCase().trim())) return false;
-      return true;
-    });
-  }, [allChannels, disabledIds, disabledNames]);
+    return allChannels.filter((ch) => !isChannelBlocked(ch));
+  }, [allChannels, isChannelBlocked]);
+
+  // Fermer le lecteur si la chaîne en cours vient d'être masquée/supprimée par l'admin
+  useEffect(() => {
+    if (activeChannel && isChannelBlocked(activeChannel)) {
+      setActiveChannel(null);
+      setIsPlayerFullscreen(false);
+    }
+  }, [activeChannel, isChannelBlocked]);
 
   // Filtrage ultra-rapide des chaînes
   const filteredChannels = useMemo(() => {
@@ -958,39 +1045,39 @@ export default function NativeBokkApp() {
       const matchQuery = (match.channels || '').toLowerCase();
       let found: Channel | undefined;
 
-      // 1. Recherche ultra-ciblée selon les diffuseurs réels
+      // 1. Recherche ultra-ciblée selon les diffuseurs réels (sur les chaînes visibles uniquement)
       if (matchQuery.includes('foot')) {
-        found = allChannels.find((c) => {
+        found = visibleBaseChannels.find((c) => {
           const n = c.name.toLowerCase();
           return (n.includes('canal') && n.includes('foot')) || (c.id === 98);
         });
       } else if (matchQuery.includes('360')) {
-        found = allChannels.find((c) => {
+        found = visibleBaseChannels.find((c) => {
           const n = c.name.toLowerCase();
           return (n.includes('canal') && (n.includes('360') || n.includes('sport 360'))) || (c.id === 97);
         });
       } else if (matchQuery.includes('bein') && (matchQuery.includes('1') || matchQuery.includes('one'))) {
-        found = allChannels.find((c) => {
+        found = visibleBaseChannels.find((c) => {
           const n = c.name.toLowerCase();
           return (n.includes('bein') && n.includes('1') && !n.includes('10')) || (c.id === 109) || (c.id === 2195);
         });
       } else if (matchQuery.includes('bein') && matchQuery.includes('2')) {
-        found = allChannels.find((c) => {
+        found = visibleBaseChannels.find((c) => {
           const n = c.name.toLowerCase();
           return (n.includes('bein') && n.includes('2')) || (c.id === 110) || (c.id === 2198);
         });
       } else if (matchQuery.includes('campeones') || matchQuery.includes('liga de campeones')) {
-        found = allChannels.find((c) => {
+        found = visibleBaseChannels.find((c) => {
           const n = c.name.toLowerCase();
           return n.includes('campeones') || (c.id === 89);
         });
       } else if (matchQuery.includes('canal')) {
-        found = allChannels.find((c) => {
+        found = visibleBaseChannels.find((c) => {
           const n = c.name.toLowerCase();
           return n.includes('canal+ sport') || n.includes('canal+ foot') || n.includes('canal+ 360') || (c.id === 2342);
         });
       } else if (matchQuery.includes('bein')) {
-        found = allChannels.find((c) => {
+        found = visibleBaseChannels.find((c) => {
           const n = c.name.toLowerCase();
           return n.includes('bein sports') || n.includes('bein');
         });
@@ -998,7 +1085,7 @@ export default function NativeBokkApp() {
 
       // 2. Si non trouvé par règle précise, recherche par inclusion de nom
       if (!found && matchQuery) {
-        found = allChannels.find((c) => {
+        found = visibleBaseChannels.find((c) => {
           const n = c.name.toLowerCase();
           return matchQuery.split(/[\/,]/).some(part => {
             const p = part.trim().toLowerCase();
@@ -1009,7 +1096,7 @@ export default function NativeBokkApp() {
 
       // 3. Repli de secours sur le premier canal de sport
       if (!found) {
-        found = allChannels.find((c) => (c.category || '').toLowerCase() === 'sport');
+        found = visibleBaseChannels.find((c) => (c.category || '').toLowerCase() === 'sport');
       }
 
       if (found) {
@@ -1019,18 +1106,18 @@ export default function NativeBokkApp() {
         setActiveNavTab('sport');
       }
     },
-    [allChannels]
+    [visibleBaseChannels]
   );
 
-  // Chaînes récemment regardées (max 8)
+  // Chaînes récemment regardées (max 8, uniquement parmi les chaînes visibles)
   const recentWatchedChannels = useMemo(() => {
     if (!lastWatched.length) return [];
-    const map = new Map(allChannels.map((c) => [String(c.id), c]));
+    const map = new Map(visibleBaseChannels.map((c) => [String(c.id), c]));
     return lastWatched
       .map((id) => map.get(String(id)))
       .filter((c): c is Channel => Boolean(c))
       .slice(0, 8);
-  }, [allChannels, lastWatched]);
+  }, [visibleBaseChannels, lastWatched]);
 
   const showRecentWatched =
     lastWatched.length > 0 &&
@@ -1344,6 +1431,7 @@ export default function NativeBokkApp() {
                   onToggleFavorite={() => handleToggleFavorite(activeChannel.id)}
                   isFullscreen={false}
                   onToggleFullscreen={(fs) => setIsPlayerFullscreen(fs)}
+                  userAccount={authSession?.user?.email || authSession?.user?.fullName || (subscriber ? `${subscriber.prenom || 'Abonné'} (${subscriber.phone || subscriber.id})` : '')}
                 />
               </PlayerErrorBoundary>
 
@@ -1542,6 +1630,7 @@ export default function NativeBokkApp() {
               onToggleFavorite={() => handleToggleFavorite(activeChannel.id)}
               isFullscreen={true}
               onToggleFullscreen={(fs) => setIsPlayerFullscreen(fs)}
+              userAccount={authSession?.user?.email || authSession?.user?.fullName || (subscriber ? `${subscriber.prenom || 'Abonné'} (${subscriber.phone || subscriber.id})` : '')}
             />
           </PlayerErrorBoundary>
         </View>

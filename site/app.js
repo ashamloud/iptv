@@ -856,7 +856,9 @@
                 section.style.display = 'none';
                 return;
             }
-            const recentChs = list.map(id => channels.find(c => String(c.id) === String(id))).filter(Boolean);
+            const recentChs = list
+                .map(id => channels.find(c => String(c.id) === String(id)))
+                .filter(c => c && !(window.BokkFirebase && window.BokkFirebase.isHidden && window.BokkFirebase.isHidden(c)));
             if (recentChs.length === 0) {
                 section.style.display = 'none';
                 return;
@@ -4527,26 +4529,20 @@
             if (typeof window.BokkFirebase.listenReports === 'function') {
                 window.BokkFirebase.listenReports((reports) => {
                     updateReportsBadge(reports);
-                    renderChannelList(false);
-                    renderHomeCarousels();
-                    if (typeof renderLiveLogosRow === 'function') renderLiveLogosRow();
-                    if (currentIndex !== -1 && channels[currentIndex] && window.BokkFirebase.isHidden && window.BokkFirebase.isHidden(channels[currentIndex])) {
-                        destroyActivePlayer();
-                        showPlayerError('Cette chaîne a été signalée comme indisponible.');
-                    }
                 });
             }
             if (typeof window.BokkFirebase.listenDisabledChannels === 'function') {
                 window.BokkFirebase.listenDisabledChannels((disabledIds) => {
-                    console.log(`[BOKK TV] 🔥 Synchronisation Firebase : ${disabledIds.length} chaînes masquées`);
+                    console.log(`[BOKK TV] 🔥 Synchronisation Firebase : ${disabledIds.length} chaînes masquées / supprimées`);
                     renderChannelList(false);
+                    renderRecentChannels();
                     renderHomeCarousels();
                     if (typeof renderLiveLogosRow === 'function') renderLiveLogosRow();
 
-                    // Si la chaîne en cours est masquée par l'administrateur, arrêt immédiat
+                    // Si la chaîne en cours est masquée/supprimée par l'administrateur, arrêt immédiat
                     if (currentIndex !== -1 && channels[currentIndex] && (window.BokkFirebase.isHidden ? window.BokkFirebase.isHidden(channels[currentIndex]) : window.BokkFirebase.isDisabled(channels[currentIndex].id))) {
                         destroyActivePlayer();
-                        showPlayerError('Cette chaîne a été temporairement désactivée par l\'administrateur.');
+                        showPlayerError('Cette chaîne a été masquée ou supprimée par l\'administrateur.');
                     }
                 });
             }
@@ -5189,19 +5185,21 @@ function init() {
                 if (!Array.isArray(m3uChannels)) return;
                 // Nettoyer les précédentes chaînes M3U Cloud
                 for (let i = channels.length - 1; i >= 0; i--) {
-                    if (String(channels[i].id).startsWith('m3u_')) {
+                    if (channels[i].isM3u || String(channels[i].id).startsWith('m3u_')) {
                         channels.splice(i, 1);
                     }
                 }
                 if (m3uChannels.length > 0) {
-                    channels.push(...m3uChannels);
+                    channels.unshift(...m3uChannels);
                     console.log(`[BOKK TV] 🚀 ${m3uChannels.length} chaînes M3U Cloud synchronisées en direct !`);
                 }
                 populateBouquetFilter();
                 renderCategories();
                 renderChannelList(false);
+                renderRecentChannels();
                 updateCategoryCounts();
                 renderHomeCarousels();
+                if (typeof renderLiveLogosRow === 'function') renderLiveLogosRow();
             });
         }
 
@@ -5273,7 +5271,7 @@ function init() {
                 }
             } else if (window.location.protocol === 'https:') {
                 window.addEventListener('load', () => {
-                    navigator.serviceWorker.register('/sw.js?v=17').then((reg) => {
+                    navigator.serviceWorker.register('/sw.js?v=18').then((reg) => {
                         reg.update();
                     }).catch(() => {});
                 });

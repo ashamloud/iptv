@@ -16,6 +16,7 @@
 // ═══════════════════════════════════════════════════════════════════
 
 const crypto = require('crypto');
+const http = require('http');
 const https = require('https');
 
 const FIREBASE_PROJECT_ID = (process.env.FIREBASE_PROJECT_ID || 'bokk-tv').trim();
@@ -151,20 +152,280 @@ function sendJson(res, status, data) {
 async function readJsonBody(req) {
   if (req.body && typeof req.body === 'object') return req.body;
   return new Promise((resolve) => {
-    let raw = '';
+    const chunks = [];
+    let total = 0;
+    let settled = false;
     req.on('data', (chunk) => {
-      raw += chunk;
-      if (raw.length > 65536) resolve({});
+      if (settled) return;
+      total += chunk.length;
+      if (total > 2 * 1024 * 1024) {
+        settled = true;
+        resolve({});
+        return;
+      }
+      chunks.push(chunk);
     });
     req.on('end', () => {
+      if (settled) return;
+      settled = true;
       try {
+        const raw = Buffer.concat(chunks).toString('utf8');
         resolve(raw ? JSON.parse(raw) : {});
       } catch {
         resolve({});
       }
     });
-    req.on('error', () => resolve({}));
+    req.on('error', () => {
+      if (!settled) {
+        settled = true;
+        resolve({});
+      }
+    });
   });
+}
+
+function sanitizeDocId(rawId, fallbackPrefix = 'doc') {
+  const clean = String(rawId || '')
+    .trim()
+    .replace(/[^a-zA-Z0-9_-]/g, '_')
+    .replace(/_+/g, '_')
+    .slice(0, 110);
+  return clean || `${fallbackPrefix}_${Date.now()}`;
+}
+
+function normalizeUrlForMatch(rawUrl) {
+  return String(rawUrl || '').trim();
+}
+
+function channelSignature(name, url) {
+  const cleanUrl = normalizeUrlForMatch(url);
+  if (cleanUrl) return `url:${cleanUrl}`;
+  return `name:${String(name || '').toLowerCase().trim()}`;
+}
+
+const ADULT_M3U_RE = /(\bxxx\b|\bporn|\bporno|\bfor adults|\badult\b|\b18\+|\berotic|\bbrazzers|\bdorcel|\bhustler|\bplayboy|\bsex story|\bhow to have sex|\bsexy\b)/i;
+
+function normalizeM3uFetchUrl(rawUrl) {
+  let cleanUrl = String(rawUrl || '').trim().replace(/\s+/g, '');
+  if (cleanUrl.includes('get.php') && !cleanUrl.includes('type=')) {
+    cleanUrl += (cleanUrl.includes('?') ? '&' : '?') + 'type=m3u_plus&output=ts';
+  }
+  return cleanUrl;
+}
+
+function fetchM3uUrlText(rawUrl, maxBytes = 10 * 1024 * 1024, redirectsLeft = 4) {
+  const targetUrl = normalizeM3uFetchUrl(rawUrl);
+  return new Promise((resolve, reject) => {
+    let parsed;
+    try {
+      parsed = new URL(targetUrl);
+    } catch {
+      return reject(new Error('URL M3U invalide.'));
+    }
+    const client = parsed.protocol === 'http:' ? http : https;
+    const req = client.request(
+      {
+        hostname: parsed.hostname,
+        port: parsed.port || (parsed.protocol === 'http:' ? 80 : 443),
+        path: parsed.pathname + parsed.search,
+        method: 'GET',
+        headers: {
+          'User-Agent': 'IPTVSmartersPro',
+          Accept: '*/*',
+        },
+        timeout: 12000,
+      },
+      (res) => {
+        if ([301, 302, 303, 307, 308].includes(res.statusCode) && res.headers.location && redirectsLeft > 0) {
+          res.resume();
+          const nextUrl = new URL(res.headers.location, targetUrl).href;
+          return resolve(fetchM3uUrlText(nextUrl, maxBytes, redirectsLeft - 1));
+        }
+        if (res.statusCode < 200 || res.statusCode >= 400) {
+          res.resume();
+          return reject(new Error(`Source HTTP ${res.statusCode}`));
+        }
+        const chunks = [];
+        let total = 0;
+        let finished = false;
+        res.on('data', (chunk) => {
+          if (finished) return;
+          if (total + chunk.length > maxBytes) {
+            const slice = chunk.subarray(0, maxBytes - total);
+            chunks.push(slice);
+            total = maxBytes;
+            finished = true;
+            req.destroy();
+            resolve(Buffer.concat(chunks).toString('utf8'));
+            return;
+          }
+          chunks.push(chunk);
+          total += chunk.length;
+        });
+        res.on('end', () => {
+          if (!finished) {
+            finished = true;
+            resolve(Buffer.concat(chunks).toString('utf8'));
+          }
+        });
+        res.on('error', (err) => {
+          if (!finished) {
+            finished = true;
+            reject(err);
+          }
+        });
+      }
+    );
+    req.on('error', reject);
+    req.on('timeout', () => req.destroy(new Error('Délai dépassé sur la source M3U.')));
+    req.end();
+  });
+}
+
+function parseM3uServerText(content, prefix = 'm3u', deletedKeys = [], maxItems = 5000) {
+  const cleanContent = String(content || '').replace(/^\uFEFF/, '');
+  const lines = cleanContent.split(/\r?\n/);
+  const deletedSet = new Set((deletedKeys || []).map((k) => String(k || '').trim().toLowerCase()));
+  const rawParsed = [];
+  let cur = null;
+  let skipNextUrl = false;
+  let counter = 1;
+
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i].trim();
+    if (!line) continue;
+
+    if (line.toUpperCase().startsWith('#EXTINF:')) {
+      skipNextUrl = false;
+      const logoMatch = line.match(/tvg-logo=["']([^"']+)["']/i);
+      const logo = logoMatch ? logoMatch[1].trim() : '';
+      const groupMatch = line.match(/group-title=["']([^"']+)["']/i);
+      const rawGroup = groupMatch ? groupMatch[1].trim() : 'Général';
+      const commaIdx = line.lastIndexOf(',');
+      const name = commaIdx !== -1 ? line.substring(commaIdx + 1).trim() : `Chaîne ${counter}`;
+
+      const lowGroup = rawGroup.toLowerCase();
+      const lowName = name.toLowerCase();
+      if (ADULT_M3U_RE.test(`${lowGroup} ${lowName}`)) {
+        cur = null;
+        skipNextUrl = true;
+        continue;
+      }
+
+      let category = 'tous';
+      if (lowGroup.includes('sport') || lowName.includes('sport') || lowName.includes('bein') || lowName.includes('canal+ sport')) {
+        category = 'sport';
+      } else if (lowGroup.includes('cin') || lowGroup.includes('film') || lowGroup.includes('movie') || lowGroup.includes('series')) {
+        category = 'cinema';
+      } else if (lowGroup.includes('senegal') || lowName.includes('rts') || lowName.includes('2stv') || lowName.includes('tfm')) {
+        category = 'senegal';
+      } else if (lowGroup.includes('franc') || lowGroup.includes('tnt') || lowName.includes('tf1') || lowName.includes('m6')) {
+        category = 'francophone';
+      } else if (lowGroup.includes('doc') || lowName.includes('discovery') || lowName.includes('nat geo')) {
+        category = 'documentaire';
+      } else if (lowGroup.includes('jeun') || lowGroup.includes('kid') || lowName.includes('disney') || lowName.includes('gulli')) {
+        category = 'jeunesse';
+      } else if (lowGroup.includes('mus') || lowName.includes('trace') || lowName.includes('mtv')) {
+        category = 'music';
+      } else if (lowGroup.includes('uk') || lowGroup.includes('usa') || lowGroup.includes('english')) {
+        category = 'uk';
+      } else if (lowGroup.includes('esp')) {
+        category = 'espagne';
+      } else if (lowGroup.includes('germ') || lowGroup.includes('allem')) {
+        category = 'allemagne';
+      } else if (lowGroup.includes('ital')) {
+        category = 'italie';
+      }
+
+      let badge = 'M3U';
+      if (lowName.includes('4k')) badge = '4K';
+      else if (lowName.includes('fhd') || lowName.includes('1080')) badge = 'FHD';
+      else if (lowName.includes('hd') || lowName.includes('720')) badge = 'HD';
+
+      cur = {
+        id: `${prefix}_${counter++}`,
+        name,
+        category,
+        group: rawGroup,
+        desc: rawGroup,
+        logo,
+        badge,
+        type: 'hls',
+      };
+    } else if (/^https?:\/\//i.test(line)) {
+      if (skipNextUrl) {
+        skipNextUrl = false;
+        cur = null;
+        continue;
+      }
+      if (!cur) {
+        cur = {
+          id: `${prefix}_${counter}`,
+          name: `Chaîne ${counter}`,
+          category: 'tous',
+          group: 'M3U',
+          desc: 'M3U',
+          logo: '',
+          badge: 'M3U',
+          type: 'hls',
+        };
+        counter++;
+      }
+      cur.url = line;
+      if (line.toLowerCase().includes('.ts') || line.toLowerCase().includes('/live/')) {
+        cur.type = 'ts';
+      }
+      const sigUrl = `url:${line.trim().toLowerCase()}`;
+      const sigName = `name:${String(cur.name || '').toLowerCase().trim()}`;
+      if (!deletedSet.has(sigUrl) && !deletedSet.has(sigName)) {
+        rawParsed.push(cur);
+      }
+      cur = null;
+    }
+  }
+
+  if (rawParsed.length > maxItems) {
+    const liveOnly = rawParsed.filter((c) => !/\.(mp4|mkv|avi|mov)$/i.test(String(c.url || '').split('?')[0]));
+    return (liveOnly.length > 0 ? liveOnly : rawParsed).slice(0, maxItems);
+  }
+  return rawParsed;
+}
+
+async function writePlaylistChunksServer(playlistId, channels, deletedKeys = []) {
+  const existingChunks = await fsListSubcollection('m3u_playlists', playlistId, 'chunks', 250);
+  if (existingChunks.length > 0) {
+    for (let i = 0; i < existingChunks.length; i += 40) {
+      const batch = existingChunks.slice(i, i + 40);
+      await Promise.all(batch.map((c) => fsDeleteSubdoc('m3u_playlists', playlistId, 'chunks', c.id)));
+    }
+  }
+
+  const deletedSet = new Set((deletedKeys || []).map((k) => String(k || '').trim().toLowerCase()));
+  const filtered = (channels || []).filter((c) => {
+    if (!c || !c.name || !c.url) return false;
+    if (ADULT_M3U_RE.test(`${c.name} ${c.group || ''}`)) return false;
+    const sigUrl = `url:${String(c.url || '').trim().toLowerCase()}`;
+    const sigName = `name:${String(c.name || '').toLowerCase().trim()}`;
+    return !deletedSet.has(sigUrl) && !deletedSet.has(sigName);
+  });
+
+  const CHUNK_SIZE = 200;
+  const tasks = [];
+  for (let i = 0; i < filtered.length; i += CHUNK_SIZE) {
+    const slice = filtered.slice(i, i + CHUNK_SIZE);
+    const idx = Math.floor(i / CHUNK_SIZE);
+    const chunkDocId = String(idx).padStart(5, '0');
+    tasks.push(() =>
+      fsSetSubdoc('m3u_playlists', playlistId, 'chunks', chunkDocId, {
+        chunkIndex: idx,
+        channelsJson: JSON.stringify(slice),
+      })
+    );
+  }
+  for (let b = 0; b < tasks.length; b += 8) {
+    await Promise.all(tasks.slice(b, b + 8).map((fn) => fn()));
+  }
+  return filtered.length;
 }
 
 function httpsRequest(urlStr, method = 'GET', bodyStr = null, headers = {}) {
@@ -1659,43 +1920,170 @@ async function handleChannelReport(req, res) {
     return sendJson(res, 503, { error: 'SERVER_NOT_CONFIGURED' });
   }
   const ip = getClientIp(req);
-  const rl = await checkRateLimit(`report:${ip}`, 'channel_report', 25, 600, 600);
+  const rl = await checkRateLimit(`report:${ip}`, 'channel_report', 30, 600, 600);
   if (!rl.allowed) {
     return sendJson(res, 429, { error: 'RATE_LIMITED', message: 'Trop de signalements rapprochés.' });
   }
   const body = await readJsonBody(req);
-  const channelId = String(body.channelId || body.id || '').trim().slice(0, 80);
-  const name = String(body.name || 'Inconnue').trim().slice(0, 120);
-  const url = String(body.url || '').trim().slice(0, 500);
-  const group = String(body.group || body.category || 'Direct').trim().slice(0, 80);
-  const errorDetails = String(body.errorDetails || 'erreur_lecture').trim().slice(0, 120);
+  const channelId = String(body.channelId || body.id || '').trim().slice(0, 120);
+  const name = String(body.name || 'Inconnue').trim().slice(0, 160);
+  const url = String(body.url || '').trim().slice(0, 600);
+  const group = String(body.group || body.category || 'Direct').trim().slice(0, 100);
+  const source = String(body.source || group || 'Catalogue').trim().slice(0, 120);
+  const platform = String(body.platform || 'Application').trim().slice(0, 60);
+  const reportedBy = String(body.reportedBy || 'Visiteur').trim().slice(0, 120);
+  const errorDetails = String(body.errorDetails || body.reason || 'erreur_lecture').trim().slice(0, 180);
   if (!channelId) {
     return sendJson(res, 400, { error: 'CHANNEL_ID_REQUIRED' });
   }
-  const existing = await fsGetDoc('reported_channels', channelId);
+  const docId = sanitizeDocId(channelId, 'rep');
+  const existing = await fsGetDoc('reported_channels', docId);
   const now = new Date();
   if (existing) {
-    await fsPatchDoc('reported_channels', channelId, {
+    await fsPatchDoc('reported_channels', docId, {
+      channelId,
       reportCount: (Number(existing.reportCount) || 1) + 1,
       lastReportedAt: now,
       lastError: errorDetails,
+      source: source || existing.source || group,
+      platform: platform || existing.platform || '',
+      reportedBy: reportedBy || existing.reportedBy || 'Visiteur',
       name: existing.name || name,
       url: existing.url || url,
     });
   } else {
-    await fsSetDoc('reported_channels', channelId, {
+    await fsSetDoc('reported_channels', docId, {
       channelId,
       id: channelId,
       name,
       group,
+      source,
+      platform,
+      reportedBy,
       url,
       reportCount: 1,
       status: 'reported',
       lastError: errorDetails,
+      firstReportedAt: now,
       lastReportedAt: now,
     });
   }
-  return sendJson(res, 200, { success: true });
+  return sendJson(res, 200, { success: true, docId });
+}
+
+async function handleCatalogSync(req, res) {
+  if (!isFirebaseAdminConfigured()) {
+    return sendJson(res, 503, { error: 'SERVER_NOT_CONFIGURED' });
+  }
+
+  const [disabledDocs, deletedDocs, playlistDocs] = await Promise.all([
+    fsListAll('disabled_channels', 300, 5),
+    fsListAll('deleted_channels', 300, 5),
+    fsListAll('m3u_playlists', 100, 3),
+  ]);
+
+  const toFilterBucket = (docs) => {
+    const ids = new Set();
+    const names = new Set();
+    const urls = new Set();
+    for (const d of docs || []) {
+      if (d.id) ids.add(String(d.id));
+      if (d.channelId !== undefined && d.channelId !== null) ids.add(String(d.channelId));
+      if (d.name) names.add(String(d.name).toLowerCase().trim());
+      if (d.url) urls.add(String(d.url).trim());
+    }
+    return {
+      ids: Array.from(ids),
+      names: Array.from(names),
+      urls: Array.from(urls),
+    };
+  };
+
+  const disabled = toFilterBucket((disabledDocs || []).filter((d) => !d.deleted));
+  const deleted = toFilterBucket([
+    ...(deletedDocs || []),
+    ...(disabledDocs || []).filter((d) => d.deleted),
+  ]);
+
+  const activePlaylists = (playlistDocs || [])
+    .filter((p) => p && p.enabled !== false)
+    .sort((a, b) => new Date(b.createdAt || 0).getTime() - new Date(a.createdAt || 0).getTime());
+
+  const MAX_TOTAL_M3U = 10000;
+  const MAX_PER_PLAYLIST = 3000;
+  const playlistResults = await Promise.allSettled(
+    activePlaylists.map(async (pl) => {
+      const playlistId = pl.id;
+      const playlistName = pl.name || 'M3U Cloud';
+      const deletedSet = new Set(
+        (Array.isArray(pl.deletedKeys) ? pl.deletedKeys : []).map((k) => String(k || '').toLowerCase().trim())
+      );
+
+      // Lire les premiers lots tries par chunkIndex pour les grosses playlists (max 25 pages * 200 <= 5000)
+      const token = await getServiceAccessToken();
+      const url = `${FIRESTORE_BASE}/m3u_playlists/${encodeURIComponent(playlistId)}/chunks?pageSize=30`;
+      const resp = await httpsRequest(url, 'GET', null, { Authorization: `Bearer ${token}` });
+      const docs = Array.isArray(resp.data?.documents) ? resp.data.documents.map(fromFirestoreDoc).filter(Boolean) : [];
+      docs.sort((a, b) => Number(a.chunkIndex ?? 0) - Number(b.chunkIndex ?? 0));
+
+      const channels = [];
+      for (const cd of docs) {
+        if (channels.length >= MAX_PER_PLAYLIST) break;
+        const rawJson = cd.channelsJson;
+        if (!rawJson) continue;
+        try {
+          const parsed = JSON.parse(rawJson);
+          if (!Array.isArray(parsed)) continue;
+          for (const c of parsed) {
+            if (!c || !c.name || !c.url) continue;
+            if (ADULT_M3U_RE.test(`${c.name} ${c.group || ''}`)) continue;
+            const sigUrl = `url:${String(c.url || '').trim().toLowerCase()}`;
+            const sigName = `name:${String(c.name || '').toLowerCase().trim()}`;
+            if (deletedSet.has(sigUrl) || deletedSet.has(sigName)) continue;
+            channels.push({
+              ...c,
+              id: c.id || `${playlistId}_${channels.length}`,
+              category: c.category || 'tous',
+              group: c.group || playlistName,
+              isM3u: true,
+              playlistId,
+              playlistName,
+            });
+            if (channels.length >= MAX_PER_PLAYLIST) break;
+          }
+        } catch {}
+      }
+      return {
+        meta: {
+          id: playlistId,
+          name: playlistName,
+          channelCount: pl.channelCount || channels.length,
+          loadedCount: channels.length,
+        },
+        channels,
+      };
+    })
+  );
+
+  const m3uChannels = [];
+  const playlistsMeta = [];
+  for (const r of playlistResults) {
+    if (r.status === 'fulfilled' && r.value) {
+      playlistsMeta.push(r.value.meta);
+      for (const ch of r.value.channels) {
+        if (m3uChannels.length >= MAX_TOTAL_M3U) break;
+        m3uChannels.push(ch);
+      }
+    }
+  }
+
+  return sendJson(res, 200, {
+    disabled,
+    deleted,
+    playlists: playlistsMeta,
+    m3uChannels,
+    syncedAt: new Date().toISOString(),
+  });
 }
 
 async function handleGetMessages(req, res, urlObj) {
@@ -1985,6 +2373,7 @@ async function handleAdmin(req, res, urlObj) {
       paymentClaims,
       reportedChannels,
       disabledChannels,
+      deletedChannels,
       m3uPlaylists,
       adminMessages,
       adminLogs,
@@ -1999,6 +2388,7 @@ async function handleAdmin(req, res, urlObj) {
       fsListAll('payment_claims', 250, 5),
       fsListAll('reported_channels', 250, 5),
       fsListAll('disabled_channels', 300, 5),
+      fsListAll('deleted_channels', 300, 5),
       fsListAll('m3u_playlists', 100, 3),
       fsListAll('admin_messages', 100, 2),
       fsListAll('admin_logs', 100, 2),
@@ -2024,7 +2414,8 @@ async function handleAdmin(req, res, urlObj) {
       subscribers: subscribers.map((s) => serializeSubscriberDoc(s)).sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || '')),
       paymentClaims: paymentClaims.sort((a, b) => new Date(b.createdAt || 0).getTime() - new Date(a.createdAt || 0).getTime()),
       reportedChannels: reportedChannels.sort((a, b) => (Number(b.reportCount) || 1) - (Number(a.reportCount) || 1)),
-      disabledChannels,
+      disabledChannels: disabledChannels.filter((d) => !d.deleted),
+      deletedChannels,
       m3uPlaylists: m3uPlaylists.sort((a, b) => new Date(b.createdAt || 0).getTime() - new Date(a.createdAt || 0).getTime()),
       adminMessages: adminMessages.sort((a, b) => new Date(b.createdAt || 0).getTime() - new Date(a.createdAt || 0).getTime()),
       adminLogs: adminLogs.sort((a, b) => new Date(b.createdAt || 0).getTime() - new Date(a.createdAt || 0).getTime()).slice(0, 60),
@@ -2040,11 +2431,12 @@ async function handleAdmin(req, res, urlObj) {
     return sendJson(res, 400, { error: 'userId requis' });
   }
 
-  // ── Actions Catalogue / Signalements / Paywall ──
+  // ── Actions Catalogue / Signalements / Suppression / Paywall ──
   if (action === 'disable_channel') {
     const channelId = String(body.channelId || '').trim();
     if (!channelId) return sendJson(res, 400, { error: 'channelId requis' });
-    await fsSetDoc('disabled_channels', channelId, {
+    const docId = sanitizeDocId(channelId, 'dis');
+    await fsSetDoc('disabled_channels', docId, {
       channelId,
       name: String(body.name || ''),
       group: String(body.group || ''),
@@ -2057,15 +2449,108 @@ async function handleAdmin(req, res, urlObj) {
   if (action === 'enable_channel') {
     const channelId = String(body.channelId || '').trim();
     if (!channelId) return sendJson(res, 400, { error: 'channelId requis' });
-    await fsDeleteDoc('disabled_channels', channelId);
+    const docId = sanitizeDocId(channelId, 'dis');
+    await fsDeleteDoc('disabled_channels', docId);
+    if (docId !== channelId) {
+      await fsDeleteDoc('disabled_channels', channelId).catch(() => {});
+    }
     return sendJson(res, 200, { success: true });
   }
 
   if (action === 'delete_report') {
     const channelId = String(body.channelId || '').trim();
     if (!channelId) return sendJson(res, 400, { error: 'channelId requis' });
-    await fsDeleteDoc('reported_channels', channelId);
+    const docId = sanitizeDocId(channelId, 'rep');
+    await fsDeleteDoc('reported_channels', docId);
+    if (docId !== channelId) {
+      await fsDeleteDoc('reported_channels', channelId).catch(() => {});
+    }
     return sendJson(res, 200, { success: true });
+  }
+
+  if (action === 'delete_channel_permanent') {
+    const channelId = String(body.channelId || '').trim();
+    const playlistId = String(body.playlistId || '').trim();
+    const name = String(body.name || '').trim();
+    const url = String(body.url || '').trim();
+    if (!channelId && !url && !name) {
+      return sendJson(res, 400, { error: 'channelId, url ou name requis' });
+    }
+
+    // 1. Si appartient à une playlist M3U, retirer de la playlist ET enregistrer dans deletedKeys
+    let removedFromPlaylist = false;
+    if (playlistId || channelId.startsWith('m3u_')) {
+      const targetPlId = playlistId || (await (async () => {
+        const allPls = await fsListAll('m3u_playlists', 100, 3);
+        const match = allPls.find((p) => channelId.includes(p.id));
+        return match ? match.id : '';
+      })());
+      if (targetPlId) {
+        const plDoc = await fsGetDoc('m3u_playlists', targetPlId);
+        if (plDoc) {
+          const chunks = await fsListSubcollection('m3u_playlists', targetPlId, 'chunks', 200);
+          let nextCount = Number(plDoc.channelCount) || 0;
+          for (const cd of chunks) {
+            if (!cd.channelsJson) continue;
+            try {
+              const arr = JSON.parse(cd.channelsJson);
+              if (!Array.isArray(arr)) continue;
+              const filtered = arr.filter((c) => {
+                const matchId = channelId && String(c.id) === channelId;
+                const matchUrl = url && String(c.url || '').trim() === url;
+                if (matchId || matchUrl) {
+                  removedFromPlaylist = true;
+                  nextCount = Math.max(0, nextCount - 1);
+                  return false;
+                }
+                return true;
+              });
+              if (filtered.length !== arr.length) {
+                await fsPatchDoc(`m3u_playlists/${encodeURIComponent(targetPlId)}/chunks`, cd.id, {
+                  channelsJson: JSON.stringify(filtered),
+                });
+              }
+            } catch {}
+          }
+          const deletedKeys = Array.isArray(plDoc.deletedKeys) ? [...plDoc.deletedKeys] : [];
+          if (url) deletedKeys.push(`url:${url.toLowerCase()}`);
+          if (name) deletedKeys.push(`name:${name.toLowerCase()}`);
+          await fsPatchDoc('m3u_playlists', targetPlId, {
+            channelCount: nextCount,
+            deletedKeys: Array.from(new Set(deletedKeys)).slice(-1000),
+            updatedAt: new Date(),
+          });
+        }
+      }
+    }
+
+    // 2. Pour le catalogue statique (ou blocage global persistant), enregistrer dans deleted_channels
+    //    et placer un marqueur deleted:true dans disabled_channels (toujours lisible côté client)
+    const delDocId = sanitizeDocId(channelId || url || name, 'del');
+    await fsSetDoc('deleted_channels', delDocId, {
+      channelId: channelId || delDocId,
+      name,
+      url,
+      group: String(body.group || ''),
+      deletedAt: new Date(),
+    });
+    const disTombstoneId = sanitizeDocId(channelId || url || name, 'dis');
+    await fsSetDoc('disabled_channels', disTombstoneId, {
+      channelId: channelId || delDocId,
+      name,
+      url,
+      group: String(body.group || ''),
+      deleted: true,
+      deletedAt: new Date(),
+    });
+
+    // 3. Nettoyer d'éventuels signalements en double
+    if (channelId) {
+      const repDocId = sanitizeDocId(channelId, 'rep');
+      await fsDeleteDoc('reported_channels', repDocId).catch(() => {});
+    }
+
+    return sendJson(res, 200, { success: true, removedFromPlaylist });
   }
 
   if (action === 'set_paywall') {
@@ -2199,7 +2684,7 @@ async function handleAdmin(req, res, urlObj) {
     return sendJson(res, 200, { success: true });
   }
 
-  // ── Actions Playlists M3U Cloud ──
+  // ── Actions Playlists M3U Cloud (Ajout URL, Édition, Rafraîchissement, Chaînes individuelles, Suppression) ──
   if (action === 'm3u_init') {
     const playlistId = String(body.playlistId || `m3u_${Date.now()}`).trim();
     const now = new Date();
@@ -2209,6 +2694,7 @@ async function handleAdmin(req, res, urlObj) {
       url: String(body.url || '').trim().slice(0, 600),
       channelCount: Number(body.channelCount) || 0,
       enabled: true,
+      deletedKeys: [],
       createdAt: now,
       updatedAt: now,
     });
@@ -2220,11 +2706,178 @@ async function handleAdmin(req, res, urlObj) {
     const chunkIndex = Number(body.chunkIndex || 0);
     const channels = Array.isArray(body.channels) ? body.channels : [];
     if (!playlistId) return sendJson(res, 400, { error: 'playlistId requis' });
-    await fsSetSubdoc('m3u_playlists', playlistId, 'chunks', String(chunkIndex), {
+    const chunkDocId = String(chunkIndex).padStart(5, '0');
+    await fsSetSubdoc('m3u_playlists', playlistId, 'chunks', chunkDocId, {
       chunkIndex,
       channelsJson: JSON.stringify(channels),
     });
     return sendJson(res, 200, { success: true });
+  }
+
+  if (action === 'm3u_import_url') {
+    const name = String(body.name || 'Playlist M3U').trim().slice(0, 100);
+    const url = normalizeM3uFetchUrl(body.url || '');
+    if (!url) return sendJson(res, 400, { error: 'URL M3U/Xtream requise' });
+
+    const rawText = await fetchM3uUrlText(url);
+    const playlistId = `m3u_${Date.now()}`;
+    const parsed = parseM3uServerText(rawText, playlistId, [], 5000);
+    if (!parsed.length) {
+      return sendJson(res, 400, { error: 'EMPTY_M3U', message: 'Aucune chaîne valide détectée dans cette URL.' });
+    }
+
+    const now = new Date();
+    await fsSetDoc('m3u_playlists', playlistId, {
+      id: playlistId,
+      name,
+      url,
+      channelCount: parsed.length,
+      enabled: true,
+      deletedKeys: [],
+      createdAt: now,
+      updatedAt: now,
+    });
+    await writePlaylistChunksServer(playlistId, parsed, []);
+    return sendJson(res, 200, {
+      success: true,
+      playlistId,
+      channelCount: parsed.length,
+      samples: parsed.slice(0, 6),
+    });
+  }
+
+  if (action === 'm3u_update') {
+    const playlistId = String(body.playlistId || '').trim();
+    if (!playlistId) return sendJson(res, 400, { error: 'playlistId requis' });
+    const existing = await fsGetDoc('m3u_playlists', playlistId);
+    if (!existing) return sendJson(res, 404, { error: 'Playlist introuvable' });
+
+    const nextName = String(body.name || existing.name || 'Playlist M3U').trim().slice(0, 100);
+    const nextUrl = body.url !== undefined ? normalizeM3uFetchUrl(body.url) : existing.url || '';
+    const updates = { name: nextName, url: nextUrl, updatedAt: new Date() };
+    await fsPatchDoc('m3u_playlists', playlistId, updates);
+
+    if (body.refreshNow && nextUrl) {
+      const deletedKeys = Array.isArray(existing.deletedKeys) ? existing.deletedKeys : [];
+      const rawText = await fetchM3uUrlText(nextUrl);
+      const parsed = parseM3uServerText(rawText, playlistId, deletedKeys, 5000);
+      const savedCount = await writePlaylistChunksServer(playlistId, parsed, deletedKeys);
+      await fsPatchDoc('m3u_playlists', playlistId, { channelCount: savedCount, updatedAt: new Date() });
+      return sendJson(res, 200, { success: true, channelCount: savedCount });
+    }
+    return sendJson(res, 200, { success: true });
+  }
+
+  if (action === 'm3u_refresh') {
+    const playlistId = String(body.playlistId || '').trim();
+    if (!playlistId) return sendJson(res, 400, { error: 'playlistId requis' });
+    const existing = await fsGetDoc('m3u_playlists', playlistId);
+    if (!existing) return sendJson(res, 404, { error: 'Playlist introuvable' });
+    if (!existing.url) return sendJson(res, 400, { error: 'NO_URL', message: 'Cette playlist a été importée par fichier/texte sans lien URL.' });
+
+    const deletedKeys = Array.isArray(existing.deletedKeys) ? existing.deletedKeys : [];
+    const rawText = await fetchM3uUrlText(existing.url);
+    const parsed = parseM3uServerText(rawText, playlistId, deletedKeys, 5000);
+    if (!parsed.length) {
+      return sendJson(res, 400, { error: 'EMPTY_M3U', message: 'La source n’a retourné aucune chaîne valide.' });
+    }
+    const savedCount = await writePlaylistChunksServer(playlistId, parsed, deletedKeys);
+    await fsPatchDoc('m3u_playlists', playlistId, {
+      channelCount: savedCount,
+      updatedAt: new Date(),
+    });
+    return sendJson(res, 200, { success: true, channelCount: savedCount });
+  }
+
+  if (action === 'm3u_list_channels') {
+    const playlistId = String(body.playlistId || '').trim();
+    const search = String(body.search || '').trim().toLowerCase();
+    const offset = Math.max(0, parseInt(body.offset || '0', 10) || 0);
+    const limit = Math.min(200, Math.max(20, parseInt(body.limit || '100', 10) || 100));
+    if (!playlistId) return sendJson(res, 400, { error: 'playlistId requis' });
+
+    const plDoc = await fsGetDoc('m3u_playlists', playlistId);
+    const deletedSet = new Set(
+      (Array.isArray(plDoc?.deletedKeys) ? plDoc.deletedKeys : []).map((k) => String(k || '').toLowerCase().trim())
+    );
+    const chunks = await fsListSubcollection('m3u_playlists', playlistId, 'chunks', 200);
+    chunks.sort((a, b) => Number(a.chunkIndex ?? 0) - Number(b.chunkIndex ?? 0));
+
+    const allItems = [];
+    for (const cd of chunks.slice(0, 40)) {
+      if (!cd.channelsJson) continue;
+      try {
+        const arr = JSON.parse(cd.channelsJson);
+        if (!Array.isArray(arr)) continue;
+        for (const c of arr) {
+          if (!c || !c.name) continue;
+          const sigUrl = `url:${String(c.url || '').trim().toLowerCase()}`;
+          const sigName = `name:${String(c.name || '').toLowerCase().trim()}`;
+          if (deletedSet.has(sigUrl) || deletedSet.has(sigName)) continue;
+          if (search && !String(c.name).toLowerCase().includes(search) && !String(c.group || '').toLowerCase().includes(search)) {
+            continue;
+          }
+          allItems.push({ ...c, playlistId });
+        }
+      } catch {}
+    }
+
+    return sendJson(res, 200, {
+      success: true,
+      total: allItems.length,
+      channels: allItems.slice(offset, offset + limit),
+    });
+  }
+
+  if (action === 'm3u_delete_channel') {
+    const playlistId = String(body.playlistId || '').trim();
+    const channelId = String(body.channelId || '').trim();
+    const url = String(body.url || '').trim();
+    const name = String(body.name || '').trim();
+    if (!playlistId || (!channelId && !url)) {
+      return sendJson(res, 400, { error: 'playlistId et channelId/url requis' });
+    }
+
+    const plDoc = await fsGetDoc('m3u_playlists', playlistId);
+    if (!plDoc) return sendJson(res, 404, { error: 'Playlist introuvable' });
+
+    const chunks = await fsListSubcollection('m3u_playlists', playlistId, 'chunks', 200);
+    let nextCount = Number(plDoc.channelCount) || 0;
+    let removed = 0;
+
+    for (const cd of chunks) {
+      if (!cd.channelsJson) continue;
+      try {
+        const arr = JSON.parse(cd.channelsJson);
+        if (!Array.isArray(arr)) continue;
+        const filtered = arr.filter((c) => {
+          const matchId = channelId && String(c.id) === channelId;
+          const matchUrl = url && String(c.url || '').trim() === url;
+          if (matchId || matchUrl) {
+            removed++;
+            nextCount = Math.max(0, nextCount - 1);
+            return false;
+          }
+          return true;
+        });
+        if (filtered.length !== arr.length) {
+          await fsPatchDoc(`m3u_playlists/${encodeURIComponent(playlistId)}/chunks`, cd.id, {
+            channelsJson: JSON.stringify(filtered),
+          });
+        }
+      } catch {}
+    }
+
+    const deletedKeys = Array.isArray(plDoc.deletedKeys) ? [...plDoc.deletedKeys] : [];
+    if (url) deletedKeys.push(`url:${url.toLowerCase()}`);
+    if (name && !url) deletedKeys.push(`name:${name.toLowerCase()}`);
+    await fsPatchDoc('m3u_playlists', playlistId, {
+      channelCount: nextCount,
+      deletedKeys: Array.from(new Set(deletedKeys)).slice(-1000),
+      updatedAt: new Date(),
+    });
+
+    return sendJson(res, 200, { success: true, removed, channelCount: nextCount });
   }
 
   if (action === 'm3u_toggle') {
@@ -2240,10 +2893,15 @@ async function handleAdmin(req, res, urlObj) {
   if (action === 'm3u_delete') {
     const playlistId = String(body.playlistId || '').trim();
     if (!playlistId) return sendJson(res, 400, { error: 'playlistId requis' });
-    const chunks = await fsListSubcollection('m3u_playlists', playlistId, 'chunks', 200);
-    await Promise.all(chunks.map((c) => fsDeleteSubdoc('m3u_playlists', playlistId, 'chunks', c.id)));
+    // Supprimer d'abord le doc parent pour que la playlist disparaisse immédiatement de l'app et du site
     await fsDeleteDoc('m3u_playlists', playlistId);
-    return sendJson(res, 200, { success: true });
+    const chunks = await fsListSubcollection('m3u_playlists', playlistId, 'chunks', 200);
+    for (let i = 0; i < chunks.length; i += 40) {
+      await Promise.all(
+        chunks.slice(i, i + 40).map((c) => fsDeleteSubdoc('m3u_playlists', playlistId, 'chunks', c.id).catch(() => {}))
+      );
+    }
+    return sendJson(res, 200, { success: true, deletedChunks: chunks.length });
   }
 
   // ── Actions Messagerie Admin ──
@@ -2534,6 +3192,7 @@ module.exports = async (req, res) => {
     if (route === 'renew/submit' && req.method === 'POST') return await handleRenewSubmit(req, res);
     if (route === 'renew/mark-returned' && req.method === 'POST') return await handleRenewMarkReturned(req, res);
     if (route === 'logout' && req.method === 'POST') return await handleLogout(req, res);
+    if (route === 'catalog/sync' && req.method === 'GET') return await handleCatalogSync(req, res);
     if (route === 'channels/report' && req.method === 'POST') return await handleChannelReport(req, res);
     if (route === 'messages' && req.method === 'GET') return await handleGetMessages(req, res, urlObj);
     if (route === 'subscriber/register' && req.method === 'POST') return await handleSubscriberRegister(req, res);

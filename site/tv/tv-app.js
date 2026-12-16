@@ -798,7 +798,7 @@
         focusedIndex = 0;
         focusCurrentElement();
 
-        // Synchronisation des chaînes masquées / signalées & M3U Cloud
+        // Synchronisation des chaînes masquées / supprimées & M3U Cloud
         if (window.BokkFirebase) {
             const refreshTvGrid = () => {
                 renderCategories();
@@ -809,20 +809,17 @@
             if (typeof window.BokkFirebase.listenDisabledChannels === 'function') {
                 window.BokkFirebase.listenDisabledChannels(refreshTvGrid);
             }
-            if (typeof window.BokkFirebase.listenReports === 'function') {
-                window.BokkFirebase.listenReports(refreshTvGrid);
-            }
         }
         if (window.BokkFirebase && typeof window.BokkFirebase.listenActiveM3uChannels === 'function') {
             window.BokkFirebase.listenActiveM3uChannels(m3uChannels => {
                 if (!Array.isArray(m3uChannels)) return;
                 for (let i = channels.length - 1; i >= 0; i--) {
-                    if (String(channels[i].id).startsWith('m3u_')) {
+                    if (channels[i].isM3u || String(channels[i].id).startsWith('m3u_')) {
                         channels.splice(i, 1);
                     }
                 }
                 if (m3uChannels.length > 0) {
-                    channels.push(...m3uChannels);
+                    channels.unshift(...m3uChannels);
                 }
                 renderCategories();
                 renderBouquets();

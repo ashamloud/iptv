@@ -3,7 +3,7 @@
  * v16 — Network-First absolu pour la racine / et index.html, auto-refresh des mises à jour
  */
 
-const CACHE_NAME = 'bokk-tv-shell-v26';
+const CACHE_NAME = 'bokk-tv-shell-v27';
 const STATIC_ASSETS = [
   '/',
   '/index.html',
