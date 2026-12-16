@@ -124,7 +124,7 @@ export const FirebaseService = {
       let pageToken = '';
       do {
         const tokenParam = pageToken ? `&pageToken=${encodeURIComponent(pageToken)}` : '';
-        const url = `${FIRESTORE_BASE}/disabled_channels?pageSize=300&_t=${Date.now()}${tokenParam}`;
+        const url = `${FIRESTORE_BASE}/disabled_channels?pageSize=300${tokenParam}`;
         const res = await fetch(url, {
           headers: {
             'Cache-Control': 'no-cache, no-store, must-revalidate',
@@ -155,7 +155,7 @@ export const FirebaseService = {
       pageToken = '';
       do {
         const tokenParam = pageToken ? `&pageToken=${encodeURIComponent(pageToken)}` : '';
-        const url = `${FIRESTORE_BASE}/reported_channels?pageSize=300&_t=${Date.now()}${tokenParam}`;
+        const url = `${FIRESTORE_BASE}/reported_channels?pageSize=300${tokenParam}`;
         const res = await fetch(url, {
           headers: {
             'Cache-Control': 'no-cache, no-store, must-revalidate',
@@ -316,7 +316,7 @@ export const FirebaseService = {
       let plPageToken = '';
       do {
         const tokenParam = plPageToken ? `&pageToken=${encodeURIComponent(plPageToken)}` : '';
-        const url = `${FIRESTORE_BASE}/m3u_playlists?pageSize=100&_t=${Date.now()}${tokenParam}`;
+        const url = `${FIRESTORE_BASE}/m3u_playlists?pageSize=100${tokenParam}`;
         const res = await fetch(url, {
           headers: {
             'Cache-Control': 'no-cache, no-store, must-revalidate',
@@ -354,7 +354,7 @@ export const FirebaseService = {
             ? doc.name
             : `https://firestore.googleapis.com/v1/${doc.name}`;
           // 15 chunks x 200 chaînes = max 3 000 chaînes par playlist en 1 seule requête HTTP (< 1s, zéro OOM)
-          const chunksUrl = `${docBaseUrl}/chunks?pageSize=15&_t=${Date.now()}`;
+          const chunksUrl = `${docBaseUrl}/chunks?pageSize=15`;
           const chunksRes = await fetch(chunksUrl, {
             headers: {
               'Cache-Control': 'no-cache, no-store, must-revalidate',
