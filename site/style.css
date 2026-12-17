@@ -1428,6 +1428,7 @@ h1, h2, h3, .topnav-brand-name, .hero-headline, .home-section-label {
     display: flex; align-items: center; gap: 12px;
     cursor: pointer; transition: 0.15s; position: relative;
     overflow: hidden;
+    contain: layout style paint;
 }
 
 .channel-card:hover { background: var(--bg-card-hover); border-color: rgba(0,112,243,0.35); transform: translateY(-1px); }

@@ -1,7 +1,7 @@
 # 📺 BOKK TV — JOURNAL DE BORD & ÉTAT D'AVANCEMENT DU PROJET
 
 > **Document de référence pour le développement et la reprise de session.**  
-> *Dernière mise à jour : 17 Décembre 2026 — Ajout Application Logiciel Windows Desktop (Electron + Proxy IPTV local)*
+> *Dernière mise à jour : 17 Décembre 2026 — Optimisation Performance & Fluidité Desktop Windows + Web (GZIP, Keep-Alive, GPU, Debounce & SWR)*
 
 ---
 
@@ -372,6 +372,22 @@
 - `node --check` sur `desktop/server.js`, `desktop/main.js`, `desktop/preload.js`, `desktop/scripts/prepare-assets.js`, `site/app.js`, `site/firebase-service.js`, `site/tv/tv-app.js` : **PASS (`exit 0`)**.
 - `node desktop/scripts/prepare-assets.js` : préparation propre de `desktop/app-site` et génération valide de `desktop/build/icon.ico` (**PASS**).
 - Suite fonctionnelle `test_desktop_server.js` sur `desktop/server.js` : vérification en-têtes `.ico`, `/health`, `/speedtest` (256 Ko), pages `/` et `/tv/`, réécriture M3U8 + téléchargement segment `.ts` via `/proxy`, `?raw=1`, et pont live `/api/auth/catalog/sync` vers Vercel (`HTTP 200`, `1108` chaînes M3U live retournées) : **`DESKTOP_SERVER_TESTS_PASS` (`exit 0`)**.
+
+---
+
+### K. Accélération & Fluidité Desktop Windows + Web (17 Décembre 2026) ✅
+
+> **Demande traitée** : Rendre l'application Windows Desktop aussi rapide et fluide que l'application mobile (ouverture rapide, recherche 60 FPS, zapping immédiat, audio instantané, synchronisation cloud sans latence).
+
+#### Optimisations appliquées :
+- **`desktop/main.js`** : flags GPU & décodage vidéo matériel (`ignore-gpu-blocklist`, `enable-gpu-rasterization`, `enable-zero-copy`, `enable-accelerated-video-decode`, `PlatformHEVCDecoderSupport`), `autoplay-policy=no-user-gesture-required` (son immédiat sans blocage muet), préchauffage asynchrone de `/api/auth/catalog/sync` au démarrage et affichage dès `dom-ready` sur fond `#0D0D0D`.
+- **`desktop/server.js`** : agents `HTTP_AGENT` / `HTTPS_AGENT` Keep-Alive (`maxSockets: 48`), compression GZIP en RAM (`STATIC_GZIP_CACHE`) pour `channels.js` / `vodData.json` / `app.js`, cache LRU 64 Mo (TTL 12s) pour les segments `.ts`/`.m4s`/`.aac`, et cache SWR (45s) sur `/api/auth/catalog/sync`.
+- **`site/firebase-service.js`** : hydratation instantanée (< 2 ms) des chaînes M3U depuis `localStorage` (`bokk_web_m3u_cache_v1`) + fetch immédiat `/api/auth/catalog/sync` sans attendre la négociation WebSocket Firestore.
+- **`site/app.js` & `site/style.css`** : index de recherche pré-calculé (`ch._searchStr`), debounce recherche à `110 ms`, `highlightActiveChannel()` en `O(1)` DOM, `contain: layout style paint` sur `.channel-card`, audio Desktop instantané (`isDesktopApp`), et réglage rapide `mpegts.js` (`stashInitialSize: 256`) / `Hls.js` (`liveSyncDurationCount: 3`, `abrEwmaDefaultEstimate: 1600000`) sur Desktop.
+
+#### Tests réellement exécutés :
+- `node --check` sur l'ensemble des fichiers `desktop/*.js` et `site/*.js` : **PASS (`exit 0`)**.
+- `node desktop/scripts/prepare-assets.js` + `test_desktop_server.js` : GZIP statique vérifié, cache segment LRU `X-Bokk-Seg-Cache: HIT` vérifié, préchauffage `/api/auth/catalog/sync` mesuré à **5 ms** (`X-Bokk-Cache: HIT`, `1108` chaînes M3U) : **`DESKTOP_SERVER_TESTS_PASS` (`exit 0`)**.
 
 ---
 

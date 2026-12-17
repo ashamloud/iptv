@@ -49,6 +49,60 @@ const MIME_TYPES = {
 const rtsCache = new Map();
 const SPEEDTEST_BUFFER = Buffer.alloc(256 * 1024, 0x42);
 
+// ── Agents HTTP Keep-Alive (zapping et segments vidéo instantanés sans nouveau handshake TCP/TLS) ──
+const HTTP_AGENT = new http.Agent({ keepAlive: true, maxSockets: 48, keepAliveMsecs: 30000 });
+const HTTPS_AGENT = new https.Agent({ keepAlive: true, maxSockets: 48, keepAliveMsecs: 30000, rejectUnauthorized: false });
+
+// ── Cache GZIP en RAM des gros fichiers statiques (channels.js, vodData.json, app.js) ──
+const STATIC_GZIP_CACHE = new Map(); // filepath -> { mtimeMs, size, gzipBuf }
+const GZIPPABLE_EXTS = new Set(['.js', '.css', '.html', '.json', '.svg', '.txt']);
+
+// ── Cache LRU en RAM pour les segments vidéo (.ts, .m4s, .aac) — 64 Mo max, TTL 12s ──
+const SEGMENT_CACHE = new Map();
+const SEGMENT_CACHE_MAX_BYTES = 64 * 1024 * 1024;
+const SEGMENT_CACHE_TTL_MS = 12000;
+let segmentCacheBytes = 0;
+
+function isSegmentUrl(u) {
+  const lo = String(u || '').toLowerCase().split('?')[0];
+  return lo.endsWith('.ts') || lo.endsWith('.m4s') || lo.endsWith('.aac') || lo.endsWith('.fmp4');
+}
+
+function getCachedSegment(urlKey) {
+  const entry = SEGMENT_CACHE.get(urlKey);
+  if (!entry) return null;
+  if (Date.now() - entry.t > SEGMENT_CACHE_TTL_MS) {
+    SEGMENT_CACHE.delete(urlKey);
+    segmentCacheBytes = Math.max(0, segmentCacheBytes - entry.buf.length);
+    return null;
+  }
+  // LRU refresh
+  SEGMENT_CACHE.delete(urlKey);
+  SEGMENT_CACHE.set(urlKey, entry);
+  return entry;
+}
+
+function putCachedSegment(urlKey, buf, contentType) {
+  if (!buf || !buf.length || buf.length > 16 * 1024 * 1024) return;
+  if (SEGMENT_CACHE.has(urlKey)) {
+    const prev = SEGMENT_CACHE.get(urlKey);
+    segmentCacheBytes = Math.max(0, segmentCacheBytes - prev.buf.length);
+    SEGMENT_CACHE.delete(urlKey);
+  }
+  while (segmentCacheBytes + buf.length > SEGMENT_CACHE_MAX_BYTES && SEGMENT_CACHE.size > 0) {
+    const oldestKey = SEGMENT_CACHE.keys().next().value;
+    const oldest = SEGMENT_CACHE.get(oldestKey);
+    SEGMENT_CACHE.delete(oldestKey);
+    segmentCacheBytes = Math.max(0, segmentCacheBytes - (oldest ? oldest.buf.length : 0));
+  }
+  SEGMENT_CACHE.set(urlKey, { buf, ct: contentType || 'video/mp2t', t: Date.now() });
+  segmentCacheBytes += buf.length;
+}
+
+// ── Cache SWR en RAM pour /api/auth/catalog/sync (réponse < 2ms au démarrage Desktop) ──
+const CATALOG_SYNC_TTL_MS = 45000;
+let catalogSyncCache = { buf: null, contentType: 'application/json; charset=utf-8', status: 200, fetchedAt: 0, inFlight: null };
+
 function getMegaTvAccountForStream(streamPath) {
   const cleanKey = String(streamPath || '').split('?')[0].split('.')[0];
   let hash = 0;
@@ -80,6 +134,7 @@ function nodeFetch(targetUrl, options = {}, maxRedirects = 6) {
           port: parsed.port || (isHttps ? 443 : 80),
           path: parsed.pathname + parsed.search,
           method,
+          agent: isHttps ? HTTPS_AGENT : HTTP_AGENT,
           headers: Object.assign(
             {
               'User-Agent': DEFAULT_UA,
@@ -221,18 +276,104 @@ function serveStaticFile(siteRoot, reqPath, req, res) {
   const ext = path.extname(targetPath).toLowerCase();
   const mime = MIME_TYPES[ext] || 'application/octet-stream';
   const stat = fs.statSync(targetPath);
+  const acceptEnc = String(req.headers['accept-encoding'] || '').toLowerCase();
+  const cacheControl = ext === '.html' ? 'no-cache' : 'public, max-age=120';
+
+  if (req.method === 'HEAD') {
+    res.writeHead(200, { 'Content-Type': mime, 'Content-Length': stat.size, 'Cache-Control': cacheControl });
+    return res.end();
+  }
+
+  if (GZIPPABLE_EXTS.has(ext) && stat.size >= 4096 && acceptEnc.includes('gzip')) {
+    let cached = STATIC_GZIP_CACHE.get(targetPath);
+    if (!cached || cached.mtimeMs !== stat.mtimeMs || cached.size !== stat.size) {
+      const rawBuf = fs.readFileSync(targetPath);
+      const gzipBuf = zlib.gzipSync(rawBuf, { level: 6 });
+      cached = { mtimeMs: stat.mtimeMs, size: stat.size, gzipBuf };
+      STATIC_GZIP_CACHE.set(targetPath, cached);
+    }
+    res.writeHead(200, {
+      'Content-Type': mime,
+      'Content-Encoding': 'gzip',
+      'Content-Length': cached.gzipBuf.length,
+      'Cache-Control': cacheControl,
+      Vary: 'Accept-Encoding',
+    });
+    return res.end(cached.gzipBuf);
+  }
 
   res.writeHead(200, {
     'Content-Type': mime,
     'Content-Length': stat.size,
-    'Cache-Control': 'no-cache',
+    'Cache-Control': cacheControl,
   });
-  if (req.method === 'HEAD') return res.end();
   fs.createReadStream(targetPath).pipe(res);
+}
+
+async function fetchCatalogSyncFresh() {
+  if (catalogSyncCache.inFlight) return catalogSyncCache.inFlight;
+  catalogSyncCache.inFlight = (async () => {
+    try {
+      const upstream = await nodeFetch(`${API_UPSTREAM}/api/auth/catalog/sync`, {
+        method: 'GET',
+        headers: { 'User-Agent': 'BOKK-TV-Desktop/2.1' },
+        timeout: 20000,
+      });
+      const outBuf = decodeMaybeGzip(
+        await streamToBuffer(upstream, 15 * 1024 * 1024),
+        upstream.headers['content-encoding']
+      );
+      if ((upstream.statusCode || 500) === 200 && outBuf.length > 10) {
+        catalogSyncCache.buf = outBuf;
+        catalogSyncCache.contentType = upstream.headers['content-type'] || 'application/json; charset=utf-8';
+        catalogSyncCache.status = 200;
+        catalogSyncCache.fetchedAt = Date.now();
+      }
+      return catalogSyncCache;
+    } finally {
+      catalogSyncCache.inFlight = null;
+    }
+  })();
+  return catalogSyncCache.inFlight;
 }
 
 async function handleApiAuthBridge(req, res, urlObj) {
   try {
+    // Fast SWR cache sur GET /api/auth/catalog/sync
+    if (req.method === 'GET' && urlObj.pathname === '/api/auth/catalog/sync') {
+      const age = Date.now() - catalogSyncCache.fetchedAt;
+      if (catalogSyncCache.buf && age < CATALOG_SYNC_TTL_MS) {
+        res.writeHead(200, {
+          'Content-Type': catalogSyncCache.contentType,
+          'Content-Length': catalogSyncCache.buf.length,
+          'Cache-Control': 'no-store',
+          'X-Bokk-Cache': 'HIT',
+        });
+        return res.end(catalogSyncCache.buf);
+      }
+      if (catalogSyncCache.buf) {
+        // Stale-While-Revalidate: servir instantanément et rafraîchir en tâche de fond
+        fetchCatalogSyncFresh().catch(() => {});
+        res.writeHead(200, {
+          'Content-Type': catalogSyncCache.contentType,
+          'Content-Length': catalogSyncCache.buf.length,
+          'Cache-Control': 'no-store',
+          'X-Bokk-Cache': 'STALE',
+        });
+        return res.end(catalogSyncCache.buf);
+      }
+      const fresh = await fetchCatalogSyncFresh();
+      if (fresh.buf) {
+        res.writeHead(200, {
+          'Content-Type': fresh.contentType,
+          'Content-Length': fresh.buf.length,
+          'Cache-Control': 'no-store',
+          'X-Bokk-Cache': 'MISS',
+        });
+        return res.end(fresh.buf);
+      }
+    }
+
     const body =
       req.method === 'GET' || req.method === 'HEAD' || req.method === 'OPTIONS'
         ? null
@@ -304,6 +445,22 @@ async function handleIptvProxy(req, res, urlObj, baseOrigin) {
   const extraHeaders = { 'User-Agent': ua };
   if (ref) extraHeaders.Referer = ref;
   if (req.headers.range) extraHeaders.Range = req.headers.range;
+
+  // Lecture directe depuis cache LRU pour les segments vidéo (.ts/.m4s/.aac) sans Range
+  const cacheableSegment = !isRaw && !req.headers.range && isSegmentUrl(targetUrl);
+  if (cacheableSegment) {
+    const hit = getCachedSegment(targetUrl);
+    if (hit) {
+      res.writeHead(200, {
+        'Content-Type': hit.ct,
+        'Content-Length': hit.buf.length,
+        'Cache-Control': 'no-cache',
+        'Accept-Ranges': 'bytes',
+        'X-Bokk-Seg-Cache': 'HIT',
+      });
+      return res.end(hit.buf);
+    }
+  }
 
   try {
     const upstream = await nodeFetch(targetUrl, {
@@ -377,6 +534,22 @@ async function handleIptvProxy(req, res, urlObj, baseOrigin) {
     };
     if (upstream.headers['content-length']) respHeaders['Content-Length'] = upstream.headers['content-length'];
     if (upstream.headers['content-range']) respHeaders['Content-Range'] = upstream.headers['content-range'];
+
+    // Si c'est un segment discret (.ts/.m4s avec content-length <= 16MB), mettre en cache LRU pendant le streaming
+    const upLen = Number(upstream.headers['content-length'] || 0);
+    if (cacheableSegment && upLen > 0 && upLen <= 16 * 1024 * 1024) {
+      const segChunks = [];
+      let segSize = 0;
+      upstream.on('data', (chunk) => {
+        segSize += chunk.length;
+        if (segSize <= 16 * 1024 * 1024) segChunks.push(chunk);
+      });
+      upstream.on('end', () => {
+        if (segChunks.length > 0 && segSize <= 16 * 1024 * 1024) {
+          putCachedSegment(targetUrl, Buffer.concat(segChunks), respHeaders['Content-Type']);
+        }
+      });
+    }
 
     res.writeHead(upstream.statusCode || 200, respHeaders);
     upstream.pipe(res);
@@ -462,7 +635,11 @@ function createDesktopServer(options = {}) {
     });
   }
 
-  return { server, start, stop, getSiteRoot: () => siteRoot };
+  function prewarmCatalogSync() {
+    return fetchCatalogSyncFresh().catch(() => null);
+  }
+
+  return { server, start, stop, prewarmCatalogSync, getSiteRoot: () => siteRoot };
 }
 
 module.exports = { createDesktopServer };

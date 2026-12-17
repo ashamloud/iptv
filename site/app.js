@@ -514,7 +514,8 @@
     }
 
     // ── Gestionnaire de lecture automatique infaillible (Bypass Autoplay Policy) ──
-    let userHasInteracted = false;
+    const isDesktopApp = Boolean(typeof window !== 'undefined' && window.BOKK_DESKTOP && window.BOKK_DESKTOP.isDesktop);
+    let userHasInteracted = isDesktopApp;
     let mutedAutoplayToastShown = false;
 
     function enableAudioOnFirstGesture() {
@@ -547,9 +548,11 @@
     function attemptAutoPlay(playerEngine = null) {
         clearPlayerOverlays();
 
-        // Toujours démarrer en sourdine pour éviter l'AbortError (politique autoplay navigateur)
-        // On unmute dès la lecture confirmée si l'utilisateur a déjà interagi
-        videoEl.muted = true;
+        // Sur Desktop Electron (autoplay-policy=no-user-gesture-required) ou après geste : audio immédiat
+        videoEl.muted = !userHasInteracted;
+        if (userHasInteracted) {
+            videoEl.volume = parseFloat(localStorage.getItem('bokk_volume') || '1');
+        }
 
         const doPlay = () => {
             if (playerEngine && typeof playerEngine.play === 'function') {
@@ -1082,9 +1085,9 @@
                 }, {
                     enableWorker: false,
                     lazyLoad: false,
-                    liveBufferLatencyChasing: false,
+                    liveBufferLatencyChasing: isDesktopApp,
                     enableStashBuffer: true,
-                    stashInitialSize: 512,
+                    stashInitialSize: isDesktopApp ? 256 : 512,
                     autoCleanupSourceBuffer: true,
                     autoCleanupMaxBackwardDuration: 25,
                     autoCleanupMinBackwardDuration: 12
@@ -1181,26 +1184,26 @@
                     lowLatencyMode: false,
                     startLevel: -1,
                     capLevelToPlayerSize: true,
-                    liveSyncDurationCount: 4,          // ~12-16s de coussin stable anti-calage
+                    liveSyncDurationCount: isDesktopApp ? 3 : 4,          // Desktop proxy local rapide vs Web 1.5 Mbps
                     liveMaxLatencyDurationCount: 10,
                     backBufferLength: 12,
-                    maxBufferLength: 30,               // 30s d'avance tampon pour réseaux faibles 1.5 Mbps
+                    maxBufferLength: isDesktopApp ? 24 : 30,
                     maxMaxBufferLength: 60,
                     maxBufferSize: 60 * 1000 * 1000,
                     maxBufferHole: 1.0,
                     highBufferWatchdogPeriod: 2,
                     manifestLoadingTimeOut: 10000,
                     manifestLoadingMaxRetry: 4,
-                    manifestLoadingRetryDelay: 600,
+                    manifestLoadingRetryDelay: isDesktopApp ? 300 : 600,
                     levelLoadingTimeOut: 10000,
                     levelLoadingMaxRetry: 4,
                     fragLoadingTimeOut: 15000,
                     fragLoadingMaxRetry: 6,
-                    fragLoadingRetryDelay: 600,
+                    fragLoadingRetryDelay: isDesktopApp ? 300 : 600,
                     xhrSetup: function(xhr) {
                         xhr.setRequestHeader('Accept', '*/*');
                     },
-                    abrEwmaDefaultEstimate: 800000,    // Calibré prudent (800 kbps) pour connexions faibles
+                    abrEwmaDefaultEstimate: isDesktopApp ? 1600000 : 800000,
                     abrBandWidthFactor: 0.65,
                     abrBandWidthUpFactor: 0.5,
                     startFragPrefetch: true,
@@ -1376,10 +1379,12 @@
                     return false;
                 }
 
-                // En mode recherche textuelle : recherche globale instantanée sur les 6 039 chaînes
+                // En mode recherche textuelle : recherche globale instantanée pré-indexée
                 if (query) {
-                    const text = `${ch.name} ${ch.group || ''} ${ch.desc || ''} ${ch.category || ''} ${ch.country || ''}`.toLowerCase();
-                    return text.includes(query);
+                    if (!ch._searchStr) {
+                        ch._searchStr = `${ch.name || ''} ${ch.group || ''} ${ch.desc || ''} ${ch.category || ''} ${ch.country || ''}`.toLowerCase();
+                    }
+                    return ch._searchStr.includes(query);
                 }
 
                 // Filtre Bouquet / Catégorie IPTV
@@ -1828,14 +1833,22 @@
         renderNextBatch();
     }
 
-    // ── Mise en valeur de la chaîne active ──
+    // ── Mise en valeur de la chaîne active (O(1) DOM au lieu de scanner toutes les cartes) ──
     function highlightActiveChannel() {
-        document.querySelectorAll('.channel-card').forEach(card => {
+        const root = channelListEl || document;
+        root.querySelectorAll('.channel-card.active, .channel-card.is-playing').forEach(card => {
             const idx = parseInt(card.dataset.index, 10);
-            const isActive = (idx === currentIndex);
-            card.classList.toggle('active', isActive);
-            card.classList.toggle('is-playing', isActive && !videoEl.paused);
+            if (idx !== currentIndex) {
+                card.classList.remove('active', 'is-playing');
+            }
         });
+        if (currentIndex >= 0) {
+            const target = root.querySelector(`.channel-card[data-index="${currentIndex}"]`);
+            if (target) {
+                target.classList.add('active');
+                target.classList.toggle('is-playing', !videoEl.paused);
+            }
+        }
     }
 
     function updateFavButtons() {
@@ -2055,7 +2068,16 @@
         };
     }
 
-    // ── Recherche ──
+    // ── Recherche (debounced 110ms pour 60 FPS fluide) ──
+    let searchDebounceTimer = null;
+    function scheduleDebouncedSearchRender() {
+        if (searchDebounceTimer) clearTimeout(searchDebounceTimer);
+        searchDebounceTimer = setTimeout(() => {
+            searchDebounceTimer = null;
+            renderChannelList(true);
+        }, 110);
+    }
+
     if (searchInput) {
         searchInput.oninput = (e) => {
             currentQuery = e.target.value;
@@ -2066,7 +2088,7 @@
                     if (window._bokkSwitchView) window._bokkSwitchView('catalogue', true);
                 }
             }
-            renderChannelList(true);
+            scheduleDebouncedSearchRender();
         };
 
         searchInput.onfocus = () => {
@@ -3516,7 +3538,7 @@
                 currentQuery = e.target.value;
                 if (catSearchClear) catSearchClear.style.display = currentQuery ? 'flex' : 'none';
                 if (searchInput) searchInput.value = currentQuery;
-                renderChannelList(true);
+                scheduleDebouncedSearchRender();
             });
             if (catSearchClear) {
                 catSearchClear.addEventListener('click', () => {
@@ -5272,7 +5294,7 @@ function init() {
                 }
             } else if (window.location.protocol === 'https:') {
                 window.addEventListener('load', () => {
-                    navigator.serviceWorker.register('/sw.js?v=19').then((reg) => {
+                    navigator.serviceWorker.register('/sw.js?v=20').then((reg) => {
                         reg.update();
                     }).catch(() => {});
                 });

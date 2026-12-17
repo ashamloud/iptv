@@ -1,10 +1,18 @@
-// BOKK TV Desktop (Windows) — Electron Main Process
+// BOKK TV Desktop (Windows) — Electron Main Process (Optimisé Démarrage Instantané & Accélération GPU)
 'use strict';
 
 const { app, BrowserWindow, Menu, shell, ipcMain } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const { createDesktopServer } = require('./server');
+
+// ── Accélération matérielle GPU, décodage vidéo matériel (H.264/HEVC) & audio instantané sans geste utilisateur ──
+app.commandLine.appendSwitch('autoplay-policy', 'no-user-gesture-required');
+app.commandLine.appendSwitch('ignore-gpu-blocklist');
+app.commandLine.appendSwitch('enable-gpu-rasterization');
+app.commandLine.appendSwitch('enable-zero-copy');
+app.commandLine.appendSwitch('enable-accelerated-video-decode');
+app.commandLine.appendSwitch('enable-features', 'PlatformHEVCDecoderSupport,CanvasOopRasterization');
 
 let mainWindow = null;
 let desktopServer = null;
@@ -81,6 +89,11 @@ async function createMainWindow() {
   const started = await desktopServer.start();
   serverUrl = started.url;
 
+  // Préchauffage asynchrone en RAM de /api/auth/catalog/sync (pendant l'ouverture de la fenêtre)
+  if (typeof desktopServer.prewarmCatalogSync === 'function') {
+    desktopServer.prewarmCatalogSync().catch(() => {});
+  }
+
   mainWindow = new BrowserWindow({
     width: 1320,
     height: 820,
@@ -97,6 +110,7 @@ async function createMainWindow() {
       nodeIntegration: false,
       sandbox: false,
       backgroundThrottling: false,
+      spellcheck: false,
     },
   });
 
@@ -125,9 +139,16 @@ async function createMainWindow() {
     }
   });
 
-  mainWindow.once('ready-to-show', () => {
-    mainWindow.show();
-  });
+  // Afficher dès dom-ready pour un lancement perçu instantané sans flash blanc
+  let shown = false;
+  const showOnce = () => {
+    if (!shown && mainWindow && !mainWindow.isDestroyed()) {
+      shown = true;
+      mainWindow.show();
+    }
+  };
+  mainWindow.webContents.once('dom-ready', showOnce);
+  mainWindow.once('ready-to-show', showOnce);
 
   mainWindow.on('closed', () => {
     mainWindow = null;

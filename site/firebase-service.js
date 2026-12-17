@@ -773,12 +773,69 @@
         }
     }
 
+    function applySyncBuckets(data) {
+        if (!data) return;
+        const mergeIntoSet = (targetSet, arr) => {
+            if (Array.isArray(arr)) arr.forEach(x => { if (x) targetSet.add(String(x)); });
+        };
+        if (data.disabled) {
+            const dIds = new Set(); const dNames = new Set(); const dUrls = new Set();
+            mergeIntoSet(dIds, data.disabled.ids);
+            if (Array.isArray(data.disabled.names)) data.disabled.names.forEach(n => dNames.add(String(n).toLowerCase().trim()));
+            if (Array.isArray(data.disabled.urls)) data.disabled.urls.forEach(u => dUrls.add(String(u).trim()));
+            disabledChannelsCache = dIds;
+            disabledChannelNamesCache = dNames;
+            disabledUrlsCache = dUrls;
+        }
+        if (data.deleted) {
+            const delIds = new Set(); const delNames = new Set(); const delUrls = new Set();
+            mergeIntoSet(delIds, data.deleted.ids);
+            if (Array.isArray(data.deleted.names)) data.deleted.names.forEach(n => delNames.add(String(n).toLowerCase().trim()));
+            if (Array.isArray(data.deleted.urls)) data.deleted.urls.forEach(u => delUrls.add(String(u).trim()));
+            deletedChannelsCache = delIds;
+            deletedChannelNamesCache = delNames;
+            deletedUrlsCache = delUrls;
+        }
+    }
+
     function listenActiveM3uChannels(callback) {
+        const M3U_CACHE_KEY = 'bokk_web_m3u_cache_v1';
+        let lastSig = '';
+        const emit = (list, saveCache = false) => {
+            if (!Array.isArray(list)) return;
+            const sig = `${list.length}:${list[0]?.id || ''}:${list[list.length - 1]?.id || ''}`;
+            if (sig === lastSig) return;
+            lastSig = sig;
+            if (saveCache) {
+                try {
+                    localStorage.setItem(M3U_CACHE_KEY, JSON.stringify(list.slice(0, 3500)));
+                } catch (e) {}
+            }
+            if (typeof callback === 'function') callback(list);
+        };
+
+        // 1) Rendu instantané (<2ms) depuis cache local si disponible
+        try {
+            const raw = localStorage.getItem(M3U_CACHE_KEY);
+            if (raw) {
+                const cached = JSON.parse(raw);
+                if (Array.isArray(cached) && cached.length > 0) emit(cached, false);
+            }
+        } catch (e) {}
+
+        // 2) Synchro ultra-rapide via /api/auth/catalog/sync (préchauffé en RAM sur Desktop)
+        callAuthApi('/catalog/sync', 'GET').then(({ ok, data }) => {
+            if (ok && data) {
+                applySyncBuckets(data);
+                if (Array.isArray(data.m3uChannels)) emit(data.m3uChannels, true);
+            }
+        }).catch(() => {});
+
         if (!isInitialized || !db) return () => {};
         try {
             return db.collection('m3u_playlists').onSnapshot(async () => {
                 const channels = await getActiveM3uChannels();
-                if (typeof callback === 'function') callback(channels);
+                emit(channels, true);
             }, err => console.warn('[BOKK TV] Erreur listenActiveM3uChannels:', err));
         } catch (e) {
             return () => {};
