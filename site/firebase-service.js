@@ -29,8 +29,10 @@
     function getAuthApiBase() {
         try {
             if (typeof window !== 'undefined' && window.location && /^https?:/.test(window.location.protocol)) {
-                const isStaticLocal = (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1') && window.location.port === '8080';
-                return isStaticLocal ? 'https://bokktv.vercel.app/api/auth' : `${window.location.origin}/api/auth`;
+                if (window.location.port === '8080' && (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1')) {
+                    return 'https://bokktv.vercel.app/api/auth';
+                }
+                return `${window.location.origin}/api/auth`;
             }
         } catch (e) {}
         return 'https://bokktv.vercel.app/api/auth';

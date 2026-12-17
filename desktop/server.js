@@ -1,0 +1,468 @@
+// BOKK TV Desktop — Serveur Local & Proxy IPTV Illimité intégré
+'use strict';
+
+const http = require('http');
+const https = require('https');
+const fs = require('fs');
+const path = require('path');
+const zlib = require('zlib');
+
+const API_UPSTREAM = 'https://bokktv.vercel.app';
+const DEFAULT_UA = 'IPTVSmartersPro';
+
+const RTS_CHANNELS = {
+  rts1: 26,
+  rts2: 32,
+  rts3: 42,
+  rts4: 51,
+  rts5: 52,
+  sentv: 2,
+  '2stv': 29,
+  leraltv: 35,
+  walftv: 33,
+  walf: 33,
+};
+
+const MEGATV_ACCOUNTS = [
+  ['430834571696283', '57URoE9Lii'],
+  ['61F6598D4955DCF', 'dA5BZGgigb'],
+  ['E195F0H', 'gnZuJrgGnY'],
+  ['K7U6ZUB2J5ZEJV5', 'V6CKjNQIZH'],
+];
+
+const MIME_TYPES = {
+  '.html': 'text/html; charset=utf-8',
+  '.js': 'application/javascript; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.json': 'application/json; charset=utf-8',
+  '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.svg': 'image/svg+xml',
+  '.ico': 'image/x-icon',
+  '.webp': 'image/webp',
+  '.woff2': 'font/woff2',
+  '.woff': 'font/woff',
+  '.ttf': 'font/ttf',
+};
+
+const rtsCache = new Map();
+const SPEEDTEST_BUFFER = Buffer.alloc(256 * 1024, 0x42);
+
+function getMegaTvAccountForStream(streamPath) {
+  const cleanKey = String(streamPath || '').split('?')[0].split('.')[0];
+  let hash = 0;
+  for (let i = 0; i < cleanKey.length; i++) {
+    hash = ((hash << 5) - hash + cleanKey.charCodeAt(i)) | 0;
+  }
+  return MEGATV_ACCOUNTS[Math.abs(hash) % MEGATV_ACCOUNTS.length];
+}
+
+function rewriteMegaTvUrl(targetUrl) {
+  const m = String(targetUrl || '').match(/^(https?:\/\/[^\/]+\/live\/)[^\/]+\/[^\/]+\/(.+)$/);
+  if (m) {
+    const [user, pwd] = getMegaTvAccountForStream(m[2]);
+    return `${m[1]}${user}/${pwd}/${m[2]}`;
+  }
+  return targetUrl;
+}
+
+function nodeFetch(targetUrl, options = {}, maxRedirects = 6) {
+  const { method = 'GET', headers = {}, body = null, timeout = 25000 } = options;
+  return new Promise((resolve, reject) => {
+    try {
+      const parsed = new URL(targetUrl);
+      const isHttps = parsed.protocol === 'https:';
+      const mod = isHttps ? https : http;
+      const req = mod.request(
+        {
+          hostname: parsed.hostname,
+          port: parsed.port || (isHttps ? 443 : 80),
+          path: parsed.pathname + parsed.search,
+          method,
+          headers: Object.assign(
+            {
+              'User-Agent': DEFAULT_UA,
+              Accept: '*/*',
+              Connection: 'keep-alive',
+            },
+            headers
+          ),
+          timeout,
+          autoSelectFamily: true,
+          autoSelectFamilyAttemptTimeout: 500,
+          ...(isHttps ? { rejectUnauthorized: false } : {}),
+        },
+        (res) => {
+          if ([301, 302, 303, 307, 308].includes(res.statusCode) && res.headers.location && maxRedirects > 0) {
+            const next = new URL(res.headers.location, targetUrl).href;
+            res.resume();
+            nodeFetch(next, options, maxRedirects - 1).then(resolve).catch(reject);
+            return;
+          }
+          res.finalUrl = targetUrl;
+          resolve(res);
+        }
+      );
+      req.on('timeout', () => req.destroy(new Error('HTTP upstream timeout')));
+      req.on('error', reject);
+      if (body && body.length > 0) req.write(body);
+      req.end();
+    } catch (e) {
+      reject(e);
+    }
+  });
+}
+
+function streamToBuffer(stream, maxBytes = 15 * 1024 * 1024) {
+  return new Promise((resolve, reject) => {
+    const chunks = [];
+    let total = 0;
+    stream.on('data', (chunk) => {
+      total += chunk.length;
+      if (total > maxBytes) {
+        stream.destroy(new Error('Payload too large'));
+        return;
+      }
+      chunks.push(chunk);
+    });
+    stream.on('end', () => resolve(Buffer.concat(chunks)));
+    stream.on('error', reject);
+  });
+}
+
+function decodeMaybeGzip(buf, contentEncoding) {
+  const enc = String(contentEncoding || '').toLowerCase();
+  try {
+    if (enc.includes('gzip')) return zlib.gunzipSync(buf);
+    if (enc.includes('deflate')) return zlib.inflateSync(buf);
+  } catch {}
+  return buf;
+}
+
+async function resolveRtsStream(key) {
+  const cid = RTS_CHANNELS[String(key || '').toLowerCase()];
+  if (!cid) return null;
+  const cached = rtsCache.get(cid);
+  const now = Date.now();
+  if (cached && now - cached.t < 300000) return cached.url;
+  try {
+    const res = await nodeFetch(`https://tveapi.acan.group/myapiv2/directplayback/${cid}/json`, {
+      headers: { Accept: 'application/json' },
+      timeout: 10000,
+    });
+    if (res.statusCode === 200) {
+      const raw = decodeMaybeGzip(await streamToBuffer(res), res.headers['content-encoding']);
+      const data = JSON.parse(raw.toString('utf8'));
+      const resolved = data.web_url || data.direct_url || data.android_url;
+      if (resolved) {
+        rtsCache.set(cid, { url: resolved, t: now });
+        return resolved;
+      }
+    } else {
+      res.resume();
+    }
+  } catch {}
+  return null;
+}
+
+function setCorsHeaders(res) {
+  res.setHeader('Access-Control-Allow-Origin', '*');
+  res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS, HEAD');
+  res.setHeader('Access-Control-Allow-Headers', '*');
+  res.setHeader('Access-Control-Max-Age', '86400');
+}
+
+function resolveSiteRoot(customDir) {
+  if (customDir && fs.existsSync(customDir)) return customDir;
+  const bundled = path.join(__dirname, 'app-site');
+  if (fs.existsSync(bundled)) return bundled;
+  return path.join(__dirname, '..', 'site');
+}
+
+function serveStaticFile(siteRoot, reqPath, req, res) {
+  let decodedPath = '/';
+  try {
+    decodedPath = decodeURIComponent(reqPath);
+  } catch {
+    res.writeHead(400);
+    return res.end('Bad Request');
+  }
+
+  const normalized = path.posix.normalize(decodedPath).replace(/^(\.\.[/\\])+/, '');
+  let targetPath = path.join(siteRoot, normalized === '/' ? 'index.html' : normalized.replace(/^\/+/, ''));
+
+  // Security check: keep inside siteRoot
+  const resolvedRoot = path.resolve(siteRoot);
+  const resolvedTarget = path.resolve(targetPath);
+  if (!resolvedTarget.startsWith(resolvedRoot)) {
+    res.writeHead(403);
+    return res.end('Forbidden');
+  }
+
+  if (fs.existsSync(resolvedTarget) && fs.statSync(resolvedTarget).isDirectory()) {
+    targetPath = path.join(resolvedTarget, 'index.html');
+  } else if (!fs.existsSync(resolvedTarget)) {
+    // Support routes sans trailing slash (/tv -> /tv/index.html)
+    const htmlCandidate = resolvedTarget + '.html';
+    if (fs.existsSync(htmlCandidate) && fs.statSync(htmlCandidate).isFile()) {
+      targetPath = htmlCandidate;
+    } else {
+      res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
+      return res.end('Not Found');
+    }
+  }
+
+  if (!fs.existsSync(targetPath) || !fs.statSync(targetPath).isFile()) {
+    res.writeHead(404);
+    return res.end('Not Found');
+  }
+
+  const ext = path.extname(targetPath).toLowerCase();
+  const mime = MIME_TYPES[ext] || 'application/octet-stream';
+  const stat = fs.statSync(targetPath);
+
+  res.writeHead(200, {
+    'Content-Type': mime,
+    'Content-Length': stat.size,
+    'Cache-Control': 'no-cache',
+  });
+  if (req.method === 'HEAD') return res.end();
+  fs.createReadStream(targetPath).pipe(res);
+}
+
+async function handleApiAuthBridge(req, res, urlObj) {
+  try {
+    const body =
+      req.method === 'GET' || req.method === 'HEAD' || req.method === 'OPTIONS'
+        ? null
+        : await streamToBuffer(req, 5 * 1024 * 1024);
+
+    const headers = {};
+    if (req.headers['content-type']) headers['Content-Type'] = req.headers['content-type'];
+    if (req.headers.authorization) headers.Authorization = req.headers.authorization;
+    if (req.headers['x-admin-secret']) headers['x-admin-secret'] = req.headers['x-admin-secret'];
+    headers['User-Agent'] = 'BOKK-TV-Desktop/2.1';
+
+    const upstream = await nodeFetch(`${API_UPSTREAM}${urlObj.pathname}${urlObj.search}`, {
+      method: req.method,
+      headers,
+      body,
+      timeout: 25000,
+    });
+
+    const outBuf = decodeMaybeGzip(await streamToBuffer(upstream, 10 * 1024 * 1024), upstream.headers['content-encoding']);
+    res.writeHead(upstream.statusCode || 200, {
+      'Content-Type': upstream.headers['content-type'] || 'application/json; charset=utf-8',
+      'Content-Length': outBuf.length,
+      'Cache-Control': 'no-store',
+    });
+    return res.end(outBuf);
+  } catch (err) {
+    res.writeHead(502, { 'Content-Type': 'application/json; charset=utf-8' });
+    return res.end(JSON.stringify({ error: 'UPSTREAM_UNREACHABLE', message: err.message }));
+  }
+}
+
+async function handleIptvProxy(req, res, urlObj, baseOrigin) {
+  let targetUrl = urlObj.searchParams.get('url') || '';
+  if (!targetUrl) {
+    res.writeHead(400, { 'Content-Type': 'text/plain; charset=utf-8' });
+    return res.end('url parameter missing');
+  }
+
+  // Résolution ACAN / RTS
+  const rtsKey = targetUrl.toLowerCase();
+  if (RTS_CHANNELS[rtsKey]) {
+    const resolved = await resolveRtsStream(rtsKey);
+    if (urlObj.searchParams.get('resolve') === '1') {
+      const payload = JSON.stringify({ url: resolved || '' });
+      res.writeHead(resolved ? 200 : 502, { 'Content-Type': 'application/json; charset=utf-8' });
+      return res.end(payload);
+    }
+    if (!resolved) {
+      res.writeHead(502);
+      return res.end('RTS stream unavailable');
+    }
+    targetUrl = resolved;
+  } else if (urlObj.searchParams.get('resolve') === '1') {
+    res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+    return res.end(JSON.stringify({ url: targetUrl }));
+  }
+
+  if (targetUrl.includes('megatv') && targetUrl.includes('/live/')) {
+    const tlo = targetUrl.toLowerCase().split('?')[0];
+    if (tlo.endsWith('.m3u8') || tlo.endsWith('.m3u')) {
+      targetUrl = rewriteMegaTvUrl(targetUrl);
+    }
+  }
+
+  const ua = urlObj.searchParams.get('ua') || DEFAULT_UA;
+  const ref = urlObj.searchParams.get('ref') || '';
+  const isRaw = urlObj.searchParams.get('raw') === '1';
+
+  const extraHeaders = { 'User-Agent': ua };
+  if (ref) extraHeaders.Referer = ref;
+  if (req.headers.range) extraHeaders.Range = req.headers.range;
+
+  try {
+    const upstream = await nodeFetch(targetUrl, {
+      headers: extraHeaders,
+      timeout: isRaw ? 25000 : 30000,
+    });
+
+    if (upstream.statusCode >= 400) {
+      upstream.resume();
+      res.writeHead(upstream.statusCode, { 'Content-Type': 'text/plain; charset=utf-8' });
+      return res.end(`Upstream HTTP ${upstream.statusCode}`);
+    }
+
+    if (isRaw) {
+      const rawBuf = decodeMaybeGzip(await streamToBuffer(upstream, 20 * 1024 * 1024), upstream.headers['content-encoding']);
+      res.writeHead(200, {
+        'Content-Type': upstream.headers['content-type'] || 'text/plain; charset=utf-8',
+        'Content-Length': rawBuf.length,
+        'Cache-Control': 'no-cache',
+      });
+      return res.end(rawBuf);
+    }
+
+    const ct = String(upstream.headers['content-type'] || '').toLowerCase();
+    const lo = targetUrl.toLowerCase().split('?')[0];
+    const isM3u8 = ct.includes('mpegurl') || ct.includes('m3u') || lo.endsWith('.m3u8') || lo.endsWith('.m3u');
+
+    if (isM3u8) {
+      const finalBaseUrl = upstream.finalUrl || targetUrl;
+      const rawBuf = decodeMaybeGzip(await streamToBuffer(upstream, 8 * 1024 * 1024), upstream.headers['content-encoding']);
+      const text = rawBuf.toString('utf8');
+      const extraQuery = `&ref=${encodeURIComponent(ref || finalBaseUrl)}&ua=${encodeURIComponent(ua)}`;
+      const rewritten = text
+        .split(/\r?\n/)
+        .map((line) => {
+          const t = line.trim();
+          if (!t) return line;
+          if (t.startsWith('#')) {
+            if (t.includes('URI="')) {
+              return line.replace(/URI="([^"]+)"/g, (_, p1) => {
+                try {
+                  return `URI="${baseOrigin}/proxy?url=${encodeURIComponent(new URL(p1, finalBaseUrl).href)}${extraQuery}"`;
+                } catch {
+                  return `URI="${p1}"`;
+                }
+              });
+            }
+            return line;
+          }
+          try {
+            return `${baseOrigin}/proxy?url=${encodeURIComponent(new URL(t, finalBaseUrl).href)}${extraQuery}`;
+          } catch {
+            return line;
+          }
+        })
+        .join('\n');
+
+      const body = Buffer.from(rewritten, 'utf8');
+      res.writeHead(200, {
+        'Content-Type': 'application/vnd.apple.mpegurl',
+        'Content-Length': body.length,
+        'Cache-Control': 'no-cache',
+      });
+      return res.end(body);
+    }
+
+    const respHeaders = {
+      'Content-Type': upstream.headers['content-type'] || 'video/mp2t',
+      'Cache-Control': 'no-cache',
+      'Accept-Ranges': 'bytes',
+    };
+    if (upstream.headers['content-length']) respHeaders['Content-Length'] = upstream.headers['content-length'];
+    if (upstream.headers['content-range']) respHeaders['Content-Range'] = upstream.headers['content-range'];
+
+    res.writeHead(upstream.statusCode || 200, respHeaders);
+    upstream.pipe(res);
+    req.on('close', () => {
+      try { upstream.destroy(); } catch {}
+    });
+    upstream.on('error', () => {
+      try { res.end(); } catch {}
+    });
+  } catch (err) {
+    res.writeHead(502, { 'Content-Type': 'text/plain; charset=utf-8' });
+    res.end(`Proxy error: ${err.message}`);
+  }
+}
+
+function createDesktopServer(options = {}) {
+  const siteRoot = resolveSiteRoot(options.siteDir);
+  const preferredPort = Number(options.port ?? 18080);
+  let activePort = 0;
+
+  const server = http.createServer(async (req, res) => {
+    setCorsHeaders(res);
+    if (req.method === 'OPTIONS') {
+      res.writeHead(204);
+      return res.end();
+    }
+
+    const baseOrigin = `http://127.0.0.1:${activePort || preferredPort}`;
+    const urlObj = new URL(req.url || '/', baseOrigin);
+    const pathname = urlObj.pathname;
+
+    if (pathname === '/health') {
+      const payload = JSON.stringify({ status: 'ok', service: 'bokk-tv-desktop', port: activePort });
+      res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+      return res.end(payload);
+    }
+
+    if (pathname === '/speedtest') {
+      res.writeHead(200, {
+        'Content-Type': 'application/octet-stream',
+        'Content-Length': SPEEDTEST_BUFFER.length,
+        'Cache-Control': 'no-store',
+      });
+      return res.end(SPEEDTEST_BUFFER);
+    }
+
+    if (pathname === '/proxy' || pathname === '/api/proxy') {
+      return handleIptvProxy(req, res, urlObj, baseOrigin);
+    }
+
+    if (pathname.startsWith('/api/auth')) {
+      return handleApiAuthBridge(req, res, urlObj);
+    }
+
+    return serveStaticFile(siteRoot, pathname, req, res);
+  });
+
+  function start() {
+    return new Promise((resolve, reject) => {
+      server.once('error', (err) => {
+        if (err.code === 'EADDRINUSE' && preferredPort !== 0) {
+          server.listen(0, '127.0.0.1', () => {
+            activePort = server.address().port;
+            resolve({ port: activePort, url: `http://127.0.0.1:${activePort}`, server });
+          });
+          return;
+        }
+        reject(err);
+      });
+      server.listen(preferredPort, '127.0.0.1', () => {
+        activePort = server.address().port;
+        resolve({ port: activePort, url: `http://127.0.0.1:${activePort}`, server });
+      });
+    });
+  }
+
+  function stop() {
+    return new Promise((resolve) => {
+      if (typeof server.closeAllConnections === 'function') {
+        server.closeAllConnections();
+      }
+      server.close(() => resolve());
+    });
+  }
+
+  return { server, start, stop, getSiteRoot: () => siteRoot };
+}
+
+module.exports = { createDesktopServer };

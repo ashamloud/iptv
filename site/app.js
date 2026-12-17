@@ -587,14 +587,14 @@
     async function measureNetworkSpeed() {
         try {
             const isPort8080 = window.location.port === '8080';
-            const isLocal = window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1';
+            const isLocal = window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1' || window.location.hostname === '[::1]';
             const isFile  = window.location.protocol === 'file:';
 
             let testUrl;
-            if (isPort8080) {
+            if ((isLocal && !isFile) || isPort8080) {
                 testUrl = '/speedtest';
-            } else if (isLocal || isFile) {
-                testUrl = `http://${window.location.hostname || '127.0.0.1'}:8080/speedtest`;
+            } else if (isFile) {
+                testUrl = 'http://127.0.0.1:8080/speedtest';
             } else {
                 // En production: pas de serveur local, on utilise navigator.connection si dispo
                 if (navigator.connection && navigator.connection.downlink) {
@@ -762,10 +762,11 @@
             }
         } catch (e) {}
         try {
-            const isPort8080 = (window.location.port === '8080');
-            const isLocal = (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1');
-            if (!isPort8080 && !isLocal) {
-                const r2 = await fetch(`/api/proxy?url=${encodeURIComponent(lower)}&resolve=1`, { cache: 'no-store' });
+            const isLocal = (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1' || window.location.hostname === '[::1]');
+            const isFile = window.location.protocol === 'file:';
+            if (!isFile) {
+                const endpoint = isLocal ? `/proxy?url=${encodeURIComponent(lower)}&resolve=1` : `/api/proxy?url=${encodeURIComponent(lower)}&resolve=1`;
+                const r2 = await fetch(endpoint, { cache: 'no-store' });
                 if (r2.ok) {
                     const d2 = await r2.json();
                     if (d2 && d2.url) {
@@ -792,7 +793,7 @@
         const fallbackLocalHost = (window.location.hostname && window.location.hostname !== '') ? window.location.hostname : '127.0.0.1';
 
         if (rawUrl.startsWith('/')) {
-            if (isPort8080 || (!isLocalHost && !isFileProtocol)) return rawUrl;
+            if ((isLocalHost && !isFileProtocol) || isPort8080 || !isFileProtocol) return rawUrl;
             return `http://${fallbackLocalHost}:8080${rawUrl}`;
         }
         if (rawUrl.startsWith('data:') || rawUrl.startsWith('blob:')) return rawUrl;
@@ -822,9 +823,9 @@
             return `/api/proxy?url=${encodeURIComponent(rawUrl)}${extraParams}`;
         }
 
-        // ── EN LOCAL (port 8080 avec serveur Python local illimité) ──
+        // ── EN LOCAL (Electron Desktop / serveur local illimité) ──
         let proxyBase = '/proxy';
-        if (!isPort8080) proxyBase = `http://${fallbackLocalHost}:8080/proxy`;
+        if (isFileProtocol) proxyBase = `http://${fallbackLocalHost}:8080/proxy`;
 
         if (stage === 1 && !isDirectCorsHttpsHls(rawUrl)) {
             return rawUrl;
@@ -5271,7 +5272,7 @@ function init() {
                 }
             } else if (window.location.protocol === 'https:') {
                 window.addEventListener('load', () => {
-                    navigator.serviceWorker.register('/sw.js?v=18').then((reg) => {
+                    navigator.serviceWorker.register('/sw.js?v=19').then((reg) => {
                         reg.update();
                     }).catch(() => {});
                 });

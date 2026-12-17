@@ -1,0 +1,61 @@
+{
+  "name": "bokk-tv-desktop",
+  "version": "2.1.0",
+  "description": "BOKK TV — Logiciel PC Windows avec lecteur et proxy IPTV local intégré",
+  "main": "main.js",
+  "author": "ashamloud",
+  "license": "MIT",
+  "private": true,
+  "scripts": {
+    "prepare-assets": "node scripts/prepare-assets.js",
+    "start": "electron .",
+    "dist": "node scripts/prepare-assets.js && electron-builder --win --x64",
+    "dist:portable": "node scripts/prepare-assets.js && electron-builder --win portable --x64"
+  },
+  "devDependencies": {
+    "electron": "^33.2.1",
+    "electron-builder": "^25.1.8"
+  },
+  "build": {
+    "appId": "com.ashamloud.bokktv.desktop",
+    "productName": "BOKK TV",
+    "copyright": "Copyright © 2026 BOKK TV",
+    "directories": {
+      "output": "dist",
+      "buildResources": "build"
+    },
+    "files": [
+      "main.js",
+      "preload.js",
+      "server.js",
+      "build/icon.png",
+      "build/icon.ico",
+      "app-site/**/*"
+    ],
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": ["x64"]
+        },
+        {
+          "target": "portable",
+          "arch": ["x64"]
+        }
+      ],
+      "icon": "build/icon.ico"
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "BOKK TV",
+      "artifactName": "BOKK-TV-Windows-Setup-${version}.${ext}"
+    },
+    "portable": {
+      "artifactName": "BOKK-TV-Windows-Portable-${version}.${ext}"
+    }
+  }
+}

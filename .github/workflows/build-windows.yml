@@ -1,0 +1,68 @@
+name: Build Windows App (BOKK TV PC)
+
+on:
+  push:
+    branches: [ main ]
+    paths:
+      - 'desktop/**'
+      - 'site/**'
+      - '.github/workflows/build-windows.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows:
+    name: Compiler Logiciel Windows (.exe)
+    runs-on: windows-latest
+
+    steps:
+      - name: 📥 Récupérer le code source
+        uses: actions/checkout@v4
+
+      - name: 🟢 Configurer Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: 📦 Installer les dépendances Electron
+        working-directory: ./desktop
+        run: npm install
+
+      - name: 🔨 Générer l'installateur et la version portable (.exe)
+        working-directory: ./desktop
+        run: npm run dist
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: false
+
+      - name: 📋 Vérifier les fichiers générés
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path build-windows-output | Out-Null
+          Copy-Item desktop/dist/*.exe build-windows-output/
+          Get-ChildItem build-windows-output/
+
+      - name: 🚀 Publier les artefacts Windows (.exe)
+        uses: actions/upload-artifact@v4
+        with:
+          name: BOKK-TV-Windows-v2.1.${{ github.run_number }}
+          path: build-windows-output/*.exe
+          retention-days: 30
+
+      - name: 🌟 Publier la Release GitHub Windows (.exe)
+        uses: softprops/action-gh-release@v2
+        if: github.ref == 'refs/heads/main'
+        with:
+          tag_name: win-v2.1.${{ github.run_number }}
+          name: "BOKK TV Windows v2.1.${{ github.run_number }} — Logiciel PC (.exe)"
+          body: |
+            ### 💻 BOKK TV pour Windows PC — Build #${{ github.run_number }}
+            - **Installateur Windows** : `BOKK-TV-Windows-Setup-*.exe` (crée l'icône Bureau et Menu Démarrer).
+            - **Version Portable sans installation** : `BOKK-TV-Windows-Portable-*.exe`.
+            - Inclut le proxy IPTV local illimité intégré (MPEG-TS, HLS, RTS/ACAN, MegaTV, VOD et M3U Cloud).
+          files: build-windows-output/*.exe
+          prerelease: false
+          draft: false
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

@@ -1,7 +1,7 @@
 # 📺 BOKK TV — JOURNAL DE BORD & ÉTAT D'AVANCEMENT DU PROJET
 
 > **Document de référence pour le développement et la reprise de session.**  
-> *Dernière mise à jour : 16 Décembre 2026 — Priorité Synchronisation M3U, Signalements & Masquage/Suppression Complète*
+> *Dernière mise à jour : 17 Décembre 2026 — Ajout Application Logiciel Windows Desktop (Electron + Proxy IPTV local)*
 
 ---
 
@@ -354,6 +354,24 @@
 - `npx tsc --noEmit` dans `app/` : **PASS (0 erreur)**.
 - Lecture réelle Firestore (`bokk-tv`) sur les 4 playlists actives existantes (`fr2`, `xtream`, `sport`, `france`) : **4 055 chaînes M3U** valides chargées sans erreur HTTP 400 (`disabled_channels` HTTP 200 avec 2 docs, `reported_channels` HTTP 200 avec 18 docs ; `deleted_channels` HTTP 403 avant déploiement de `firestore.rules`, contourné côté client par le marqueur `deleted:true` + `/api/auth/catalog/sync`).
 - Test d'intégration Node bout-en-bout (`test_auth_e2e.js` sur `site/api/auth.js` avec serveur M3U HTTP local et store Firestore simulé) : **END_TO_END_AUTH_FLOW_PASS** (import URL avec filtrage adulte, retrait d'une chaîne individuelle, rafraîchissement conservant la suppression via `deletedKeys`, ajout de nouvelles chaînes, signalement app avec métadonnées complètes, distinction masquage vs suppression définitive, suppression de playlist complète).
+
+---
+
+### J. Application Logiciel Windows PC — Electron + Proxy IPTV Intégré (17 Décembre 2026) ✅
+
+> **Demande traitée** : Création d'une véritable application Windows installable et portable (`.exe`) fonctionnant avec les mêmes fonctionnalités, comptes, M3U Cloud et design Nuvio que le site et l'application mobile.
+
+#### Architecture ajoutée :
+- **`desktop/server.js`** : serveur HTTP local Node.js intégré (`127.0.0.1`, port `18080` ou port libre automatique) servant le frontend (`app-site/`), le test débit (`/speedtest`), le proxy IPTV illimité (`/proxy` et `/api/proxy` avec réécriture M3U8, streaming `.ts`/VOD, résolution ACAN/RTS, rotation MegaTV et `autoSelectFamily` 500 ms), ainsi qu'un relais transparent `/api/auth/*` vers `https://bokktv.vercel.app/api/auth/*`.
+- **`desktop/main.js` & `desktop/preload.js`** : fenêtre desktop Electron dédiée (`#0D0D0D`, instance unique, menu français avec raccourci **Mode TV `Ctrl+T`**, **Plein Écran `F11`**, **Actualiser `F5`**, ouverture des liens externes Wave/WhatsApp dans le navigateur système).
+- **`desktop/scripts/prepare-assets.js` & `desktop/package.json`** : préparation automatisée des fichiers web runtime (hors scripts backend `.py`/`api/`) et génération de l'icône Windows `icon.ico` (256×256) pour `electron-builder` (cibles **NSIS Setup `.exe`** + **Portable `.exe`**).
+- **`.github/workflows/build-windows.yml`** : compilation automatique sur `windows-latest` et publication des fichiers `.exe` dans les Releases GitHub (`win-v2.1.<run_number>`).
+- **`site/app.js`, `site/firebase-service.js`, `site/index.html`, `site/sw.js`** : détection générique de tout serveur local `localhost`/`127.0.0.1` quel que soit le port (pour compatibilité `server.py` sur `8080` et Electron Desktop sur port dynamique) + cache PWA promu `v28`.
+
+#### Tests réellement exécutés (17 Décembre 2026) :
+- `node --check` sur `desktop/server.js`, `desktop/main.js`, `desktop/preload.js`, `desktop/scripts/prepare-assets.js`, `site/app.js`, `site/firebase-service.js`, `site/tv/tv-app.js` : **PASS (`exit 0`)**.
+- `node desktop/scripts/prepare-assets.js` : préparation propre de `desktop/app-site` et génération valide de `desktop/build/icon.ico` (**PASS**).
+- Suite fonctionnelle `test_desktop_server.js` sur `desktop/server.js` : vérification en-têtes `.ico`, `/health`, `/speedtest` (256 Ko), pages `/` et `/tv/`, réécriture M3U8 + téléchargement segment `.ts` via `/proxy`, `?raw=1`, et pont live `/api/auth/catalog/sync` vers Vercel (`HTTP 200`, `1108` chaînes M3U live retournées) : **`DESKTOP_SERVER_TESTS_PASS` (`exit 0`)**.
 
 ---
 
