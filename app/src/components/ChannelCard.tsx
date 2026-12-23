@@ -257,9 +257,9 @@ export const ChannelCard = memo(function ChannelCard({
       </View>
 
       {isHighlighted ? (
-        <View style={[styles.tvFocusBar, { backgroundColor: theme.accent }]}>
-          <Ionicons name="play" size={10} color={theme.onAccent} />
-          <Text style={[styles.tvFocusBarText, { color: theme.onAccent }]}>OK POUR REGARDER</Text>
+        <View style={[styles.tvFocusFooter, { borderTopColor: theme.accentBorder, backgroundColor: theme.accentSoft }]}>
+          <Ionicons name="play-circle" size={13} color={theme.accent} />
+          <Text style={[styles.tvFocusFooterText, { color: NUVIO_TOKENS.textPrimary }]}>Regarder</Text>
         </View>
       ) : isPlaying ? (
         <View style={[styles.playingUnderline, { backgroundColor: theme.accent }]} />
@@ -272,7 +272,7 @@ const styles = StyleSheet.create({
   // ── Grille ──
   gridCard: {
     flex: 1,
-    margin: 6,
+    margin: 7,
     borderRadius: NUVIO_TOKENS.radius.poster,
     backgroundColor: '#222222',
     borderWidth: 0.75,
@@ -289,7 +289,7 @@ const styles = StyleSheet.create({
   },
   cardFocused: {
     borderWidth: 2,
-    transform: [{ scale: 1.04 }],
+    transform: [{ scale: 1.03 }],
     zIndex: 25,
   },
   gridVisualBox: {
@@ -430,20 +430,19 @@ const styles = StyleSheet.create({
     backgroundColor: '#e50914',
     width: '100%',
   },
-  tvFocusBar: {
+  tvFocusFooter: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    backgroundColor: '#38bdf8',
-    paddingVertical: 3,
-    gap: 4,
+    paddingVertical: 4,
+    borderTopWidth: 0.75,
+    gap: 5,
     width: '100%',
   },
-  tvFocusBarText: {
-    color: '#030712',
-    fontSize: 9,
-    fontWeight: '900',
-    letterSpacing: 0.6,
+  tvFocusFooterText: {
+    fontSize: 10.5,
+    fontWeight: '600',
+    letterSpacing: 0.2,
   },
 
   // ── Mode Liste ──

@@ -601,6 +601,16 @@
         // Enlever les classes .focused partout
         document.querySelectorAll('.focused').forEach(el => el.classList.remove('focused'));
 
+        if (focusedZone === 'search') {
+            const searchWrap = tvSearchInput ? tvSearchInput.closest('.tv-search-wrap') : null;
+            if (searchWrap) searchWrap.classList.add('focused');
+            if (tvSearchInput) tvSearchInput.focus();
+            return;
+        }
+        if (tvSearchInput && document.activeElement === tvSearchInput) {
+            tvSearchInput.blur();
+        }
+
         if (focusedZone === 'cat') {
             const btns = catRowEl.querySelectorAll('.tv-cat-btn');
             if (btns[focusedIndex]) {
@@ -624,6 +634,32 @@
 
     window.addEventListener('keydown', (e) => {
         const key = e.key;
+
+        // Laisser l'utilisateur taper dans la barre de recherche sans interception des flèches latérales
+        if (focusedZone === 'search' && document.activeElement === tvSearchInput) {
+            if (key === 'ArrowDown' || key === 'Enter') {
+                e.preventDefault();
+                focusedZone = 'cat';
+                focusedIndex = 0;
+                focusCurrentElement();
+                return;
+            }
+            if (key === 'Escape' || key === 'Back' || key === 'BrowserBack') {
+                e.preventDefault();
+                if (tvSearchInput.value) {
+                    tvSearchInput.value = '';
+                    searchQuery = '';
+                    updateFilteredChannels();
+                    renderGrid();
+                } else {
+                    focusedZone = 'cat';
+                    focusedIndex = 0;
+                    focusCurrentElement();
+                }
+                return;
+            }
+            return;
+        }
 
         // Si le guide est masqué, n'importe quelle touche fléchée ou OK le fait réapparaître
         if (!overlayVisible) {
@@ -668,7 +704,18 @@
             case 'Back':
             case 'BrowserBack':
                 e.preventDefault();
-                hideOverlay();
+                if (searchQuery) {
+                    searchQuery = '';
+                    if (tvSearchInput) tvSearchInput.value = '';
+                    updateFilteredChannels();
+                    renderGrid();
+                    focusedIndex = 0;
+                    focusCurrentElement();
+                } else if (currentCat !== 'tous') {
+                    selectCategory('tous');
+                } else {
+                    hideOverlay();
+                }
                 break;
             case 'f':
             case 'F':
@@ -699,7 +746,10 @@
     }
 
     function navigateDown() {
-        if (focusedZone === 'cat') {
+        if (focusedZone === 'search') {
+            focusedZone = 'cat';
+            focusedIndex = 0;
+        } else if (focusedZone === 'cat') {
             focusedZone = 'bouquet';
             focusedIndex = 0;
         } else if (focusedZone === 'bouquet') {
@@ -727,6 +777,9 @@
             }
         } else if (focusedZone === 'bouquet') {
             focusedZone = 'cat';
+            focusedIndex = 0;
+        } else if (focusedZone === 'cat') {
+            focusedZone = 'search';
             focusedIndex = 0;
         }
         focusCurrentElement();
@@ -771,11 +824,16 @@
         renderGrid();
 
         if (tvSearchInput) {
+            let tvSearchTimer = null;
             tvSearchInput.addEventListener('input', (e) => {
-                searchQuery = e.target.value;
-                updateFilteredChannels();
-                renderGrid();
-                focusedIndex = 0;
+                const nextVal = e.target.value;
+                if (tvSearchTimer) clearTimeout(tvSearchTimer);
+                tvSearchTimer = setTimeout(() => {
+                    searchQuery = nextVal;
+                    updateFilteredChannels();
+                    renderGrid();
+                    focusedIndex = 0;
+                }, 120);
             });
             tvSearchInput.addEventListener('keydown', (e) => {
                 if (e.key === 'ArrowDown' || e.key === 'Enter') {

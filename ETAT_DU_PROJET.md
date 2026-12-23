@@ -1,7 +1,7 @@
 # 📺 BOKK TV — JOURNAL DE BORD & ÉTAT D'AVANCEMENT DU PROJET
 
 > **Document de référence pour le développement et la reprise de session.**  
-> *Dernière mise à jour : 17 Décembre 2026 — Optimisation Performance & Fluidité Desktop Windows + Web (GZIP, Keep-Alive, GPU, Debounce & SWR)*
+> *Dernière mise à jour : 23 Décembre 2026 — Refonte Complète Expérience Utilisateur, Design System BOKK TV, Navigation Android TV & Historique Retour*
 
 ---
 
@@ -388,6 +388,46 @@
 #### Tests réellement exécutés :
 - `node --check` sur l'ensemble des fichiers `desktop/*.js` et `site/*.js` : **PASS (`exit 0`)**.
 - `node desktop/scripts/prepare-assets.js` + `test_desktop_server.js` : GZIP statique vérifié, cache segment LRU `X-Bokk-Seg-Cache: HIT` vérifié, préchauffage `/api/auth/catalog/sync` mesuré à **5 ms** (`X-Bokk-Cache: HIT`, `1108` chaînes M3U) : **`DESKTOP_SERVER_TESTS_PASS` (`exit 0`)**.
+
+---
+
+### L. Refonte Complète UX/UI, Système de Design Unifié & Navigation Android TV (23 Décembre 2026) ✅
+
+> **Demande traitée** : Refonte produit complète centrée sur la simplicité, l'accessibilité, une expérience Smart TV 10ft réellement adaptée à la télécommande (D-Pad), une gestion cohérente du bouton Retour, des lecteurs plus clairs (réglages audio/sous-titres/qualité sans toucher au moteur ExoPlayer), et la cohérence Mobile / TV / Web.
+
+#### Modifications principales :
+1. **Design System Réutilisable (`app/src/components/BokkUi.tsx` — nouveau)** :
+   - Création de `BokkPressable` (focus D-Pad multi-signal : surface éclaircie `focusBackground` + bordure 2px `focusRing` + échelle douce + zone tactile >= 44dp), `BokkScreenHeader`, `BokkSectionHeader` et `BokkStateCard` (états vides, chargement et erreurs explicites avec action immédiate).
+2. **Expérience Android TV & Sidebar (`app/src/components/TvSidebar.tsx`, `ChannelCard.tsx`)** :
+   - Rail latéral TV élargi à `194px` avec icône + libellé clair côté à côté (lisible à 3 m : `Accueil`, `Direct TV`, `Sports`, `Films & Séries`, `Favoris`, `Recherche`, `Mon Compte`).
+   - Suppression des boutons en double dans le haut de l'écran TV, grille TV espacée à `4` colonnes (`margin: 7`) et remplacement de la bande jaune/néon « OK POUR REGARDER » par un pied de focus épuré « ▶ Regarder ».
+3. **Historique de Navigation & Touche Retour Déterministe (`app/src/app/index.tsx`, `VodSection.tsx`, `AccountModal.tsx`)** :
+   - Pile d'historique réelle `navHistoryRef` + registre d'interception sous-vues (`subBackHandlerRef`) :
+     1. Ferme d'abord les popups/messages ou le panneau réglages du lecteur.
+     2. Ferme le lecteur plein écran (ou repasse en dock sur mobile).
+     3. Ferme les fiches détails Films/Séries ou sous-écrans Paiement Wave / QR.
+     4. Ferme la recherche ou réinitialise la catégorie active.
+     5. Revient à l'onglet précédent dans `navHistoryRef`.
+     6. À l'Accueil racine, protection double-appui Retour avec toast discret (évite toute sortie accidentelle de l'application).
+4. **Pages Structurées & Complètes (`app/src/app/index.tsx`, `HomeDashboard.tsx`, `VodSection.tsx`)** :
+   - **Accueil** : CTA direct 1 clic `Regarder le Direct`, accès rapides (y compris `Rechercher`), reprise lecture, matchs du jour et aperçus Live + VOD.
+   - **Sports** : page dédiée avec en-tête `Matchs & Chaînes Sport`, ticker de matchs et grille sport filtrée.
+   - **Recherche Globale** : vue dédiée avec puces rapides en 1 clic (`RTS`, `beIN Sports`, `Canal+`, `TF1`, `Sénégal`, `Cinéma`, `Documentaire`) affichant **chaînes TV ET Films/Séries** ensemble.
+   - **Favoris & Catégories Vides** : cartes d'état vide `BokkStateCard` avec boutons d'action immédiats.
+   - **Films & Séries** : contrôles 100% `focusable` (filtres, Hero, points, chevrons, fiches détails + bouton Retour TV).
+5. **Lecteur Vidéo UX & Pistes Audio/Sous-titres (`app/src/components/NativePlayer.tsx`)** :
+   - Préférence automatique de la piste audio française (`isFrenchTrack`) sur les sources multi-pistes sans modifier ExoPlayer/buffering.
+   - Nouvel écran **Réglages de lecture** (Langue Audio, Sous-titres, Qualité `Automatique / HD 720p / Fluide`, Connexion `Directe / Relais`, Signaler) — Retour depuis les réglages ramène au lecteur sans fermer la vidéo.
+   - Barre de progression VOD + `-10s / +10s` réservée exclusivement aux Films & Séries (aucune timeline sur les chaînes Direct TV).
+6. **Cohérence Web TV & Web/Desktop (`site/tv/tv-style.css`, `site/tv/tv-app.js`, `site/app.js`, `site/index.html`, `site/tv/index.html`, `site/sw.js`)** :
+   - Suppression des halos néon sur `/tv` au profit des tokens Nuvio Dark Cinema (`#0D0D0D`, `#1A1A1A`, `#222222`, `#303030`), navigation télécommande étendue jusqu'à la barre de recherche (`ArrowUp`), recherche debouncée (`120 ms`), pile historique + touche `Escape` unifiée et bouton de réinitialisation sur état vide Web (`sw.js` `v30`, `?v=10014`).
+
+#### Tests réellement exécutés (23 Décembre 2026) :
+- `npx tsc --noEmit` dans `app/` : **PASS (0 erreur TypeScript)**.
+- `node --check` sur `site/app.js`, `site/tv/tv-app.js`, `site/firebase-service.js`, `desktop/server.js` + `node desktop/scripts/prepare-assets.js` : **PASS (`exit 0`)**.
+- Suite automatisée `test_ux_navigation.js` (vérification composants UX, focus TV, piste FR, simulation déterministe de la pile Retour en 8 étapes) : **`UX_AND_NAVIGATION_TESTS_PASS` (`exit 0`)**.
+- Suite `test_desktop_server.js` sur serveur Desktop : **`DESKTOP_SERVER_TESTS_PASS` (`exit 0`, 1 055 chaînes M3U live, cache sync 6 ms)**.
+- *Limitation honnête* : les tests interactifs manuels avec télécommande physique Android TV / téléphone / navigateur visuel restent à effectuer sur les appareils après génération des binaires CI.
 
 ---
 

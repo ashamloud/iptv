@@ -19,12 +19,14 @@ import allVodItems, { VodItem, VOD_CATEGORIES } from '../data/vod';
 import { Channel } from '../data/channels';
 import { NUVIO_TOKENS, hexToRgba, useNuvioTheme } from '../constants/nuvioTheme';
 import { NuvioCardDepth } from './NuvioEffects';
+import { BokkPressable, BokkStateCard } from './BokkUi';
 
 interface VodSectionProps {
   channels: Channel[];
   onPlayChannel: (channel: Channel) => void;
   onPlayVod: (vod: VodItem) => void;
   onNavigateToTv: () => void;
+  onRegisterBackHandler?: (fn: (() => boolean) | null) => void;
   isTvMode?: boolean;
 }
 
@@ -167,6 +169,8 @@ const VodPosterCard = memo(function VodPosterCard({
 export const VodSection = memo(function VodSection({
   channels,
   onPlayVod,
+  onNavigateToTv,
+  onRegisterBackHandler,
   isTvMode = false,
 }: VodSectionProps) {
   const { height } = useWindowDimensions();
@@ -175,7 +179,26 @@ export const VodSection = memo(function VodSection({
   const [heroIndex, setHeroIndex] = useState<number>(0);
   const [focusedBtn, setFocusedBtn] = useState<'play' | 'info' | null>(null);
   const [focusedCardId, setFocusedCardId] = useState<string | null>(null);
+  const [focusedCatKey, setFocusedCatKey] = useState<string | null>(null);
   const [selectedVodForModal, setSelectedVodForModal] = useState<VodItem | null>(null);
+
+  // Bouton Retour matériel / télécommande : ferme d'abord la fiche film/série ou le filtre catégorie
+  useEffect(() => {
+    if (!onRegisterBackHandler) return;
+    const handleSubBack = () => {
+      if (selectedVodForModal) {
+        setSelectedVodForModal(null);
+        return true;
+      }
+      if (selectedCategory !== 'tous') {
+        setSelectedCategory('tous');
+        return true;
+      }
+      return false;
+    };
+    onRegisterBackHandler(handleSubBack);
+    return () => onRegisterBackHandler(null);
+  }, [onRegisterBackHandler, selectedVodForModal, selectedCategory]);
 
   // Fusionner les films/séries des playlists M3U Cloud de l'admin EN PREMIER avec le catalogue VOD statique
   const m3uVodItems = useMemo(() => {
@@ -268,19 +291,17 @@ export const VodSection = memo(function VodSection({
             colors={['rgba(0,0,0,0.45)', theme.background]}
             style={StyleSheet.absoluteFill}
           />
-          <Pressable
-            focusable={true}
-            accessible={true}
+          <BokkPressable
             onPress={() => setSelectedVodForModal(null)}
-            style={({ pressed }) => [
+            style={[
               styles.detailBackBtn,
               { backgroundColor: theme.surface, borderColor: NUVIO_TOKENS.borderDefault },
-              pressed && { opacity: 0.8 },
             ]}
+            accessibilityLabel="Revenir à la liste Films et Séries"
           >
             <Ionicons name="chevron-back" size={20} color={NUVIO_TOKENS.textPrimary} />
             <Text style={styles.detailBackText}>Retour</Text>
-          </Pressable>
+          </BokkPressable>
         </View>
 
         <View style={styles.detailBody}>
@@ -312,13 +333,11 @@ export const VodSection = memo(function VodSection({
           )}
 
           <View style={styles.modalActions}>
-            <Pressable
-              focusable={true}
+            <BokkPressable
               hasTVPreferredFocus={isTvMode}
-              style={({ pressed }) => [
+              style={[
                 styles.modalPlayBtn,
-                { backgroundColor: theme.accent },
-                pressed && { opacity: 0.85 },
+                { backgroundColor: theme.accent, borderColor: theme.accent },
               ]}
               onPress={() => {
                 setSelectedVodForModal(null);
@@ -329,7 +348,7 @@ export const VodSection = memo(function VodSection({
               <Text style={[styles.modalPlayText, { color: theme.onAccent }]}>
                 Lancer la lecture
               </Text>
-            </Pressable>
+            </BokkPressable>
           </View>
         </View>
       </ScrollView>
@@ -351,16 +370,25 @@ export const VodSection = memo(function VodSection({
         >
           {VOD_CATEGORIES.map((cat) => {
             const isSelected = selectedCategory === cat.key;
+            const isCatFocused = focusedCatKey === cat.key;
             return (
               <Pressable
                 key={cat.key}
                 focusable={true}
                 accessible={true}
+                onFocus={() => setFocusedCatKey(cat.key)}
+                onBlur={() => setFocusedCatKey((p) => (p === cat.key ? null : p))}
                 onPress={() => setSelectedCategory(cat.key)}
                 style={({ pressed }) => [
                   styles.catPill,
                   { backgroundColor: theme.surface, borderColor: NUVIO_TOKENS.borderDefault },
                   isSelected && { backgroundColor: theme.accent, borderColor: theme.accent },
+                  isCatFocused && {
+                    borderColor: theme.focusRing,
+                    borderWidth: 2,
+                    backgroundColor: theme.focusBackground,
+                    transform: [{ scale: 1.04 }],
+                  },
                   pressed && { opacity: 0.8 },
                 ]}
               >
@@ -368,6 +396,7 @@ export const VodSection = memo(function VodSection({
                   style={[
                     styles.catPillText,
                     isSelected && { color: theme.onAccent, fontWeight: '700' },
+                    isCatFocused && { color: NUVIO_TOKENS.textPrimary, fontWeight: '700' },
                   ]}
                 >
                   {cat.label}
@@ -385,29 +414,42 @@ export const VodSection = memo(function VodSection({
             <Text style={styles.sectionTitle}>
               {VOD_CATEGORIES.find((c) => c.key === selectedCategory)?.label || 'Sélection'}
             </Text>
-            <Pressable
+            <BokkPressable
               onPress={() => setSelectedCategory('tous')}
               style={[styles.resetFilterBtn, { backgroundColor: theme.surface, borderColor: NUVIO_TOKENS.borderDefault }]}
             >
-              <Text style={styles.resetFilterText}>Tout afficher ✕</Text>
-            </Pressable>
+              <Text style={styles.resetFilterText}>← Tous les films</Text>
+            </BokkPressable>
           </View>
 
-          <View style={styles.gridContainer}>
-            {filteredCategoryItems.map((item) => (
-              <VodPosterCard
-                key={item.id}
-                item={item}
-                cardWidth={cardWidth}
-                cardHeight={cardHeight}
-                isFocused={focusedCardId === item.id}
-                focusRingColor={theme.focusRing}
-                onFocus={() => setFocusedCardId(item.id)}
-                onBlur={() => setFocusedCardId(null)}
-                onPress={() => onPlayVod(item)}
-              />
-            ))}
-          </View>
+          {filteredCategoryItems.length === 0 ? (
+            <BokkStateCard
+              icon="film-outline"
+              title="Aucun titre dans cette catégorie"
+              description="Aucun film ou série n'est disponible ici pour le moment."
+              actionLabel="Voir tout le catalogue"
+              onActionPress={() => setSelectedCategory('tous')}
+              secondaryLabel="Aller au Direct TV"
+              onSecondaryPress={onNavigateToTv}
+              hasTVPreferredFocus={isTvMode}
+            />
+          ) : (
+            <View style={styles.gridContainer}>
+              {filteredCategoryItems.map((item) => (
+                <VodPosterCard
+                  key={item.id}
+                  item={item}
+                  cardWidth={cardWidth}
+                  cardHeight={cardHeight}
+                  isFocused={focusedCardId === item.id}
+                  focusRingColor={theme.focusRing}
+                  onFocus={() => setFocusedCardId(item.id)}
+                  onBlur={() => setFocusedCardId(null)}
+                  onPress={() => onPlayVod(item)}
+                />
+              ))}
+            </View>
+          )}
         </View>
       ) : (
         /* ── VUE 2 : MODE NUVIO HOME (Hero Cinema + Rails Horizontaux) ── */
@@ -506,12 +548,13 @@ export const VodSection = memo(function VodSection({
                   </Pressable>
 
                   {heroItems.length > 1 && (
-                    <Pressable
+                    <BokkPressable
                       onPress={() => setHeroIndex((prev) => (prev + 1) % heroItems.length)}
                       style={[styles.heroNextChevron, { backgroundColor: theme.surface, borderColor: NUVIO_TOKENS.borderDefault }]}
+                      accessibilityLabel="Film suivant à l'affiche"
                     >
                       <Ionicons name="chevron-forward" size={17} color={NUVIO_TOKENS.textSecondary} />
-                    </Pressable>
+                    </BokkPressable>
                   )}
                 </View>
 
@@ -519,16 +562,20 @@ export const VodSection = memo(function VodSection({
                 {heroItems.length > 1 && (
                   <View style={styles.heroDotsRow}>
                     {heroItems.map((h, i) => (
-                      <Pressable
+                      <BokkPressable
                         key={h.id}
                         onPress={() => setHeroIndex(i)}
+                        hitSlop={8}
                         style={[
                           styles.heroDot,
                           i === heroIndex
-                            ? { width: 18, backgroundColor: theme.accent }
-                            : { width: 6, backgroundColor: 'rgba(255,255,255,0.28)' },
+                            ? { width: 18, backgroundColor: theme.accent, borderColor: theme.accent }
+                            : { width: 8, backgroundColor: 'rgba(255,255,255,0.28)', borderColor: 'transparent' },
                         ]}
-                      />
+                        accessibilityLabel={`Afficher le film ${i + 1}`}
+                      >
+                        <View />
+                      </BokkPressable>
                     ))}
                   </View>
                 )}
@@ -540,12 +587,13 @@ export const VodSection = memo(function VodSection({
           <View style={styles.railSection}>
             <View style={styles.railHeaderRow}>
               <Text style={styles.railTitle}>Plateformes</Text>
-              <Pressable
+              <BokkPressable
                 onPress={() => setSelectedCategory('tous')}
                 style={[styles.railMorePill, { backgroundColor: theme.surface, borderColor: NUVIO_TOKENS.borderDefault }]}
+                accessibilityLabel="Toutes les plateformes"
               >
                 <Ionicons name="chevron-forward" size={16} color={NUVIO_TOKENS.textSecondary} />
-              </Pressable>
+              </BokkPressable>
             </View>
 
             <ScrollView
@@ -614,12 +662,13 @@ export const VodSection = memo(function VodSection({
             <View key={rail.key} style={styles.railSection}>
               <View style={styles.railHeaderRow}>
                 <Text style={styles.railTitle}>{rail.title}</Text>
-                <Pressable
+                <BokkPressable
                   onPress={() => setSelectedCategory(rail.key)}
                   style={[styles.railMorePill, { backgroundColor: theme.surface, borderColor: NUVIO_TOKENS.borderDefault }]}
+                  accessibilityLabel={`Tout voir : ${rail.title}`}
                 >
                   <Ionicons name="chevron-forward" size={16} color={NUVIO_TOKENS.textSecondary} />
-                </Pressable>
+                </BokkPressable>
               </View>
 
               <ScrollView

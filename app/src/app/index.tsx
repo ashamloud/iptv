@@ -37,11 +37,12 @@ import channelsAll, { Channel, CATEGORIES } from '../data/channels';
 import { ChannelCard } from '../components/ChannelCard';
 import { NativePlayer } from '../components/NativePlayer';
 import { AccountModal } from '../components/AccountModal';
-import { TvSidebar } from '../components/TvSidebar';
+import { TvSidebar, NavTabId } from '../components/TvSidebar';
 import { MatchHeaderTicker } from '../components/MatchHeaderTicker';
 import { VodSection } from '../components/VodSection';
 import { HomeDashboard } from '../components/HomeDashboard';
-import { VodItem } from '../data/vod';
+import { BokkPressable, BokkScreenHeader, BokkStateCard } from '../components/BokkUi';
+import allVodItems, { VodItem } from '../data/vod';
 import { MatchesService, MatchItem } from '../services/matches';
 import { StorageService } from '../services/storage';
 import { FirebaseService, Subscriber, AdminMessage } from '../services/firebase';
@@ -279,8 +280,12 @@ export default function NativeBokkApp() {
   const [activeChannel, setActiveChannel] = useState<Channel | null>(null);
   const [isPlayerFullscreen, setIsPlayerFullscreen] = useState<boolean>(false);
 
-  // Vue active de navigation (home=Accueil, tv=Direct TV, sport=Sports TV, films=Films & Séries, favoris, account=Mon ID)
-  const [activeNavTab, setActiveNavTab] = useState<'home' | 'tv' | 'sport' | 'films' | 'favoris' | 'account'>('home');
+  // Vue active de navigation (home=Accueil, tv=Direct TV, sport=Sports, films=Films & Séries, favoris, search=Recherche, account=Mon ID)
+  const [activeNavTab, setActiveNavTab] = useState<NavTabId>('home');
+  const navHistoryRef = useRef<Array<{ tab: NavTabId; category: string }>>([]);
+  const subBackHandlerRef = useRef<(() => boolean) | null>(null);
+  const lastRootBackAtRef = useRef<number>(0);
+  const [showExitHint, setShowExitHint] = useState<boolean>(false);
   const pageFadeAnim = useRef(new Animated.Value(1)).current;
 
   // Affichage : Grille moderne ou Liste compacte
@@ -442,13 +447,12 @@ export default function NativeBokkApp() {
     return Array.from(map.values());
   }, [channelsAll, m3uChannels, isChannelBlocked]);
 
-  // Détermination du nombre de colonnes (Smartphone: 2 en Grille, Tablettes: 3 à 5, Smart TV / TV Box: 5)
+  // Détermination du nombre de colonnes (Smartphone: 2, Tablettes: 3, Smart TV / TV Box: 4 pour lisibilité 3m sans entassement)
   const numColumns = useMemo(() => {
     if (viewMode === 'list') return 1;
-    if (isTvMode || width >= 1200) return 5;
-    if (width >= 1024) return 4;
-    if (width >= 768) return 3;
-    if (width >= 480) return 3;
+    if (width >= 1200) return 4;
+    if (isTvMode || width >= 900) return 4;
+    if (width >= 640) return 3;
     return 2;
   }, [width, viewMode, isTvMode]);
 
@@ -698,35 +702,73 @@ export default function NativeBokkApp() {
     return () => subApp.remove();
   }, [syncAdminData, syncMatches, syncAdminMessages, subscriber]);
 
-  // Gestion du bouton retour physique (Android / Télécommande Smart TV)
+  // Gestion déterministe du bouton Retour (Android Mobile & Télécommande Smart TV)
+  // Ordre : Popup Admin -> Sous-vue (Détail VOD / Paiement QR) -> Lecteur (géré dans NativePlayer)
+  // -> Recherche -> Filtre catégorie -> Historique de pages -> Double appui à l'accueil
   useEffect(() => {
     if (Platform.OS !== 'android') return;
 
     const onBackPress = () => {
-      if (activeChannel) {
-        setActiveChannel(null);
+      if (adminMessage) {
+        dismissAdminMessage();
         return true;
       }
-      if (isSearchOpen) {
+      if (activeChannel) {
+        // NativePlayer enregistre son propre BackHandler quand il est monté ;
+        // filet de sécurité au cas où :
+        setActiveChannel(null);
+        setIsPlayerFullscreen(false);
+        return true;
+      }
+      if (subBackHandlerRef.current && subBackHandlerRef.current()) {
+        return true;
+      }
+      if (isSearchOpen && activeNavTab !== 'search') {
         setIsSearchOpen(false);
+        setSearchInputText('');
         setSearchQuery('');
+        return true;
+      }
+      if (activeNavTab === 'tv' && selectedCategory !== 'tous') {
+        setSelectedCategory('tous');
+        return true;
+      }
+      if (navHistoryRef.current.length > 0) {
+        const prev = navHistoryRef.current.pop()!;
+        setActiveNavTab(prev.tab);
+        setSelectedCategory(prev.category || 'tous');
+        if (prev.tab !== 'search') {
+          setIsSearchOpen(false);
+        }
         return true;
       }
       if (activeNavTab !== 'home') {
         setActiveNavTab('home');
         setSelectedCategory('tous');
+        setIsSearchOpen(false);
         return true;
       }
-      if (selectedCategory !== 'tous') {
-        setSelectedCategory('tous');
-        return true;
+      // Au niveau racine (Accueil) : exiger 2 appuis en 2.2s pour éviter toute sortie accidentelle
+      const now = Date.now();
+      if (now - lastRootBackAtRef.current < 2200) {
+        return false;
       }
-      return false;
+      lastRootBackAtRef.current = now;
+      setShowExitHint(true);
+      setTimeout(() => setShowExitHint(false), 2200);
+      return true;
     };
 
     const backHandler = BackHandler.addEventListener('hardwareBackPress', onBackPress);
     return () => backHandler.remove();
-  }, [activeChannel, isSearchOpen, activeNavTab, selectedCategory]);
+  }, [
+    adminMessage,
+    dismissAdminMessage,
+    activeChannel,
+    isSearchOpen,
+    activeNavTab,
+    selectedCategory,
+  ]);
 
   // Bascule favori
   const handleToggleFavorite = useCallback(async (channelId: string | number) => {
@@ -880,21 +922,41 @@ export default function NativeBokkApp() {
     }
   }, [subscriber, authSession]);
 
-  // Navigation fluide entre VRAIES pages Nuvio (Accueil, Direct TV, Films & Séries, Favoris, Mon ID / Sports)
+  // Navigation fluide avec historique réel entre pages BOKK TV
   const handleNavTabPress = useCallback(
-    (tab: 'home' | 'tv' | 'sport' | 'films' | 'favoris' | 'account') => {
+    (tab: NavTabId, presetCategory?: string) => {
       setIsPlayerFullscreen(false);
       if (tab === 'account' && activeChannel) {
         setActiveChannel(null);
       }
-      setActiveNavTab(tab);
-      if (tab === 'home' || tab === 'tv' || tab === 'films' || tab === 'account') {
-        setSelectedCategory('tous');
-      } else if (tab === 'sport') {
-        setSelectedCategory('sport');
-      } else if (tab === 'favoris') {
-        setSelectedCategory('favoris');
+
+      if (tab !== activeNavTab) {
+        const curEntry = { tab: activeNavTab, category: selectedCategory };
+        const stack = navHistoryRef.current;
+        if (stack.length === 0 || stack[stack.length - 1].tab !== curEntry.tab) {
+          stack.push(curEntry);
+          if (stack.length > 12) stack.shift();
+        }
       }
+
+      setActiveNavTab(tab);
+
+      if (tab === 'search') {
+        setIsSearchOpen(true);
+        setSelectedCategory('tous');
+      } else {
+        setIsSearchOpen(false);
+        if (tab === 'home' || tab === 'films' || tab === 'account') {
+          setSelectedCategory('tous');
+        } else if (tab === 'tv') {
+          setSelectedCategory(presetCategory || 'tous');
+        } else if (tab === 'sport') {
+          setSelectedCategory('sport');
+        } else if (tab === 'favoris') {
+          setSelectedCategory('favoris');
+        }
+      }
+
       pageFadeAnim.setValue(0.35);
       Animated.timing(pageFadeAnim, {
         toValue: 1,
@@ -903,7 +965,7 @@ export default function NativeBokkApp() {
         useNativeDriver: true,
       }).start();
     },
-    [activeChannel, pageFadeAnim]
+    [activeChannel, activeNavTab, selectedCategory, pageFadeAnim]
   );
 
   // Liste de base toujours débarrassée des chaînes masquées / supprimées
@@ -949,6 +1011,15 @@ export default function NativeBokkApp() {
       return true;
     });
   }, [visibleBaseChannels, selectedCategory, favorites, searchQuery]);
+
+  // Chaînes + Films correspondants lors d'une recherche globale
+  const matchingVodItems = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    if (!q) return [];
+    return allVodItems
+      .filter((v) => v.title.toLowerCase().includes(q) || (v.categoryLabel || '').toLowerCase().includes(q))
+      .slice(0, 18);
+  }, [searchQuery]);
 
   // Chaînes similaires pour le zapping rapide quand le lecteur est ouvert
   const relatedZappingChannels = useMemo(() => {
@@ -1172,246 +1243,178 @@ export default function NativeBokkApp() {
         {/* ── SIDEBAR VERTICALE SMART TV (Uniquement sur Smart TV & Écran large, hors plein écran) ── */}
         {isTvMode && !isPlayerFullscreen && (
           <TvSidebar
-            activeTab={activeNavTab}
-            onSelectTab={handleNavTabPress}
-            onOpenAccount={() => handleNavTabPress('account')}
+            activeTab={isSearchOpen ? 'search' : activeNavTab}
+            onSelectTab={(tab) => handleNavTabPress(tab)}
             isRegistered={isRegisteredUser}
             subscriber={subscriber}
-            accountLabel={authSession?.user?.fullName || (subscriber ? subscriber.prenom : 'Mon ID')}
-            isSearchOpen={isSearchOpen}
-            onToggleSearch={() => {
-              setIsSearchOpen((prev) => !prev);
-              if (isSearchOpen) setSearchQuery('');
-            }}
+            accountLabel={authSession?.user?.fullName || (subscriber ? subscriber.prenom : 'Mon Compte')}
           />
         )}
 
         {/* ── CONTENU PRINCIPAL DE L'APPLICATION ── */}
         <View style={isTvMode ? styles.tvContentArea : styles.mobileContentArea}>
-          {/* ── HEADER MINIMALISTE NUVIO ── */}
-          <View
-            style={[
-              styles.header,
-              {
-                backgroundColor: 'transparent',
-                borderBottomColor: NUVIO_TOKENS.borderSubtle,
-              },
-            ]}
-          >
-            <View style={styles.logoRow}>
-              <View style={styles.logoBadge}>
-                <Text style={[styles.logoBold, { color: theme.accent }]}>BOKK</Text>
-                <Text style={styles.logoSub}>TV</Text>
-              </View>
-              <View style={styles.liveIndicator}>
-                <View style={styles.liveDot} />
-                <Text style={styles.liveText}>DIRECT</Text>
-              </View>
-            </View>
-
-            <View style={styles.headerActions}>
-              {/* Bascule Grille / Liste (Compatible D-Pad TV & Mobile) */}
-              <Pressable
-                focusable={true}
-                accessible={true}
-                onFocus={() => setFocusedHeaderBtn('view')}
-                onBlur={() => setFocusedHeaderBtn((p) => (p === 'view' ? null : p))}
-                style={({ pressed }) => [
-                  styles.headerIconBtn,
-                  { backgroundColor: theme.surface, borderColor: NUVIO_TOKENS.borderDefault },
-                  focusedHeaderBtn === 'view' && {
-                    borderColor: theme.focusRing,
-                    borderWidth: 2,
-                    backgroundColor: theme.focusBackground,
-                  },
-                  pressed && { opacity: 0.7 }
-                ]}
-                onPress={() => setViewMode((m) => (m === 'grid' ? 'list' : 'grid'))}
-                accessibilityLabel="Changer de vue"
-              >
-                <Ionicons
-                  name={viewMode === 'grid' ? 'list' : 'grid'}
-                  size={17}
-                  color={focusedHeaderBtn === 'view' ? NUVIO_TOKENS.textPrimary : NUVIO_TOKENS.textSecondary}
-                />
-              </Pressable>
-
-              {/* Bouton Recherche */}
-              <Pressable
-                focusable={true}
-                accessible={true}
-                onFocus={() => setFocusedHeaderBtn('search')}
-                onBlur={() => setFocusedHeaderBtn((p) => (p === 'search' ? null : p))}
-                style={({ pressed }) => [
-                  styles.headerIconBtn,
-                  { backgroundColor: theme.surface, borderColor: NUVIO_TOKENS.borderDefault },
-                  isSearchOpen && { backgroundColor: theme.accentSoft, borderColor: theme.accent },
-                  focusedHeaderBtn === 'search' && {
-                    borderColor: theme.focusRing,
-                    borderWidth: 2,
-                    backgroundColor: theme.focusBackground,
-                  },
-                  pressed && { opacity: 0.7 }
-                ]}
-                onPress={() => {
-                  setIsSearchOpen((prev) => !prev);
-                  if (isSearchOpen) {
-                    setSearchQuery('');
-                    setSearchInputText('');
-                  }
-                }}
-                accessibilityLabel="Recherche"
-              >
-                <Ionicons
-                  name={isSearchOpen ? 'close' : 'search'}
-                  size={17}
-                  color={
-                    focusedHeaderBtn === 'search'
-                      ? NUVIO_TOKENS.textPrimary
-                      : isSearchOpen
-                      ? theme.accent
-                      : NUVIO_TOKENS.textSecondary
-                  }
-                />
-              </Pressable>
-
-              {/* Bouton Mon Pass / Compte */}
-              <Pressable
-                focusable={true}
-                accessible={true}
-                onFocus={() => setFocusedHeaderBtn('account')}
-                onBlur={() => setFocusedHeaderBtn((p) => (p === 'account' ? null : p))}
-                style={({ pressed }) => [
-                  styles.accountBtn,
-                  isRegisteredUser ? styles.accountBtnVip : styles.accountBtnFree,
-                  focusedHeaderBtn === 'account' && {
-                    borderColor: theme.focusRing,
-                    borderWidth: 2,
-                    backgroundColor: theme.focusBackground,
-                  },
-                  pressed && { opacity: 0.8 }
-                ]}
-                onPress={() => handleNavTabPress('account')}
-              >
-                <Ionicons
-                  name={isRegisteredUser ? 'ribbon' : 'person-circle-outline'}
-                  size={15}
-                  color={
-                    focusedHeaderBtn === 'account'
-                      ? NUVIO_TOKENS.textPrimary
-                      : isRegisteredUser
-                      ? NUVIO_TOKENS.success
-                      : NUVIO_TOKENS.warning
-                  }
-                />
-                <Text
-                  style={[
-                    styles.accountBtnText,
-                    isRegisteredUser && styles.accountBtnTextVip,
-                    focusedHeaderBtn === 'account' && { color: NUVIO_TOKENS.textPrimary },
-                  ]}
-                >
-                  {authSession
-                    ? authSession.user.fullName
-                    : subscriber
-                    ? subscriber.prenom || subscriber.id
-                    : 'Connexion'}
-                </Text>
-              </Pressable>
-            </View>
-          </View>
-
-          {/* ── TICKER MATCHS & CHOCS DU JOUR ── */}
-          {!activeChannel && matches.length > 0 && !searchQuery && activeNavTab !== 'home' && activeNavTab !== 'account' && (
-            <View style={styles.tickerWrapper}>
-              {showMatchTicker && (
-                <MatchHeaderTicker matches={matches} onSelectMatch={handleSelectMatch} />
-              )}
-              {/* Bouton masquer / afficher le ticker (Compatible Mobile & Télécommande TV) */}
-              <Pressable
-                focusable={true}
-                accessible={true}
-                onFocus={() => setFocusedHeaderBtn('ticker')}
-                onBlur={() => setFocusedHeaderBtn((p) => (p === 'ticker' ? null : p))}
-                style={({ pressed }) => [
-                  styles.tickerToggleBtn,
-                  { backgroundColor: theme.surface, borderColor: NUVIO_TOKENS.borderDefault },
-                  focusedHeaderBtn === 'ticker' && {
-                    borderColor: theme.focusRing,
-                    borderWidth: 2,
-                    backgroundColor: theme.focusBackground,
-                  },
-                  pressed && { opacity: 0.7 }
-                ]}
-                onPress={toggleMatchTicker}
-                hitSlop={8}
-                accessibilityLabel={showMatchTicker ? 'Masquer les annonces de matchs' : 'Afficher les matchs du jour'}
-              >
-                <Ionicons
-                  name={showMatchTicker ? 'eye-off-outline' : 'football-outline'}
-                  size={13}
-                  color={
-                    focusedHeaderBtn === 'ticker'
-                      ? NUVIO_TOKENS.textPrimary
-                      : showMatchTicker
-                      ? NUVIO_TOKENS.textMuted
-                      : NUVIO_TOKENS.warning
-                  }
-                />
-                <Text
-                  style={[
-                    styles.tickerToggleText,
-                    !showMatchTicker && styles.tickerToggleTextOn,
-                    focusedHeaderBtn === 'ticker' && { color: NUVIO_TOKENS.textPrimary },
-                  ]}
-                >
-                  {showMatchTicker ? 'Masquer les matchs' : `Afficher les matchs (${matches.length})`}
-                </Text>
-              </Pressable>
-            </View>
-          )}
-
-          {/* ── BARRE DE RECHERCHE FLOTTANTE DÉPLIABLE ── */}
-          {isSearchOpen && (
+          {/* ── HEADER MOBILE NUVIO (Sur Smart TV, la barre latérale gère déjà logo/recherche/compte pour éviter la redondance) ── */}
+          {!isTvMode && (
             <View
               style={[
-                styles.searchBarContainer,
-                { backgroundColor: theme.surface, borderColor: NUVIO_TOKENS.borderDefault },
-                isSearchInputFocused && {
-                  borderColor: theme.focusRing,
-                  borderWidth: 2,
-                  backgroundColor: theme.surfaceCard,
+                styles.header,
+                {
+                  backgroundColor: 'transparent',
+                  borderBottomColor: NUVIO_TOKENS.borderSubtle,
                 },
               ]}
             >
-              <Ionicons
-                name="search"
-                size={17}
-                color={isSearchInputFocused ? theme.accent : NUVIO_TOKENS.textMuted}
-                style={styles.searchIcon}
-              />
-              <TextInput
-                style={styles.searchInput}
-                placeholder="Rechercher une chaîne (Canal+, beIN, RTS, TF1...)"
-                placeholderTextColor={NUVIO_TOKENS.textMuted}
-                value={searchInputText}
-                onChangeText={handleSearchTextChange}
-                returnKeyType="search"
-                onFocus={() => setIsSearchInputFocused(true)}
-                onBlur={() => setIsSearchInputFocused(false)}
-              />
-              {searchInputText.length > 0 && (
-                <Pressable
-                  focusable={true}
+              <View style={styles.logoRow}>
+                <View style={styles.logoBadge}>
+                  <Text style={[styles.logoBold, { color: theme.accent }]}>BOKK</Text>
+                  <Text style={styles.logoSub}>TV</Text>
+                </View>
+                <View style={styles.liveIndicator}>
+                  <View style={styles.liveDot} />
+                  <Text style={styles.liveText}>DIRECT</Text>
+                </View>
+              </View>
+
+              <View style={styles.headerActions}>
+                {(activeNavTab === 'tv' || activeNavTab === 'sport' || activeNavTab === 'favoris') && (
+                  <BokkPressable
+                    style={[styles.headerIconBtn, { backgroundColor: theme.surface, borderColor: NUVIO_TOKENS.borderDefault }]}
+                    onPress={() => setViewMode((m) => (m === 'grid' ? 'list' : 'grid'))}
+                    accessibilityLabel="Changer de vue Grille ou Liste"
+                  >
+                    <Ionicons
+                      name={viewMode === 'grid' ? 'list' : 'grid'}
+                      size={17}
+                      color={NUVIO_TOKENS.textSecondary}
+                    />
+                  </BokkPressable>
+                )}
+
+                <BokkPressable
+                  style={[
+                    styles.headerIconBtn,
+                    { backgroundColor: theme.surface, borderColor: NUVIO_TOKENS.borderDefault },
+                    (isSearchOpen || activeNavTab === 'search') && { backgroundColor: theme.accentSoft, borderColor: theme.accent },
+                  ]}
                   onPress={() => {
-                    setSearchInputText('');
-                    setSearchQuery('');
+                    if (activeNavTab === 'search' || isSearchOpen) {
+                      setIsSearchOpen(false);
+                      setSearchQuery('');
+                      setSearchInputText('');
+                      if (activeNavTab === 'search') handleNavTabPress('home');
+                    } else {
+                      handleNavTabPress('search');
+                    }
                   }}
-                  hitSlop={10}
+                  accessibilityLabel="Recherche"
                 >
-                  <Ionicons name="close-circle" size={18} color={NUVIO_TOKENS.textMuted} />
-                </Pressable>
-              )}
+                  <Ionicons
+                    name={isSearchOpen || activeNavTab === 'search' ? 'close' : 'search'}
+                    size={17}
+                    color={isSearchOpen || activeNavTab === 'search' ? theme.accent : NUVIO_TOKENS.textSecondary}
+                  />
+                </BokkPressable>
+
+                <BokkPressable
+                  style={[styles.accountBtn, isRegisteredUser ? styles.accountBtnVip : styles.accountBtnFree]}
+                  onPress={() => handleNavTabPress('account')}
+                  accessibilityLabel="Mon Compte"
+                >
+                  <Ionicons
+                    name={isRegisteredUser ? 'ribbon' : 'person-circle-outline'}
+                    size={15}
+                    color={isRegisteredUser ? NUVIO_TOKENS.success : NUVIO_TOKENS.warning}
+                  />
+                  <Text style={[styles.accountBtnText, isRegisteredUser && styles.accountBtnTextVip]}>
+                    {authSession
+                      ? authSession.user.fullName
+                      : subscriber
+                      ? subscriber.prenom || subscriber.id
+                      : 'Connexion'}
+                  </Text>
+                </BokkPressable>
+              </View>
+            </View>
+          )}
+
+          {/* ── BARRE DE RECHERCHE UNIVERSELLE (PAGE RECHERCHE OU RECHERCHE ACTIVE) ── */}
+          {(isSearchOpen || activeNavTab === 'search') && (
+            <View style={styles.searchSectionWrap}>
+              <View
+                style={[
+                  styles.searchBarContainer,
+                  { backgroundColor: theme.surface, borderColor: NUVIO_TOKENS.borderDefault },
+                  isSearchInputFocused && {
+                    borderColor: theme.focusRing,
+                    borderWidth: 2,
+                    backgroundColor: theme.surfaceCard,
+                  },
+                ]}
+              >
+                <Ionicons
+                  name="search"
+                  size={17}
+                  color={isSearchInputFocused ? theme.accent : NUVIO_TOKENS.textMuted}
+                  style={styles.searchIcon}
+                />
+                <TextInput
+                  style={styles.searchInput}
+                  placeholder="Rechercher une chaîne, un match, un film (RTS, beIN, Canal+, TF1...)"
+                  placeholderTextColor={NUVIO_TOKENS.textMuted}
+                  value={searchInputText}
+                  onChangeText={handleSearchTextChange}
+                  returnKeyType="search"
+                  onFocus={() => setIsSearchInputFocused(true)}
+                  onBlur={() => setIsSearchInputFocused(false)}
+                />
+                {searchInputText.length > 0 && (
+                  <BokkPressable
+                    onPress={() => {
+                      setSearchInputText('');
+                      setSearchQuery('');
+                    }}
+                    hitSlop={10}
+                    style={{ padding: 4, borderRadius: 12 }}
+                    accessibilityLabel="Effacer la recherche"
+                  >
+                    <Ionicons name="close-circle" size={18} color={NUVIO_TOKENS.textMuted} />
+                  </BokkPressable>
+                )}
+              </View>
+
+              {/* Suggestions rapides en 1 clic (idéal télécommande & accès facile) */}
+              <ScrollView
+                horizontal
+                showsHorizontalScrollIndicator={false}
+                contentContainerStyle={styles.quickSearchChipsRow}
+              >
+                {['RTS', 'beIN Sports', 'Canal+', 'TF1', 'Sénégal', 'Cinéma', 'Documentaire'].map((term) => {
+                  const isActiveChip = searchQuery.toLowerCase() === term.toLowerCase();
+                  return (
+                    <BokkPressable
+                      key={term}
+                      onPress={() => {
+                        setSearchInputText(term);
+                        setSearchQuery(term);
+                      }}
+                      style={[
+                        styles.quickSearchChip,
+                        { backgroundColor: theme.surface, borderColor: NUVIO_TOKENS.borderDefault },
+                        isActiveChip && { backgroundColor: theme.accent, borderColor: theme.accent },
+                      ]}
+                    >
+                      <Text
+                        style={[
+                          styles.quickSearchChipText,
+                          isActiveChip && { color: theme.onAccent, fontWeight: '700' },
+                        ]}
+                      >
+                        {term}
+                      </Text>
+                    </BokkPressable>
+                  );
+                })}
+              </ScrollView>
             </View>
           )}
 
@@ -1469,6 +1472,9 @@ export default function NativeBokkApp() {
               onClose={() => handleNavTabPress('home')}
               onSubscriberUpdated={(sub) => setSubscriber(sub)}
               onAuthSessionUpdated={(sess) => setAuthSession(sess)}
+              onRegisterBackHandler={(fn) => {
+                subBackHandlerRef.current = fn;
+              }}
             />
           ) : activeNavTab === 'home' && !searchQuery ? (
             <HomeDashboard
@@ -1480,11 +1486,8 @@ export default function NativeBokkApp() {
               onSelectMatch={handleSelectMatch}
               onPlayChannel={handleSelectChannel}
               onPlayVod={handlePlayVod}
-              onNavigateTab={handleNavTabPress}
-              onOpenSenegal={() => {
-                setActiveNavTab('tv');
-                setSelectedCategory('senegal');
-              }}
+              onNavigateTab={(tab) => handleNavTabPress(tab)}
+              onOpenSenegal={() => handleNavTabPress('tv', 'senegal')}
               isTvMode={isTvMode}
               isRegisteredUser={isRegisteredUser}
               accountLabel={authSession?.user?.fullName || (subscriber ? subscriber.prenom || subscriber.id : 'Mon ID')}
@@ -1495,65 +1498,182 @@ export default function NativeBokkApp() {
               onPlayChannel={handleSelectChannel}
               onPlayVod={handlePlayVod}
               onNavigateToTv={() => handleNavTabPress('tv')}
+              onRegisterBackHandler={(fn) => {
+                subBackHandlerRef.current = fn;
+              }}
               isTvMode={isTvMode}
             />
           ) : (
             <>
-              {/* ── BARRE DE CATÉGORIES ── */}
-              <View style={[styles.categoryBarWrap, { borderBottomColor: NUVIO_TOKENS.borderSubtle }]}>
-                <ScrollView
-                  horizontal
-                  showsHorizontalScrollIndicator={false}
-                  contentContainerStyle={styles.categoryScroll}
-                >
-                  {CATEGORIES.map((cat) => {
-                    const isSelected = selectedCategory === cat.key;
-                    return (
-                      <CategoryPillItem
-                        key={cat.key}
-                        cat={cat}
-                        isSelected={isSelected}
-                        onSelect={() => {
-                          setSelectedCategory(cat.key);
-                          if (activeNavTab !== 'tv' && activeNavTab !== 'home') {
-                            setActiveNavTab('tv');
-                          }
-                        }}
-                      />
-                    );
-                  })}
-                </ScrollView>
-              </View>
+              {/* ── EN-TÊTE CONTEXTUEL DÉDIÉ PAR PAGE (TV & MOBILE) ── */}
+              {activeNavTab === 'sport' && !searchQuery ? (
+                <View>
+                  <BokkScreenHeader
+                    eyebrow="SPORTS EN DIRECT"
+                    title="Matchs & Chaînes Sport"
+                    subtitle={`${filteredChannels.length} chaînes sportives disponibles`}
+                    isTvMode={isTvMode}
+                    rightElement={
+                      matches.length > 0 ? (
+                        <BokkPressable
+                          onPress={toggleMatchTicker}
+                          style={[styles.tickerToggleBtn, { backgroundColor: theme.surface, borderColor: NUVIO_TOKENS.borderDefault }]}
+                        >
+                          <Ionicons name={showMatchTicker ? 'eye-off-outline' : 'football-outline'} size={13} color={NUVIO_TOKENS.warning} />
+                          <Text style={styles.tickerToggleText}>
+                            {showMatchTicker ? 'Masquer matchs' : `Afficher (${matches.length})`}
+                          </Text>
+                        </BokkPressable>
+                      ) : undefined
+                    }
+                  />
+                  {matches.length > 0 && showMatchTicker && (
+                    <MatchHeaderTicker matches={matches} onSelectMatch={handleSelectMatch} />
+                  )}
+                </View>
+              ) : activeNavTab === 'favoris' && !searchQuery ? (
+                <BokkScreenHeader
+                  eyebrow="MA SÉLECTION"
+                  title="Chaînes Favorites"
+                  subtitle={
+                    filteredChannels.length > 0
+                      ? `${filteredChannels.length} chaîne${filteredChannels.length > 1 ? 's' : ''} enregistrée${filteredChannels.length > 1 ? 's' : ''}`
+                      : 'Ajoutez vos chaînes préférées avec l’étoile ★'
+                  }
+                  isTvMode={isTvMode}
+                />
+              ) : activeNavTab === 'search' || searchQuery ? (
+                <View>
+                  <BokkScreenHeader
+                    eyebrow="RECHERCHE GLOBALE"
+                    title={searchQuery ? `Résultats pour « ${searchQuery} »` : 'Rechercher sur BOKK TV'}
+                    subtitle={`${filteredChannels.length} chaîne(s) • ${matchingVodItems.length} film(s) / série(s)`}
+                    isTvMode={isTvMode}
+                  />
+                  {matchingVodItems.length > 0 && (
+                    <View style={styles.searchVodStripWrap}>
+                      <Text style={styles.searchVodStripLabel}>FILMS & SÉRIES TROUVÉS</Text>
+                      <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.searchVodStripScroll}>
+                        {matchingVodItems.map((vod) => (
+                          <BokkPressable
+                            key={vod.id}
+                            onPress={() => handlePlayVod(vod)}
+                            style={[styles.searchVodChipCard, { backgroundColor: theme.surfaceCard, borderColor: NUVIO_TOKENS.borderDefault }]}
+                          >
+                            <Image source={{ uri: vod.poster }} style={styles.searchVodPoster} contentFit="cover" />
+                            <View style={styles.searchVodMeta}>
+                              <Text style={styles.searchVodTitle} numberOfLines={1}>{vod.title}</Text>
+                              <Text style={styles.searchVodCat} numberOfLines={1}>{vod.categoryLabel}</Text>
+                            </View>
+                          </BokkPressable>
+                        ))}
+                      </ScrollView>
+                    </View>
+                  )}
+                </View>
+              ) : (
+                <>
+                  {isTvMode && (
+                    <BokkScreenHeader
+                      eyebrow="DIRECT TV"
+                      title="Chaînes de Télévision"
+                      subtitle={`${filteredChannels.length} chaînes prêtes à regarder`}
+                      isTvMode={true}
+                      rightElement={
+                        <BokkPressable
+                          onPress={() => setViewMode((m) => (m === 'grid' ? 'list' : 'grid'))}
+                          style={[styles.tickerToggleBtn, { backgroundColor: theme.surface, borderColor: NUVIO_TOKENS.borderDefault }]}
+                        >
+                          <Ionicons name={viewMode === 'grid' ? 'list' : 'grid'} size={15} color={NUVIO_TOKENS.textPrimary} />
+                          <Text style={[styles.tickerToggleText, { color: NUVIO_TOKENS.textPrimary }]}>
+                            {viewMode === 'grid' ? 'Vue Liste' : 'Vue Grille'}
+                          </Text>
+                        </BokkPressable>
+                      }
+                    />
+                  )}
+                  {/* ── BARRE DE CATÉGORIES DIRECT TV ── */}
+                  <View style={[styles.categoryBarWrap, { borderBottomColor: NUVIO_TOKENS.borderSubtle }]}>
+                    <ScrollView
+                      horizontal
+                      showsHorizontalScrollIndicator={false}
+                      contentContainerStyle={styles.categoryScroll}
+                    >
+                      {CATEGORIES.map((cat) => {
+                        const isSelected = selectedCategory === cat.key;
+                        return (
+                          <CategoryPillItem
+                            key={cat.key}
+                            cat={cat}
+                            isSelected={isSelected}
+                            onSelect={() => {
+                              setSelectedCategory(cat.key);
+                              if (activeNavTab !== 'tv' && activeNavTab !== 'home') {
+                                setActiveNavTab('tv');
+                              }
+                            }}
+                          />
+                        );
+                      })}
+                    </ScrollView>
+                  </View>
+                </>
+              )}
 
               {/* ── SOUS-TITRE / COMPTEUR DE CHAÎNES ── */}
               <View style={styles.metaRow}>
                 <Text style={styles.metaText}>
                   {filteredChannels.length} {filteredChannels.length > 1 ? 'chaînes disponibles' : 'chaîne disponible'}
-                  {selectedCategory !== 'tous' ? ` • ${selectedCategory.toUpperCase()}` : ''}
+                  {selectedCategory !== 'tous' && activeNavTab === 'tv' ? ` • ${selectedCategory.toUpperCase()}` : ''}
                 </Text>
                 <Text style={styles.metaModeHint}>
                   Mode : {viewMode === 'grid' ? 'Grille' : 'Liste'}
                 </Text>
               </View>
 
-              {/* ── GRILLE / LISTE DES CHAÎNES (FLATLIST FLUIDE 60 FPS) ── */}
+              {/* ── GRILLE / LISTE DES CHAÎNES OU ÉTATS VIDES CLAIRS ── */}
               {!isInitLoaded ? (
-                <View style={styles.centerContainer}>
-                  <ActivityIndicator size="large" color={theme.accent} />
-                  <Text style={styles.loadingText}>Chargement des flux BOKK TV...</Text>
-                </View>
+                <BokkStateCard
+                  tone="loading"
+                  title="Préparation du catalogue"
+                  description="Synchronisation des chaînes en direct et de vos favoris..."
+                />
               ) : filteredChannels.length === 0 ? (
-                <View style={styles.emptyContainer}>
-                  <Ionicons name="tv-outline" size={46} color={NUVIO_TOKENS.textMuted} />
-                  <Text style={styles.emptyTitle}>Aucune chaîne trouvée</Text>
-                  <Text style={styles.emptyDesc}>
-                    {searchQuery
-                      ? `Aucun résultat pour « ${searchQuery} »`
+                <BokkStateCard
+                  icon={selectedCategory === 'favoris' ? 'star-outline' : 'tv-outline'}
+                  title={
+                    selectedCategory === 'favoris'
+                      ? 'Aucun favori pour le moment'
+                      : 'Aucune chaîne trouvée'
+                  }
+                  description={
+                    searchQuery
+                      ? `Aucun résultat trouvé pour « ${searchQuery} ». Essayez un autre mot ou réinitialisez la recherche.`
                       : selectedCategory === 'favoris'
-                      ? 'Aucune chaîne dans vos favoris. Touchez l’étoile ⭐ sur une chaîne pour l’ajouter ici.'
-                      : 'Aucune chaîne disponible dans cette sélection.'}
-                  </Text>
-                </View>
+                      ? 'Ajoutez vos chaînes préférées en touchant l’étoile sur n’importe quelle chaîne TV.'
+                      : 'Aucune chaîne disponible dans cette catégorie actuellement.'
+                  }
+                  actionLabel={
+                    searchQuery
+                      ? 'Effacer la recherche'
+                      : selectedCategory === 'favoris'
+                      ? 'Découvrir le Direct TV'
+                      : 'Toutes les chaînes'
+                  }
+                  onActionPress={() => {
+                    if (searchQuery) {
+                      setSearchInputText('');
+                      setSearchQuery('');
+                    } else if (selectedCategory === 'favoris') {
+                      handleNavTabPress('tv');
+                    } else {
+                      setSelectedCategory('tous');
+                    }
+                  }}
+                  secondaryLabel="Retour à l'Accueil"
+                  onSecondaryPress={() => handleNavTabPress('home')}
+                  hasTVPreferredFocus={isTvMode}
+                />
               ) : (
                 <FlatList
                   ref={flatListRef}
@@ -1695,6 +1815,15 @@ export default function NativeBokkApp() {
             },
           ]}
         />
+      )}
+
+      {/* ── TOAST DISCRET ANTI-SORTIE ACCIDENTELLE ── */}
+      {showExitHint && (
+        <View style={styles.exitHintOverlay} pointerEvents="none">
+          <View style={[styles.exitHintPill, { backgroundColor: theme.surface, borderColor: NUVIO_TOKENS.borderStrong }]}>
+            <Text style={styles.exitHintText}>Appuyez encore une fois sur Retour pour quitter BOKK TV</Text>
+          </View>
+        </View>
       )}
 
       {/* ── POPUP MESSAGE ADMIN (DIALOG NUVIO 28DP) ── */}
@@ -2129,5 +2258,91 @@ const styles = StyleSheet.create({
   },
   tickerToggleTextOn: {
     color: NUVIO_TOKENS.warning,
+  },
+  // ── Recherche Universelle & Suggestions ──
+  searchSectionWrap: {
+    paddingTop: 4,
+    paddingBottom: 6,
+  },
+  quickSearchChipsRow: {
+    paddingHorizontal: NUVIO_TOKENS.spacing.screenHorizontal,
+    paddingTop: 8,
+    gap: 8,
+  },
+  quickSearchChip: {
+    paddingHorizontal: 13,
+    paddingVertical: 6,
+    borderRadius: NUVIO_TOKENS.radius.pill,
+    borderWidth: 0.75,
+  },
+  quickSearchChipText: {
+    color: NUVIO_TOKENS.textSecondary,
+    fontSize: 12,
+    fontWeight: '600',
+  },
+  searchVodStripWrap: {
+    marginBottom: 8,
+  },
+  searchVodStripLabel: {
+    color: NUVIO_TOKENS.textMuted,
+    fontSize: 11,
+    fontWeight: '600',
+    letterSpacing: 0.8,
+    paddingHorizontal: NUVIO_TOKENS.spacing.screenHorizontal,
+    marginBottom: 8,
+  },
+  searchVodStripScroll: {
+    paddingHorizontal: NUVIO_TOKENS.spacing.screenHorizontal,
+    gap: 10,
+  },
+  searchVodChipCard: {
+    width: 176,
+    borderRadius: NUVIO_TOKENS.radius.poster,
+    borderWidth: 0.75,
+    padding: 8,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 9,
+  },
+  searchVodPoster: {
+    width: 40,
+    height: 54,
+    borderRadius: 6,
+    backgroundColor: '#1A1A1A',
+  },
+  searchVodMeta: {
+    flex: 1,
+    minWidth: 0,
+  },
+  searchVodTitle: {
+    color: NUVIO_TOKENS.textPrimary,
+    fontSize: 12.5,
+    fontWeight: '600',
+  },
+  searchVodCat: {
+    color: NUVIO_TOKENS.textMuted,
+    fontSize: 11,
+    marginTop: 2,
+  },
+  // ── Toast Anti-Sortie ──
+  exitHintOverlay: {
+    position: 'absolute',
+    bottom: 92,
+    left: 20,
+    right: 20,
+    alignItems: 'center',
+    zIndex: 9999,
+  },
+  exitHintPill: {
+    paddingHorizontal: 18,
+    paddingVertical: 10,
+    borderRadius: NUVIO_TOKENS.radius.pill,
+    borderWidth: 1,
+  },
+  exitHintText: {
+    color: NUVIO_TOKENS.textPrimary,
+    fontSize: 13,
+    fontWeight: '600',
+    textAlign: 'center',
   },
 });

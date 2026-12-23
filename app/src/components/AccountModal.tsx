@@ -42,6 +42,7 @@ interface AccountModalProps {
   onClose: () => void;
   onSubscriberUpdated: (sub: Subscriber | null) => void;
   onAuthSessionUpdated?: (session: AuthSessionState | null) => void;
+  onRegisterBackHandler?: (fn: (() => boolean) | null) => void;
 }
 
 export function AccountModal({
@@ -52,6 +53,7 @@ export function AccountModal({
   onClose,
   onSubscriberUpdated,
   onAuthSessionUpdated,
+  onRegisterBackHandler,
 }: AccountModalProps) {
   const [phone, setPhone] = useState('');
   const [prenom, setPrenom] = useState('');
@@ -87,6 +89,27 @@ export function AccountModal({
   // Détection Smart TV & TV Box (Android TV ou grand écran paysage)
   const { width, height } = useWindowDimensions();
   const isTvDevice = Platform.isTV || (width >= 850 && width > height);
+
+  useEffect(() => {
+    if (!onRegisterBackHandler) return;
+    const handleSubBack = () => {
+      if (waveClaimDraft) {
+        setWaveClaimDraft(null);
+        return true;
+      }
+      if (tvQrPlan) {
+        setTvQrPlan(null);
+        return true;
+      }
+      if (showLegacyPhoneAuth) {
+        setShowLegacyPhoneAuth(false);
+        return true;
+      }
+      return false;
+    };
+    onRegisterBackHandler(handleSubBack);
+    return () => onRegisterBackHandler(null);
+  }, [onRegisterBackHandler, waveClaimDraft, tvQrPlan, showLegacyPhoneAuth]);
 
   const deviceName = StorageService.getDeviceName();
 
@@ -475,12 +498,17 @@ export function AccountModal({
               style={({ pressed }) => [
                 styles.themeChip,
                 {
-                  backgroundColor: isSelected ? hexToRgba(preset.accent, 0.16) : theme.surface,
+                  backgroundColor: isFocused
+                    ? theme.focusBackground
+                    : isSelected
+                    ? hexToRgba(preset.accent, 0.16)
+                    : theme.surface,
                   borderColor: isFocused
                     ? theme.focusRing
                     : isSelected
                     ? preset.accent
                     : NUVIO_TOKENS.borderDefault,
+                  borderWidth: isFocused ? 2 : 0.75,
                 },
                 pressed && { opacity: 0.85 },
               ]}

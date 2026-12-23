@@ -19,6 +19,7 @@ import { MatchItem } from '../services/matches';
 import { MatchHeaderTicker } from './MatchHeaderTicker';
 import { NUVIO_TOKENS, hexToRgba, useNuvioTheme } from '../constants/nuvioTheme';
 import { NuvioCardDepth } from './NuvioEffects';
+import { BokkPressable, BokkScreenHeader, BokkSectionHeader } from './BokkUi';
 
 interface HomeDashboardProps {
   channels: Channel[];
@@ -29,7 +30,7 @@ interface HomeDashboardProps {
   onSelectMatch: (m: MatchItem) => void;
   onPlayChannel: (ch: Channel) => void;
   onPlayVod: (vod: VodItem) => void;
-  onNavigateTab: (tab: 'home' | 'tv' | 'sport' | 'films' | 'favoris' | 'account') => void;
+  onNavigateTab: (tab: 'home' | 'tv' | 'sport' | 'films' | 'favoris' | 'search' | 'account') => void;
   onOpenSenegal: () => void;
   isTvMode: boolean;
   isRegisteredUser: boolean;
@@ -84,47 +85,59 @@ export const HomeDashboard = memo(function HomeDashboard({
   const quickShortcuts = [
     { key: 'q_tv', title: 'Direct TV', sub: `${channels.length} chaînes`, icon: 'tv' as const, color: theme.accent, onPress: () => onNavigateTab('tv') },
     { key: 'q_films', title: 'Films & Séries', sub: `${allVodItems.length} titres`, icon: 'film' as const, color: NUVIO_TOKENS.info, onPress: () => onNavigateTab('films') },
-    { key: 'q_sport', title: 'Sports Live', sub: 'Matchs & chocs', icon: 'football' as const, color: NUVIO_TOKENS.warning, onPress: () => onNavigateTab('sport') },
+    { key: 'q_sport', title: 'Sports', sub: 'Matchs & direct', icon: 'football' as const, color: NUVIO_TOKENS.warning, onPress: () => onNavigateTab('sport') },
     { key: 'q_sn', title: 'Sénégal TV', sub: 'RTS, TFM, 2sTV', icon: 'flag' as const, color: NUVIO_TOKENS.success, onPress: onOpenSenegal },
-    { key: 'q_fav', title: 'Favoris', sub: 'Ma sélection', icon: 'star' as const, color: '#EC70A9', onPress: () => onNavigateTab('favoris') },
-    { key: 'q_acc', title: isRegisteredUser ? accountLabel : 'Mon ID', sub: isRegisteredUser ? 'Compte actif' : 'Connexion gratuite', icon: 'person-circle' as const, color: NUVIO_TOKENS.textPrimary, onPress: () => onNavigateTab('account') },
+    { key: 'q_fav', title: 'Favoris', sub: 'Mes chaînes', icon: 'star' as const, color: '#EC70A9', onPress: () => onNavigateTab('favoris') },
+    { key: 'q_search', title: 'Rechercher', sub: 'Chaîne ou film', icon: 'search' as const, color: '#42A5F5', onPress: () => onNavigateTab('search') },
+    { key: 'q_acc', title: isRegisteredUser ? accountLabel : 'Mon Compte', sub: isRegisteredUser ? 'Actif' : 'Accès gratuit', icon: 'person-circle' as const, color: NUVIO_TOKENS.textPrimary, onPress: () => onNavigateTab('account') },
   ];
+
+  const primaryChannel = featuredLive[0];
 
   return (
     <ScrollView
       style={[styles.container, { backgroundColor: theme.background }]}
-      contentContainerStyle={[styles.scrollContent, { paddingBottom: isTvMode ? 40 : 112 }]}
+      contentContainerStyle={[styles.scrollContent, { paddingBottom: isTvMode ? 44 : 112 }]}
       showsVerticalScrollIndicator={false}
     >
-      {/* En-tête Accueil Nuvio */}
-      <View style={styles.heroHeader}>
-        <View style={{ flex: 1 }}>
-          <Text style={styles.eyebrow}>PORTAIL BOKK TV</Text>
-          <Text style={styles.pageTitle}>Bienvenue{isRegisteredUser && accountLabel ? `, ${accountLabel}` : ''}</Text>
-          <Text style={styles.pageSub}>
-            Accès rapide aux chaînes en direct, chocs sportifs et catalogue cinéma
-          </Text>
-        </View>
-        {matches.length > 0 && (
-          <Pressable
-            focusable={true}
-            onFocus={() => setFocusedKey('toggle_matches')}
-            onBlur={() => setFocusedKey((p) => (p === 'toggle_matches' ? null : p))}
-            onPress={onToggleMatchTicker}
-            style={({ pressed }) => [
-              styles.matchTogglePill,
-              { backgroundColor: theme.surface, borderColor: NUVIO_TOKENS.borderDefault },
-              focusedKey === 'toggle_matches' && { borderColor: theme.focusRing, borderWidth: 2, backgroundColor: theme.focusBackground },
-              pressed && { opacity: 0.8 },
-            ]}
-          >
-            <Ionicons name={showMatchTicker ? 'eye-off-outline' : 'football-outline'} size={14} color={NUVIO_TOKENS.warning} />
-            <Text style={styles.matchToggleText}>
-              {showMatchTicker ? 'Masquer matchs' : `Matchs (${matches.length})`}
-            </Text>
-          </Pressable>
-        )}
-      </View>
+      {/* En-tête Accueil Nuvio : Repère clair + action directe 1 clic */}
+      <BokkScreenHeader
+        eyebrow="ACCUEIL BOKK TV"
+        title={`Bienvenue${isRegisteredUser && accountLabel ? `, ${accountLabel}` : ''}`}
+        subtitle="Choisissez un programme ou appuyez sur Regarder le Direct."
+        isTvMode={isTvMode}
+        rightElement={
+          <View style={styles.heroHeaderActions}>
+            {primaryChannel && (
+              <BokkPressable
+                hasTVPreferredFocus={isTvMode}
+                onPress={() => onPlayChannel(primaryChannel)}
+                style={[styles.quickWatchBtn, { backgroundColor: theme.accent, borderColor: theme.accent }]}
+                accessibilityLabel="Regarder le direct maintenant"
+              >
+                <Ionicons name="play" size={16} color={theme.onAccent} />
+                <Text style={[styles.quickWatchText, { color: theme.onAccent }]}>
+                  Regarder le Direct
+                </Text>
+              </BokkPressable>
+            )}
+            {matches.length > 0 && (
+              <BokkPressable
+                onPress={onToggleMatchTicker}
+                style={[
+                  styles.matchTogglePill,
+                  { backgroundColor: theme.surface, borderColor: NUVIO_TOKENS.borderDefault },
+                ]}
+              >
+                <Ionicons name={showMatchTicker ? 'eye-off-outline' : 'football-outline'} size={14} color={NUVIO_TOKENS.warning} />
+                <Text style={styles.matchToggleText}>
+                  {showMatchTicker ? 'Masquer matchs' : `Matchs (${matches.length})`}
+                </Text>
+              </BokkPressable>
+            )}
+          </View>
+        }
+      />
 
       {/* Matchs du jour (masquable) */}
       {matches.length > 0 && showMatchTicker && (
@@ -143,7 +156,6 @@ export const HomeDashboard = memo(function HomeDashboard({
               <Pressable
                 key={item.key}
                 focusable={true}
-                hasTVPreferredFocus={isTvMode && item.key === 'q_tv'}
                 onFocus={() => setFocusedKey(item.key)}
                 onBlur={() => setFocusedKey((p) => (p === item.key ? null : p))}
                 onPress={item.onPress}
@@ -169,9 +181,7 @@ export const HomeDashboard = memo(function HomeDashboard({
       {/* Récemment regardées */}
       {recentChannels.length > 0 && (
         <View style={styles.sectionBlock}>
-          <View style={styles.sectionHeaderRow}>
-            <Text style={styles.sectionTitle}>Reprendre la lecture</Text>
-          </View>
+          <BokkSectionHeader title="Reprendre la lecture" />
           <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.railScroll}>
             {recentChannels.map((ch) => {
               const key = `rec_${ch.id}`;
@@ -186,7 +196,7 @@ export const HomeDashboard = memo(function HomeDashboard({
                   style={({ pressed }) => [
                     styles.channelRailCard,
                     { backgroundColor: theme.surfaceCard, borderColor: NUVIO_TOKENS.borderDefault },
-                    isFoc && { borderColor: theme.focusRing, borderWidth: 2, backgroundColor: theme.focusBackground },
+                    isFoc && { borderColor: theme.focusRing, borderWidth: 2, backgroundColor: theme.focusBackground, transform: [{ scale: 1.03 }] },
                     pressed && { opacity: 0.85 },
                   ]}
                 >
@@ -206,23 +216,11 @@ export const HomeDashboard = memo(function HomeDashboard({
 
       {/* Chaînes en Direct Populaires */}
       <View style={styles.sectionBlock}>
-        <View style={styles.sectionHeaderRow}>
-          <Text style={styles.sectionTitle}>Chaînes en Direct</Text>
-          <Pressable
-            focusable={true}
-            onFocus={() => setFocusedKey('all_tv')}
-            onBlur={() => setFocusedKey((p) => (p === 'all_tv' ? null : p))}
-            onPress={() => onNavigateTab('tv')}
-            style={[
-              styles.seeAllPill,
-              { backgroundColor: theme.surface, borderColor: NUVIO_TOKENS.borderDefault },
-              focusedKey === 'all_tv' && { borderColor: theme.focusRing, borderWidth: 2 },
-            ]}
-          >
-            <Text style={styles.seeAllText}>Tout voir</Text>
-            <Ionicons name="chevron-forward" size={14} color={NUVIO_TOKENS.textSecondary} />
-          </Pressable>
-        </View>
+        <BokkSectionHeader
+          title="Chaînes en Direct"
+          actionLabel="Tout voir"
+          onActionPress={() => onNavigateTab('tv')}
+        />
         <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.railScroll}>
           {featuredLive.map((ch) => {
             const key = `live_${ch.id}`;
@@ -258,23 +256,11 @@ export const HomeDashboard = memo(function HomeDashboard({
       {/* Aperçu Films & Séries */}
       {featuredVod.length > 0 && (
         <View style={styles.sectionBlock}>
-          <View style={styles.sectionHeaderRow}>
-            <Text style={styles.sectionTitle}>Films & Séries</Text>
-            <Pressable
-              focusable={true}
-              onFocus={() => setFocusedKey('all_vod')}
-              onBlur={() => setFocusedKey((p) => (p === 'all_vod' ? null : p))}
-              onPress={() => onNavigateTab('films')}
-              style={[
-                styles.seeAllPill,
-                { backgroundColor: theme.surface, borderColor: NUVIO_TOKENS.borderDefault },
-                focusedKey === 'all_vod' && { borderColor: theme.focusRing, borderWidth: 2 },
-              ]}
-            >
-              <Text style={styles.seeAllText}>Catalogue VOD</Text>
-              <Ionicons name="chevron-forward" size={14} color={NUVIO_TOKENS.textSecondary} />
-            </Pressable>
-          </View>
+          <BokkSectionHeader
+            title="Films & Séries"
+            actionLabel="Catalogue VOD"
+            onActionPress={() => onNavigateTab('films')}
+          />
           <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.railScroll}>
             {featuredVod.map((vod) => {
               const key = `vod_${vod.id}`;
@@ -340,6 +326,25 @@ const styles = StyleSheet.create({
     fontSize: 13,
     color: NUVIO_TOKENS.textSecondary,
     marginTop: 4,
+  },
+  heroHeaderActions: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    flexWrap: 'wrap',
+  },
+  quickWatchBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingHorizontal: 16,
+    paddingVertical: 9,
+    borderRadius: NUVIO_TOKENS.radius.pill,
+    borderWidth: 1,
+  },
+  quickWatchText: {
+    fontSize: 13,
+    fontWeight: '700',
   },
   matchTogglePill: {
     flexDirection: 'row',

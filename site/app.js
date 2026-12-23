@@ -1818,15 +1818,30 @@
 
         if (currentFiltered.length === 0) {
             channelListEl.innerHTML = `
-                <div style="text-align: center; padding: 40px 16px; color: var(--text-muted);">
-                    <svg width="40" height="40" fill="none" stroke="currentColor" stroke-width="1.5" viewBox="0 0 24 24" style="margin: 0 auto 12px; opacity: 0.5;">
+                <div style="text-align: center; padding: 48px 20px; color: var(--text-muted); max-width: 420px; margin: 0 auto;">
+                    <svg width="44" height="44" fill="none" stroke="currentColor" stroke-width="1.5" viewBox="0 0 24 24" style="margin: 0 auto 14px; opacity: 0.55;">
                         <circle cx="11" cy="11" r="8"></circle>
                         <line x1="21" y1="21" x2="16.65" y2="16.65"></line>
                     </svg>
-                    <p style="font-size: 0.9rem; font-weight: 600; color: var(--text-secondary);">Aucune chaîne trouvée</p>
-                    <p style="font-size: 0.75rem; margin-top: 4px;">Modifiez votre recherche ou sélectionnez un autre bouquet.</p>
+                    <p style="font-size: 1rem; font-weight: 700; color: var(--text-primary); margin-bottom: 6px;">Aucune chaîne trouvée</p>
+                    <p style="font-size: 0.82rem; line-height: 1.45; margin-bottom: 16px;">Modifiez votre recherche ou revenez à toutes les chaînes disponibles.</p>
+                    <button type="button" id="btn-reset-channel-filters" style="padding: 9px 18px; border-radius: 12px; border: 1px solid var(--border); background: #F5F5F5; color: #111111; font-weight: 700; font-size: 0.82rem; cursor: pointer;">Afficher toutes les chaînes</button>
                 </div>
             `;
+            const resetBtn = document.getElementById('btn-reset-channel-filters');
+            if (resetBtn) {
+                resetBtn.onclick = () => {
+                    currentQuery = '';
+                    currentCategory = 'tous';
+                    currentBouquet = 'all';
+                    if (searchInput) searchInput.value = '';
+                    const catInp = document.getElementById('catalogue-search-input');
+                    if (catInp) catInp.value = '';
+                    if (bouquetFilter) bouquetFilter.value = 'all';
+                    renderCategories();
+                    renderChannelList(true);
+                };
+            }
             return;
         }
 
@@ -3469,7 +3484,16 @@
             renderVodGrid();
         }
 
-        function switchView(view, skipScroll = false) {
+        let currentWebView = 'home';
+        const webViewHistory = [];
+
+        function switchView(view, skipScroll = false, fromHistory = false) {
+            if (!fromHistory && view && view !== currentWebView) {
+                webViewHistory.push(currentWebView);
+                if (webViewHistory.length > 12) webViewHistory.shift();
+            }
+            currentWebView = view || 'home';
+
             // Mettre à jour les onglets actifs desktop et mobile
             document.querySelectorAll('.tmenu-item').forEach(btn => {
                 btn.classList.toggle('active', btn.dataset.view === view);
@@ -3580,6 +3604,38 @@
         const mnavBtnMore = document.getElementById('mnav-btn-more');
         const moreSheetBackdrop = document.getElementById('more-sheet-backdrop');
         const moreSheetClose = document.getElementById('more-sheet-close');
+
+        // Touche Échap / Retour unifiée sur Web & Desktop
+        window.addEventListener('keydown', (e) => {
+            if (e.key !== 'Escape') return;
+            const openModalIds = ['account-modal', 'shortcuts-modal', 'reports-modal', 'more-sheet-backdrop'];
+            for (const mId of openModalIds) {
+                const el = document.getElementById(mId);
+                if (el && el.style.display && el.style.display !== 'none') {
+                    el.style.display = 'none';
+                    return;
+                }
+            }
+            if (document.fullscreenElement && document.exitFullscreen) {
+                document.exitFullscreen().catch(() => {});
+                return;
+            }
+            if (currentQuery) {
+                currentQuery = '';
+                if (searchInput) searchInput.value = '';
+                if (catSearchInput) catSearchInput.value = '';
+                if (catSearchClear) catSearchClear.style.display = 'none';
+                renderChannelList(true);
+                return;
+            }
+            if (webViewHistory.length > 0) {
+                const prev = webViewHistory.pop();
+                switchView(prev, false, true);
+            } else if (currentWebView !== 'home') {
+                switchView('home', false, true);
+            }
+        });
+
         if (mnavBtnMore && moreSheetBackdrop) {
             mnavBtnMore.addEventListener('click', () => {
                 moreSheetBackdrop.style.display = 'flex';
@@ -5294,7 +5350,7 @@ function init() {
                 }
             } else if (window.location.protocol === 'https:') {
                 window.addEventListener('load', () => {
-                    navigator.serviceWorker.register('/sw.js?v=20').then((reg) => {
+                    navigator.serviceWorker.register('/sw.js?v=21').then((reg) => {
                         reg.update();
                     }).catch(() => {});
                 });

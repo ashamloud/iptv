@@ -18,8 +18,9 @@ import {
   BackHandler,
   Platform,
   DeviceEventEmitter,
+  ScrollView,
 } from 'react-native';
-import { useVideoPlayer, VideoView } from 'expo-video';
+import { useVideoPlayer, VideoView, AudioTrack, SubtitleTrack } from 'expo-video';
 import { LinearGradient } from 'expo-linear-gradient';
 import { Image } from 'expo-image';
 import { Ionicons } from '@expo/vector-icons';
@@ -92,6 +93,21 @@ function getBufferConfig(isVod: boolean) {
 }
 
 type QualityPreset = 'eco' | 'hd' | 'max';
+
+function formatPlaybackClock(sec: number): string {
+  const s = Math.max(0, Math.floor(sec || 0));
+  const h = Math.floor(s / 3600);
+  const m = Math.floor((s % 3600) / 60);
+  const r = s % 60;
+  if (h > 0) return `${h}:${String(m).padStart(2, '0')}:${String(r).padStart(2, '0')}`;
+  return `${String(m).padStart(2, '0')}:${String(r).padStart(2, '0')}`;
+}
+
+function isFrenchTrack(track: { language?: string; label?: string; name?: string }): boolean {
+  const lang = String(track.language || '').toLowerCase();
+  const label = String(track.label || track.name || '').toLowerCase();
+  return lang === 'fr' || lang.startsWith('fr-') || lang === 'fra' || lang === 'fre' || label.includes('franç') || label.includes('french');
+}
 
 function getResolutionCap(preset: QualityPreset): { width: number; height: number } | null {
   if (preset === 'eco') return { width: 854, height: 480 };   // ≤ ~1.2 Mbps (Fluide garanti à 1.5 Mbps)
@@ -214,7 +230,10 @@ export function NativePlayer({
   const [candidateIndex, setCandidateIndex] = useState<number>(0);
   const activeCandidate = candidateChannels[candidateIndex] || channel;
 
-  const isVodItem = String(channel.id || '').startsWith('vod_') || channel.category === 'cinema';
+  const isVodItem =
+    String(channel.id || '').startsWith('vod_') ||
+    String(channel.id || '').startsWith('m3uvod_') ||
+    channel.category === 'cinema';
   const [useProxy, setUseProxy] = useState<boolean>(false);
   const [qualityPreset, setQualityPreset] = useState<QualityPreset>(isVodItem ? 'max' : 'eco');
   const [isReported, setIsReported] = useState<boolean>(false);
@@ -222,11 +241,21 @@ export function NativePlayer({
   const [statusMessage, setStatusMessage] = useState<string>('');
   const [concurrencyError, setConcurrencyError] = useState<string | null>(null);
 
-  // Contrôles : affichage temporisé & lecture
+  // Contrôles : affichage temporisé, pistes audio/sous-titres & progression VOD
   const [showControls, setShowControls] = useState<boolean>(true);
+  const [showSettingsPanel, setShowSettingsPanel] = useState<boolean>(false);
   const [isPlaying, setIsPlaying] = useState<boolean>(true);
   const [isMuted, setIsMuted] = useState<boolean>(false);
   const [isBuffering, setIsBuffering] = useState<boolean>(true);
+  const [audioTracks, setAudioTracks] = useState<AudioTrack[]>([]);
+  const [activeAudioTrack, setActiveAudioTrack] = useState<AudioTrack | null>(null);
+  const [subtitleTracks, setSubtitleTracks] = useState<SubtitleTrack[]>([]);
+  const [activeSubtitleTrack, setActiveSubtitleTrack] = useState<SubtitleTrack | null>(null);
+  const [vodPositionSec, setVodPositionSec] = useState<number>(0);
+  const [vodDurationSec, setVodDurationSec] = useState<number>(0);
+  const userPickedAudioRef = useRef<boolean>(false);
+  const showSettingsPanelRef = useRef<boolean>(false);
+  showSettingsPanelRef.current = showSettingsPanel;
 
   const previewTimerRef = useRef<any>(null);
   const hideControlsTimerRef = useRef<any>(null);
@@ -314,12 +343,21 @@ export function NativePlayer({
       clearTimeout(hideControlsTimerRef.current);
     }
     setShowControls(true);
-    hideControlsTimerRef.current = setTimeout(() => {
-      setShowControls(false);
-    }, 4500);
+    if (!showSettingsPanelRef.current) {
+      hideControlsTimerRef.current = setTimeout(() => {
+        if (!showSettingsPanelRef.current) {
+          setShowControls(false);
+        }
+      }, 4800);
+    }
   }, []);
 
   const toggleControls = () => {
+    if (showSettingsPanel) {
+      setShowSettingsPanel(false);
+      resetControlsTimeout();
+      return;
+    }
     if (showControls) {
       setShowControls(false);
       if (hideControlsTimerRef.current) clearTimeout(hideControlsTimerRef.current);
@@ -356,10 +394,22 @@ export function NativePlayer({
     }
   };
 
-  // Gestion de la touche Retour sur Smart TV : quitter le plein écran sans fermer l'app
+  // Gestion cohérente de la touche Retour sur Android / Smart TV :
+  // 1. Paramètres ouverts -> fermer d'abord les paramètres et revenir au lecteur
+  // 2. Mobile plein écran -> repasser en lecteur intégré
+  // 3. TV / lecteur standard -> fermer le lecteur et revenir à la page précédente
   useEffect(() => {
     if (Platform.OS !== 'android') return;
     const onBack = () => {
+      if (showSettingsPanel) {
+        setShowSettingsPanel(false);
+        resetControlsTimeout();
+        return true;
+      }
+      if (Platform.isTV) {
+        onClose();
+        return true;
+      }
       if (isPlayerFullscreen) {
         if (onToggleFullscreen) {
           onToggleFullscreen(false);
@@ -368,11 +418,12 @@ export function NativePlayer({
         }
         return true;
       }
-      return false;
+      onClose();
+      return true;
     };
     const sub = BackHandler.addEventListener('hardwareBackPress', onBack);
     return () => sub.remove();
-  }, [isPlayerFullscreen, onToggleFullscreen]);
+  }, [showSettingsPanel, isPlayerFullscreen, onToggleFullscreen, onClose, resetControlsTimeout]);
 
   // ── Interception des touches TV (CH+, CH-, Médias, D-Pad) via KeyEvent ──
   // Sur Android TV, lorsque les contrôles ou les modales sont visibles, le focus natif
@@ -393,9 +444,9 @@ export function NativePlayer({
       const keyCode = evt?.keyCode ?? evt?.nativeEvent?.keyCode;
       if (!keyCode) return;
 
-      // RÈGLE ESSENTIELLE TV : Si les contrôles ou une boîte de dialogue sont visibles,
-      // laisser le système de focus natif Android TV déplacer le cadre bleu entre les boutons !
-      if (showControls || hasError || concurrencyError) {
+      // RÈGLE ESSENTIELLE TV : Si les contrôles, paramètres ou modales sont visibles,
+      // laisser le système de focus natif Android TV déplacer le curseur entre les boutons !
+      if (showControls || showSettingsPanel || hasError || concurrencyError) {
         return;
       }
 
@@ -432,7 +483,7 @@ export function NativePlayer({
     // Écouter via DeviceEventEmitter (disponible sur Expo TV natif)
     const sub = DeviceEventEmitter.addListener('onKeyDown', handleKeyDown);
     return () => sub.remove();
-  }, [showControls, hasError, concurrencyError, onNextChannel, onPrevChannel, resetControlsTimeout]);
+  }, [showControls, showSettingsPanel, hasError, concurrencyError, onNextChannel, onPrevChannel, resetControlsTimeout]);
 
   const handleTogglePiP = async () => {
     resetControlsTimeout();
@@ -715,10 +766,53 @@ export function NativePlayer({
       }
     });
 
+    // Pistes Audio & Sous-titres (préférence automatique pour le Français)
+    const subAvailAudio = player.addListener('availableAudioTracksChange', ({ availableAudioTracks }) => {
+      const list = Array.isArray(availableAudioTracks) ? availableAudioTracks : [];
+      setAudioTracks(list);
+      if (!userPickedAudioRef.current && list.length > 0) {
+        const french = list.find((t) => isFrenchTrack(t));
+        if (french && player.audioTrack?.id !== french.id) {
+          try {
+            player.audioTrack = french;
+            setActiveAudioTrack(french);
+          } catch {}
+        }
+      }
+    });
+
+    const subAudioChange = player.addListener('audioTrackChange', ({ audioTrack }) => {
+      setActiveAudioTrack(audioTrack || null);
+    });
+
+    const subAvailSub = player.addListener('availableSubtitleTracksChange', ({ availableSubtitleTracks }) => {
+      setSubtitleTracks(Array.isArray(availableSubtitleTracks) ? availableSubtitleTracks : []);
+    });
+
+    const subSubtitleChange = player.addListener('subtitleTrackChange', ({ subtitleTrack }) => {
+      setActiveSubtitleTrack(subtitleTrack || null);
+    });
+
+    const subTime = isVodItem
+      ? player.addListener('timeUpdate', ({ currentTime }) => {
+          setVodPositionSec(currentTime || 0);
+          try {
+            if (player.duration && player.duration > 0) {
+              setVodDurationSec(player.duration);
+            }
+          } catch {}
+        })
+      : null;
+
     return () => {
       subStatus.remove();
       subPlaying.remove();
       subEnded.remove();
+      subAvailAudio.remove();
+      subAudioChange.remove();
+      subAvailSub.remove();
+      subSubtitleChange.remove();
+      subTime?.remove();
       clearBufferingTimers();
     };
   }, [player, isVodItem, hasError, concurrencyError, clearBufferingTimers, recoverFromFailureOrStall]);
@@ -735,9 +829,17 @@ export function NativePlayer({
     hasTriedForceHlsRef.current = false;
     hasStartedPlayingRef.current = false;
     lastErrorTimeRef.current = 0;
+    userPickedAudioRef.current = false;
     clearBufferingTimers();
     setUseProxy(false);
     setConcurrencyError(null);
+    setShowSettingsPanel(false);
+    setAudioTracks([]);
+    setActiveAudioTrack(null);
+    setSubtitleTracks([]);
+    setActiveSubtitleTrack(null);
+    setVodPositionSec(0);
+    setVodDurationSec(0);
     setHasError(false);
     setIsBuffering(true);
     setIsReported(false);
@@ -884,9 +986,9 @@ export function NativePlayer({
                     {activeCandidate.name}
                   </Text>
                   <View style={styles.topMetaRow}>
-                    <View style={styles.liveGreenDot} />
+                    <View style={[styles.liveGreenDot, isVodItem && { backgroundColor: NUVIO_TOKENS.info }]} />
                     <Text style={styles.topMetaSub} numberOfLines={1}>
-                      DIRECT • {(activeCandidate.category || activeCandidate.group || 'TV').toUpperCase()} • {activeCandidate.badge || 'FHD'}
+                      {isVodItem ? 'FILM / SÉRIE' : 'EN DIRECT'} • {(activeCandidate.group || activeCandidate.category || 'TV').toUpperCase()} • {activeCandidate.badge || 'HD'}
                     </Text>
                   </View>
                 </View>
@@ -895,41 +997,43 @@ export function NativePlayer({
               <View style={styles.topRightActions}>
                 <PlayerButton
                   style={styles.streamModePill}
-                  onPress={handleCycleQuality}
-                  accessibilityLabel="Changer la qualité adaptative"
+                  onPress={() => {
+                    if (hideControlsTimerRef.current) clearTimeout(hideControlsTimerRef.current);
+                    try {
+                      setAudioTracks(player.availableAudioTracks || []);
+                      setActiveAudioTrack(player.audioTrack || null);
+                      setSubtitleTracks(player.availableSubtitleTracks || []);
+                      setActiveSubtitleTrack(player.subtitleTrack || null);
+                    } catch {}
+                    setShowSettingsPanel(true);
+                  }}
+                  accessibilityLabel="Paramètres de lecture, langue et qualité"
                 >
-                  <Ionicons
-                    name="speedometer-outline"
-                    size={12}
-                    color={
-                      qualityPreset === 'eco'
-                        ? NUVIO_TOKENS.warning
-                        : qualityPreset === 'hd'
-                        ? NUVIO_TOKENS.info
-                        : NUVIO_TOKENS.success
-                    }
-                  />
+                  <Ionicons name="options-outline" size={14} color={NUVIO_TOKENS.textPrimary} />
                   <Text style={styles.streamModeText}>
-                    {qualityPreset === 'eco' ? 'Éco' : qualityPreset === 'hd' ? '720p' : 'Max'}
+                    {isWideControls ? 'Réglages' : 'Audio/Qualité'}
                   </Text>
                 </PlayerButton>
 
                 {isWideControls && (
                   <PlayerButton
                     style={styles.streamModePill}
-                    onPress={() => {
-                      resetControlsTimeout();
-                      if (useProxy) handleRetryDirect();
-                      else handleRetryWithProxy();
-                    }}
+                    onPress={handleCycleQuality}
+                    accessibilityLabel="Changer la qualité vidéo"
                   >
                     <Ionicons
-                      name={useProxy ? 'shield-checkmark' : 'flash'}
+                      name="speedometer-outline"
                       size={12}
-                      color={useProxy ? NUVIO_TOKENS.info : NUVIO_TOKENS.success}
+                      color={
+                        qualityPreset === 'eco'
+                          ? NUVIO_TOKENS.warning
+                          : qualityPreset === 'hd'
+                          ? NUVIO_TOKENS.info
+                          : NUVIO_TOKENS.success
+                      }
                     />
                     <Text style={styles.streamModeText}>
-                      {useProxy ? 'Secours' : 'Direct'}
+                      {qualityPreset === 'eco' ? 'Fluide' : qualityPreset === 'hd' ? 'HD 720p' : 'Auto'}
                     </Text>
                   </PlayerButton>
                 )}
@@ -954,16 +1058,46 @@ export function NativePlayer({
             </View>
           </LinearGradient>
 
-          {/* ── 2. DOCK INFÉRIEUR ÉPURÉ (1 LIGNE DE CONTRÔLES ORDONNÉS) ── */}
+          {/* ── 2. DOCK INFÉRIEUR ÉPURÉ (VOD avec barre temps / Live Direct sans barre inutile) ── */}
           <LinearGradient
             colors={['transparent', NUVIO_TOKENS.playerControlsBackground, 'rgba(0,0,0,0.92)']}
             style={styles.bottomDock}
             pointerEvents="box-none"
           >
+            {isVodItem && vodDurationSec > 0 && (
+              <View style={styles.vodTimelineRow}>
+                <Text style={styles.vodTimeText}>{formatPlaybackClock(vodPositionSec)}</Text>
+                <View style={styles.vodTrackBg}>
+                  <View
+                    style={[
+                      styles.vodTrackFill,
+                      {
+                        backgroundColor: theme.accent,
+                        width: `${Math.min(100, Math.max(0, (vodPositionSec / vodDurationSec) * 100))}%`,
+                      },
+                    ]}
+                  />
+                </View>
+                <Text style={styles.vodTimeText}>{formatPlaybackClock(vodDurationSec)}</Text>
+              </View>
+            )}
+
             <View style={styles.dockControlsRow}>
-              {/* Groupe Gauche : Précédent, Play/Pause, Suivant, Son */}
+              {/* Groupe Gauche : Précédent/Reculer, Play/Pause, Suivant/Avancer, Son */}
               <View style={styles.dockControlsLeft}>
-                {onPrevChannel && (
+                {isVodItem ? (
+                  <PlayerButton
+                    style={styles.circleCtrlBtn}
+                    onPress={() => {
+                      resetControlsTimeout();
+                      try { player.seekBy(-10); } catch {}
+                    }}
+                    hitSlop={8}
+                    accessibilityLabel="Reculer de 10 secondes"
+                  >
+                    <Ionicons name="play-back" size={16} color={NUVIO_TOKENS.textPrimary} />
+                  </PlayerButton>
+                ) : onPrevChannel ? (
                   <PlayerButton
                     style={styles.circleCtrlBtn}
                     onPress={() => {
@@ -975,7 +1109,7 @@ export function NativePlayer({
                   >
                     <Ionicons name="play-skip-back" size={17} color={NUVIO_TOKENS.textPrimary} />
                   </PlayerButton>
-                )}
+                ) : null}
 
                 <PlayerButton
                   style={[styles.mainPlayPauseBtn, { backgroundColor: theme.accent }]}
@@ -990,7 +1124,19 @@ export function NativePlayer({
                   />
                 </PlayerButton>
 
-                {onNextChannel && (
+                {isVodItem ? (
+                  <PlayerButton
+                    style={styles.circleCtrlBtn}
+                    onPress={() => {
+                      resetControlsTimeout();
+                      try { player.seekBy(10); } catch {}
+                    }}
+                    hitSlop={8}
+                    accessibilityLabel="Avancer de 10 secondes"
+                  >
+                    <Ionicons name="play-forward" size={16} color={NUVIO_TOKENS.textPrimary} />
+                  </PlayerButton>
+                ) : onNextChannel ? (
                   <PlayerButton
                     style={styles.circleCtrlBtn}
                     onPress={() => {
@@ -1002,7 +1148,7 @@ export function NativePlayer({
                   >
                     <Ionicons name="play-skip-forward" size={17} color={NUVIO_TOKENS.textPrimary} />
                   </PlayerButton>
-                )}
+                ) : null}
 
                 <PlayerButton
                   style={styles.circleCtrlBtn}
@@ -1018,19 +1164,19 @@ export function NativePlayer({
                 </PlayerButton>
               </View>
 
-              {/* Groupe Droite : Flux Secours (si dispo), Favori, PiP, Plein Écran */}
+              {/* Groupe Droite : Source 2 (si dispo), Favori, PiP, Plein Écran */}
               <View style={styles.dockControlsRight}>
                 {candidateChannels.length > 1 && (
                   <PlayerButton
                     style={styles.backupStreamBtn}
                     onPress={handleSwitchBackupStream}
                     hitSlop={8}
-                    accessibilityLabel="Tester le flux de secours"
+                    accessibilityLabel="Changer de source vidéo"
                   >
                     <Ionicons name="swap-horizontal" size={13} color={NUVIO_TOKENS.info} />
                     {isWideControls && (
                       <Text style={styles.backupStreamBtnText}>
-                        Flux {candidateIndex + 1}/{candidateChannels.length}
+                        Source {candidateIndex + 1}/{candidateChannels.length}
                       </Text>
                     )}
                   </PlayerButton>
@@ -1094,6 +1240,193 @@ export function NativePlayer({
         </View>
       )}
 
+      {/* ── PANNEAU PARAMÈTRES DU LECTEUR (Audio, Sous-titres, Qualité, Connexion) ── */}
+      {showSettingsPanel && !hasError && !concurrencyError && (
+        <View style={styles.netflixModalOverlay}>
+          <View
+            style={[
+              styles.settingsCard,
+              { backgroundColor: theme.surface, borderColor: NUVIO_TOKENS.borderDefault },
+            ]}
+          >
+            <NuvioCardDepth radius={NUVIO_TOKENS.radius.dialog} />
+            <View style={styles.settingsHeader}>
+              <Text style={styles.settingsTitle}>Réglages de lecture</Text>
+              <ModalActionBtn
+                hasTVPreferredFocus={true}
+                style={[styles.secondaryModalBtn, { backgroundColor: theme.surfaceCard }]}
+                onPress={() => {
+                  setShowSettingsPanel(false);
+                  resetControlsTimeout();
+                }}
+              >
+                <Ionicons name="close" size={16} color={NUVIO_TOKENS.textPrimary} />
+                <Text style={styles.secondaryModalBtnText}>Fermer</Text>
+              </ModalActionBtn>
+            </View>
+
+            <ScrollView style={styles.settingsScroll} showsVerticalScrollIndicator={false}>
+              {/* 1. Qualité Vidéo */}
+              <Text style={styles.settingsSectionLabel}>QUALITÉ VIDÉO</Text>
+              <View style={styles.settingsChipRow}>
+                {(
+                  [
+                    { key: 'max', label: 'Automatique' },
+                    { key: 'hd', label: 'HD 720p' },
+                    { key: 'eco', label: 'Fluide (Connexion faible)' },
+                  ] as const
+                ).map((q) => {
+                  const active = qualityPreset === q.key;
+                  return (
+                    <ModalActionBtn
+                      key={q.key}
+                      style={[
+                        styles.settingsOptionChip,
+                        { backgroundColor: theme.surfaceCard, borderColor: active ? theme.accent : NUVIO_TOKENS.borderDefault },
+                        active && { backgroundColor: theme.accentSoft },
+                      ]}
+                      onPress={() => {
+                        setQualityPreset(q.key);
+                        try { player.maxResolution = getResolutionCap(q.key); } catch {}
+                      }}
+                    >
+                      <Text style={[styles.settingsOptionText, active && { color: theme.accent, fontWeight: '700' }]}>
+                        {q.label}
+                      </Text>
+                    </ModalActionBtn>
+                  );
+                })}
+              </View>
+
+              {/* 2. Pistes Audio (si la source propose plusieurs langues) */}
+              {audioTracks.length > 0 && (
+                <>
+                  <Text style={styles.settingsSectionLabel}>LANGUE AUDIO</Text>
+                  <View style={styles.settingsChipRow}>
+                    {audioTracks.map((tr, i) => {
+                      const active = activeAudioTrack?.id
+                        ? activeAudioTrack.id === tr.id
+                        : i === 0;
+                      const label = tr.label || tr.name || tr.language || `Audio ${i + 1}`;
+                      return (
+                        <ModalActionBtn
+                          key={tr.id || `${tr.language}_${i}`}
+                          style={[
+                            styles.settingsOptionChip,
+                            { backgroundColor: theme.surfaceCard, borderColor: active ? theme.accent : NUVIO_TOKENS.borderDefault },
+                            active && { backgroundColor: theme.accentSoft },
+                          ]}
+                          onPress={() => {
+                            userPickedAudioRef.current = true;
+                            try {
+                              player.audioTrack = tr;
+                              setActiveAudioTrack(tr);
+                            } catch {}
+                          }}
+                        >
+                          <Text style={[styles.settingsOptionText, active && { color: theme.accent, fontWeight: '700' }]}>
+                            {label}
+                          </Text>
+                        </ModalActionBtn>
+                      );
+                    })}
+                  </View>
+                </>
+              )}
+
+              {/* 3. Sous-titres (si disponibles) */}
+              {subtitleTracks.length > 0 && (
+                <>
+                  <Text style={styles.settingsSectionLabel}>SOUS-TITRES</Text>
+                  <View style={styles.settingsChipRow}>
+                    <ModalActionBtn
+                      style={[
+                        styles.settingsOptionChip,
+                        { backgroundColor: theme.surfaceCard, borderColor: !activeSubtitleTrack ? theme.accent : NUVIO_TOKENS.borderDefault },
+                        !activeSubtitleTrack && { backgroundColor: theme.accentSoft },
+                      ]}
+                      onPress={() => {
+                        try {
+                          player.subtitleTrack = null;
+                          setActiveSubtitleTrack(null);
+                        } catch {}
+                      }}
+                    >
+                      <Text style={[styles.settingsOptionText, !activeSubtitleTrack && { color: theme.accent, fontWeight: '700' }]}>
+                        Désactivé
+                      </Text>
+                    </ModalActionBtn>
+                    {subtitleTracks.map((st, i) => {
+                      const active = activeSubtitleTrack?.id === st.id;
+                      const label = st.label || st.name || st.language || `Sous-titre ${i + 1}`;
+                      return (
+                        <ModalActionBtn
+                          key={st.id || `${st.language}_${i}`}
+                          style={[
+                            styles.settingsOptionChip,
+                            { backgroundColor: theme.surfaceCard, borderColor: active ? theme.accent : NUVIO_TOKENS.borderDefault },
+                            active && { backgroundColor: theme.accentSoft },
+                          ]}
+                          onPress={() => {
+                            try {
+                              player.subtitleTrack = st;
+                              setActiveSubtitleTrack(st);
+                            } catch {}
+                          }}
+                        >
+                          <Text style={[styles.settingsOptionText, active && { color: theme.accent, fontWeight: '700' }]}>
+                            {label}
+                          </Text>
+                        </ModalActionBtn>
+                      );
+                    })}
+                  </View>
+                </>
+              )}
+
+              {/* 4. Source de diffusion */}
+              <Text style={styles.settingsSectionLabel}>CONNEXION AU SERVEUR</Text>
+              <View style={styles.settingsChipRow}>
+                <ModalActionBtn
+                  style={[
+                    styles.settingsOptionChip,
+                    { backgroundColor: theme.surfaceCard, borderColor: !useProxy ? theme.accent : NUVIO_TOKENS.borderDefault },
+                    !useProxy && { backgroundColor: theme.accentSoft },
+                  ]}
+                  onPress={() => {
+                    setShowSettingsPanel(false);
+                    handleRetryDirect();
+                  }}
+                >
+                  <Text style={styles.settingsOptionText}>Source Directe</Text>
+                </ModalActionBtn>
+                <ModalActionBtn
+                  style={[
+                    styles.settingsOptionChip,
+                    { backgroundColor: theme.surfaceCard, borderColor: useProxy ? theme.accent : NUVIO_TOKENS.borderDefault },
+                    useProxy && { backgroundColor: theme.accentSoft },
+                  ]}
+                  onPress={() => {
+                    setShowSettingsPanel(false);
+                    handleRetryWithProxy();
+                  }}
+                >
+                  <Text style={styles.settingsOptionText}>Mode Relais</Text>
+                </ModalActionBtn>
+                <ModalActionBtn
+                  style={[styles.settingsOptionChip, { backgroundColor: theme.surfaceCard, borderColor: NUVIO_TOKENS.borderDefault }]}
+                  onPress={() => handleReport('Signalement depuis réglages lecteur')}
+                >
+                  <Text style={styles.settingsOptionText}>
+                    {isReported ? 'Signalé ✓' : 'Signaler un problème'}
+                  </Text>
+                </ModalActionBtn>
+              </View>
+            </ScrollView>
+          </View>
+        </View>
+      )}
+
       {/* ── OVERLAY ERREUR SIGNAL ── */}
       {hasError && !concurrencyError && (
         <View style={styles.netflixModalOverlay}>
@@ -1131,7 +1464,7 @@ export function NativePlayer({
                 onPress={handleRetryDirect}
               >
                 <Ionicons name="refresh" size={15} color={NUVIO_TOKENS.textSecondary} />
-                <Text style={styles.secondaryModalBtnText}>Réessayer Direct</Text>
+                <Text style={styles.secondaryModalBtnText}>Réessayer</Text>
               </ModalActionBtn>
 
               <ModalActionBtn
@@ -1668,5 +2001,76 @@ const styles = StyleSheet.create({
   modalBtnFocused: {
     borderWidth: 2,
     transform: [{ scale: 1.04 }],
+  },
+  vodTimelineRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    marginBottom: 4,
+  },
+  vodTimeText: {
+    color: NUVIO_TOKENS.textSecondary,
+    fontSize: 11,
+    fontWeight: '600',
+    minWidth: 44,
+    textAlign: 'center',
+  },
+  vodTrackBg: {
+    flex: 1,
+    height: 4,
+    borderRadius: 2,
+    backgroundColor: NUVIO_TOKENS.playerTimelineTrack,
+    overflow: 'hidden',
+  },
+  vodTrackFill: {
+    height: '100%',
+    borderRadius: 2,
+  },
+  settingsCard: {
+    width: '100%',
+    maxWidth: 480,
+    maxHeight: '86%',
+    borderRadius: NUVIO_TOKENS.radius.dialog,
+    borderWidth: 1,
+    padding: 20,
+    overflow: 'hidden',
+  },
+  settingsHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginBottom: 14,
+  },
+  settingsTitle: {
+    color: NUVIO_TOKENS.textPrimary,
+    fontSize: 18,
+    fontWeight: '700',
+  },
+  settingsScroll: {
+    maxHeight: 380,
+  },
+  settingsSectionLabel: {
+    color: NUVIO_TOKENS.textMuted,
+    fontSize: 11,
+    fontWeight: '600',
+    letterSpacing: 0.9,
+    marginTop: 12,
+    marginBottom: 8,
+  },
+  settingsChipRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 8,
+  },
+  settingsOptionChip: {
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+    borderRadius: NUVIO_TOKENS.radius.button,
+    borderWidth: 1,
+  },
+  settingsOptionText: {
+    color: NUVIO_TOKENS.textPrimary,
+    fontSize: 13,
+    fontWeight: '600',
   },
 });

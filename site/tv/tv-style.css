@@ -5,18 +5,21 @@
    ═══════════════════════════════════════════════════════════════ */
 
 :root {
-    --bg-tv: #07090e;
-    --bg-card: #111726;
-    --bg-card-focused: #1b243b;
-    --brand: #0070f3;
-    --brand-glow: rgba(0, 112, 243, 0.65);
-    --gold: #f59e0b;
-    --emerald: #10b981;
-    --live-red: #ef4444;
-    --cyan: #06b6d4;
-    --text-primary: #ffffff;
-    --text-muted: #94a3b8;
-    --border: rgba(255, 255, 255, 0.08);
+    --bg-tv: #0D0D0D;
+    --bg-surface: #1A1A1A;
+    --bg-card: #222222;
+    --bg-card-focused: #303030;
+    --brand: #F5F5F5;
+    --brand-text: #111111;
+    --brand-glow: rgba(255, 255, 255, 0.18);
+    --gold: #FFC857;
+    --emerald: #66BB6A;
+    --live-red: #E36A8A;
+    --cyan: #42A5F5;
+    --text-primary: #F5F7F8;
+    --text-muted: #969CA3;
+    --border: #252A2A;
+    --border-strong: #3A4040;
 }
 
 * {
@@ -222,11 +225,11 @@ body.tv-body {
     line-height: 1.5;
 }
 
-/* ═══════════════ OVERLAY GUIDE TV ═══════════════ */
+/* ═══════════════ OVERLAY GUIDE TV (NUVIO DARK CINEMA) ═══════════════ */
 .tv-overlay {
     position: absolute;
     inset: 0;
-    background: linear-gradient(180deg, rgba(5, 8, 14, 0.97) 0%, rgba(5, 8, 14, 0.92) 65%, rgba(5, 8, 14, 0.98) 100%);
+    background: linear-gradient(180deg, rgba(13, 13, 13, 0.96) 0%, rgba(13, 13, 13, 0.92) 65%, rgba(13, 13, 13, 0.98) 100%);
     backdrop-filter: blur(20px);
     z-index: 30;
     display: flex;
@@ -235,7 +238,7 @@ body.tv-body {
     opacity: 0;
     pointer-events: none;
     transform: translateY(15px);
-    transition: opacity 0.3s ease, transform 0.3s ease;
+    transition: opacity 0.24s cubic-bezier(0.2, 0.0, 0.0, 1.0), transform 0.24s cubic-bezier(0.2, 0.0, 0.0, 1.0);
 }
 
 .tv-overlay.visible {
@@ -299,9 +302,9 @@ body.tv-body {
 
 .tv-search-wrap:focus-within,
 .tv-search-wrap.focused {
-    background: rgba(0, 112, 243, 0.14);
+    background: var(--bg-card-focused);
     border-color: var(--brand);
-    box-shadow: 0 0 24px var(--brand-glow);
+    transform: scale(1.02);
 }
 
 .tv-search-icon {
@@ -372,21 +375,20 @@ body.tv-body {
 }
 
 .tv-cat-btn.active {
-    background: rgba(99, 102, 241, 0.2);
-    border-color: rgba(99, 102, 241, 0.5);
-    color: #ffffff;
+    background: rgba(255, 255, 255, 0.15);
+    border-color: var(--border-strong);
+    color: var(--text-primary);
 }
 
-/* FOCUS TÉLÉCOMMANDE (INDISPENSABLE TV) */
+/* FOCUS TÉLÉCOMMANDE NUVIO (CONTRASTE LUMINANCE + BORDURE NETTE) */
 .tv-cat-btn:focus,
 .tv-cat-btn.focused,
 .tv-bouquet-btn:focus,
 .tv-bouquet-btn.focused {
-    transform: scale(1.08);
+    transform: scale(1.05);
     background: var(--brand);
-    color: #ffffff;
+    color: var(--brand-text);
     border-color: #ffffff;
-    box-shadow: 0 0 20px var(--brand-glow);
     z-index: 5;
 }
 
@@ -429,9 +431,9 @@ body.tv-body {
 /* Carte de Chaîne TV */
 .tv-card {
     background: var(--bg-card);
-    border: 2px solid rgba(255, 255, 255, 0.08);
-    border-radius: 16px;
-    padding: 12px 10px;
+    border: 1px solid var(--border);
+    border-radius: 14px;
+    padding: 14px 12px;
     display: flex;
     flex-direction: column;
     align-items: center;
@@ -439,21 +441,20 @@ body.tv-body {
     text-align: center;
     position: relative;
     cursor: pointer;
-    transition: transform 0.18s cubic-bezier(0.34, 1.56, 0.64, 1), background 0.15s ease, border-color 0.15s ease, box-shadow 0.18s ease;
+    transition: transform 0.2s cubic-bezier(0.2, 0.0, 0.0, 1.0), background 0.16s ease, border-color 0.16s ease;
 }
 
 .tv-card.active {
     border-color: var(--emerald);
-    background: rgba(16, 185, 129, 0.12);
+    background: rgba(102, 187, 106, 0.12);
 }
 
-/* FOCUS STATE TV CARDS */
+/* FOCUS STATE TV CARDS (NUVIO SANS EFFET NÉON) */
 .tv-card:focus,
 .tv-card.focused {
-    transform: scale(1.12);
+    transform: scale(1.05);
     background: var(--bg-card-focused);
-    border-color: #ffffff;
-    box-shadow: 0 10px 30px var(--brand-glow), inset 0 0 15px rgba(99, 102, 241, 0.3);
+    border: 2px solid #ffffff;
     z-index: 10;
 }
 
