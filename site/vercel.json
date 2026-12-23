@@ -10,10 +10,15 @@
     "api/auth.js": {
       "maxDuration": 15,
       "memory": 256
+    },
+    "api/matches.js": {
+      "maxDuration": 30,
+      "memory": 512
     }
   },
   "rewrites": [
     { "source": "/proxy", "destination": "/api/proxy" },
+    { "source": "/api/matches/(.*)", "destination": "/api/matches?route=$1" },
     { "source": "/api/auth/(.*)", "destination": "/api/auth?route=$1" },
     { "source": "/activate", "destination": "/activate/index.html" },
     { "source": "/activate/", "destination": "/activate/index.html" },

@@ -1,7 +1,7 @@
 # 📺 BOKK TV — JOURNAL DE BORD & ÉTAT D'AVANCEMENT DU PROJET
 
 > **Document de référence pour le développement et la reprise de session.**  
-> *Dernière mise à jour : 23 Décembre 2026 — Refonte Visuelle & Ergonomique Style YouTube TV (Mobile, Android TV, Web PWA, Web `/tv/`, Windows Desktop)*
+> *Dernière mise à jour : 23 Décembre 2026 — Système Intelligent de Détection des Matchs & Association Diffuseurs Multi-Sources (Backend + App + Web + Admin)*
 
 ---
 
@@ -39,6 +39,23 @@
 ---
 
 ## ✅ 3. Ce qui a été Réalisé (Historique des Commits)
+
+### 00. Système Intelligent de Détection des Matchs & Association aux Chaînes (23 Déc 2026) ✅
+
+- **Suppression des associations aléatoires et statiques** :
+  - Remplacement de `COMPETITION_CHANNELS` (`app/src/services/matches.ts`), du fallback `Sport` aléatoire dans `index.tsx` (`handleSelectMatch`) et de `getDynamicMatchChannels` (`site/app.js`) qui associaient les matchs par compétition/index sans vérifier le programme réel ni la playlist.
+- **Moteur Multi-Sources & Correspondance Playlist Réelle (`site/lib/match-engine.js`, `site/api/matches.js`)** :
+  - Collecte croisée sur **4 sources indépendantes sans clé payante** : **ESPN Scoreboard API** (12 ligues dont Champions League, Europa League, Conference League, Ligue 1, Premier League, LaLiga, Serie A, Bundesliga, CAN/CAF), **Footao.tv** (programmes TV France), **FootMercato Programme TV** (diffuseurs détaillés FR/Europe) et **LiveOnSat** (international & Afrique). **TheSportsDB (`eventstv.php`)** est prêt en option si `THESPORTSDB_API_KEY` est ajoutée (statut transparent `skipped_requires_api_key`).
+  - Normalisation canonique des diffuseurs (famille, numéro exact, région FR/PL/CZ/AR/ES, séparation stricte entre *SuperSport 1* vs *SuperSport 2* ou *beIN 1* vs *beIN 2*, regroupement des flux alternatifs HD/FHD d'une même chaîne).
+  - Comparaison dynamique avec les chaînes réellement actives (catalogue de base + M3U Cloud Firestore − `disabled_channels` − `deleted_channels`) et calcul de confiance (`Confirmé`, `Probable`, `Non vérifié`).
+  - Cache intelligent à deux niveaux (mémoire + Firestore `match_cache/latest`, TTL 3 min si match live/imminent ou 15 min sinon).
+- **Sélecteur In-App & Web (`app/src/components/MatchChannelsModal.tsx`, `app/src/utils/matchChannelMatcher.ts`, `site/app.js`)** :
+  - Clic sur une carte match → fenêtre dédiée affichant les diffuseurs annoncés, le niveau de confiance, le nombre de flux disponibles et **uniquement les chaînes réellement actives** dans la playlist (aucune chaîne inventée ou masquée).
+- **Contrôle Administrateur (`/adminee` + `firestore.rules`)** :
+  - Nouvel onglet **⚽ Matchs & Chaînes** permettant d'inspecter les sources actives, filtrer les matchs incertains/sans chaîne, actualiser la recherche et figer manuellement l'association de chaînes (`match_overrides` conservé en priorité).
+- **Tests réels vérifiés** :
+  - Matchs réels testés contre les 1 652 groupes de chaînes actifs : *Everton vs Sunderland* (`CANAL+ LIVE 8`, `CANAL+ 360` Confirmé), *Tottenham vs Bournemouth* (`CANAL+ LIVE 11`, `CANAL+ FOOT` Confirmé), *Brest vs Marseille* (`Non vérifié`, 0 chaîne aléatoire).
+  - Tests synthétiques validés : ajout M3U (`SuperSport 2 HD`, `New World Sport 1`), masquage/suppression (`Canal+ Foot`, `Canal+ 360`), override admin, endpoint `/api/matches?format=full` (`200 OK`), `npx tsc --noEmit` (0 erreur) et `node --check` sur tous les scripts modifiés.
 
 ### 0. Refonte Complète Direction Artistique « Style YouTube TV » & Ergonomie Multi-Écrans (23 Déc 2026) ✅
 

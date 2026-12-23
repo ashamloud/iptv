@@ -458,6 +458,10 @@
             <span>🔗 Playlists M3U</span>
             <span class="tab-badge" id="badge-m3u-count" style="background:#0070f3;">0</span>
         </button>
+        <button class="admin-tab-btn" data-tab="matches" style="border-left: 2px solid #3ea6ff;">
+            <span>⚽ Matchs & Chaînes</span>
+            <span class="tab-badge" id="badge-matches-count" style="background:#3ea6ff; color:#0f0f0f;">0</span>
+        </button>
         <button class="admin-tab-btn" data-tab="messages">
             <span>📩 Messages</span>
             <span class="tab-badge" id="badge-msg-count" style="background:#a855f7;">0</span>
@@ -867,6 +871,31 @@
             </div>
         </section>
 
+        <!-- ONGLET MATCHS & DIFFUSEURS -->
+        <section class="admin-card tab-content" id="tab-matches" style="display:none;">
+            <div class="admin-card-header" style="flex-wrap:wrap; gap:12px;">
+                <div>
+                    <h3 class="admin-card-title">⚽ Contrôle des Matchs & Associations Chaînes</h3>
+                    <p style="font-size:0.78rem; color:var(--text-muted); margin-top:2px;">Vérification multi-sources (ESPN, Footao, FootMercato, LiveOnSat) comparée à votre playlist active. Les corrections manuelles sont conservées.</p>
+                </div>
+                <div style="display:flex; gap:8px; flex-wrap:wrap;">
+                    <select id="matches-admin-filter" style="background:rgba(255,255,255,0.06); color:#fff; border:1px solid var(--border); border-radius:8px; padding:7px 12px; font-size:0.8rem;">
+                        <option value="all">Tous les matchs</option>
+                        <option value="uncertain">Incertains / Sans chaîne</option>
+                        <option value="confirmed">Confirmés</option>
+                        <option value="override">Corrigés manuellement</option>
+                    </select>
+                    <button class="btn-action btn-action-secondary" id="btn-refresh-matches-admin">🔄 Actualiser la recherche</button>
+                </div>
+            </div>
+            <div id="matches-providers-status" style="margin-bottom:14px; font-size:0.78rem; color:var(--text-muted); background:rgba(255,255,255,0.03); border:1px solid var(--border); border-radius:10px; padding:10px 14px;">
+                Chargement de l'état des sources...
+            </div>
+            <div id="matches-admin-list" style="display:flex; flex-direction:column; gap:10px; max-height:720px; overflow-y:auto;">
+                <p style="text-align:center; color:var(--text-muted); padding:30px;">Cliquez sur Actualiser ou ouvrez cet onglet pour analyser les matchs.</p>
+            </div>
+        </section>
+
         <!-- ONGLET 7 : LOGS D'ACTIVITÉ -->
         <section class="admin-card tab-content" id="tab-logs" style="display:none;">
             <div class="admin-card-header" style="flex-wrap:wrap; gap:12px;">
@@ -993,6 +1022,7 @@
                 if (target) target.style.display = 'block';
                 if (btn.dataset.tab === 'logs') renderAdminLogs();
                 if (btn.dataset.tab === 'messages') renderAdminMessages();
+                if (btn.dataset.tab === 'matches') loadMatchesAdmin(false);
             };
         });
 
@@ -3151,6 +3181,149 @@
             testVideo.load();
             playerModal.style.display = 'none';
         };
+
+        // ── CONTRÔLE ADMIN : MATCHS & ASSOCIATIONS MULTI-SOURCES ─────────
+        let adminMatchesData = [];
+        let adminMatchesActiveChannels = [];
+
+        async function loadMatchesAdmin(forceRefresh = false) {
+            const listEl = document.getElementById('matches-admin-list');
+            const provEl = document.getElementById('matches-providers-status');
+            if (listEl) listEl.innerHTML = '<p style="text-align:center; color:var(--text-muted); padding:26px;">Analyse multi-sources en cours...</p>';
+            try {
+                const secret = getAdminSecret();
+                const res = await fetch(`/api/matches?admin=1${forceRefresh ? '&refresh=1' : ''}`, {
+                    headers: { 'x-admin-secret': secret }
+                });
+                const data = await res.json();
+                if (!res.ok) throw new Error(data.message || 'Erreur API matchs');
+                adminMatchesData = Array.isArray(data.matches) ? data.matches : [];
+                adminMatchesActiveChannels = Array.isArray(data.activeChannelsSummary) ? data.activeChannelsSummary : [];
+                const badge = document.getElementById('badge-matches-count');
+                if (badge) badge.textContent = String(adminMatchesData.length);
+
+                if (provEl && data.meta) {
+                    const logsHtml = (data.meta.providerLogs || []).map(l => {
+                        const ok = l.status === 'ok';
+                        const col = ok ? '#34A853' : (l.status === 'skipped_requires_api_key' ? '#AAAAAA' : '#FABB05');
+                        return `<span style="display:inline-flex; align-items:center; gap:5px; margin-right:12px;"><strong style="color:${col};">●</strong> ${escHtml(l.source)}: ${escHtml(l.status)}${typeof l.count === 'number' ? ` (${l.count})` : ''}</span>`;
+                    }).join('');
+                    provEl.innerHTML = `<div><strong>Sources actives (${escHtml(data.cacheState || '')})</strong> • ${adminMatchesActiveChannels.length} chaînes actives analysées • Vérifié : ${formatAdminDate(data.meta.checkedAt)}</div><div style="margin-top:6px;">${logsHtml}</div>`;
+                }
+                renderMatchesAdminList();
+            } catch (err) {
+                if (listEl) listEl.innerHTML = `<p style="color:#EA4335; padding:16px;">Erreur : ${escHtml(err.message)}</p>`;
+            }
+        }
+
+        function renderMatchesAdminList() {
+            const listEl = document.getElementById('matches-admin-list');
+            const filterSel = document.getElementById('matches-admin-filter');
+            if (!listEl) return;
+            const fVal = filterSel ? filterSel.value : 'all';
+            const filtered = adminMatchesData.filter(m => {
+                if (fVal === 'uncertain') return m.confidence === 'unverified' || !m.hasPlaylistMatch;
+                if (fVal === 'confirmed') return m.confidence === 'confirmed';
+                if (fVal === 'override') return Boolean(m.isManualOverride);
+                return true;
+            });
+
+            if (!filtered.length) {
+                listEl.innerHTML = '<p style="text-align:center; color:var(--text-muted); padding:26px;">Aucun match dans ce filtre.</p>';
+                return;
+            }
+
+            listEl.innerHTML = filtered.map(m => {
+                const confBadge = m.isManualOverride
+                    ? '<span style="background:#1c3522;color:#34A853;padding:3px 8px;border-radius:6px;font-size:0.72rem;font-weight:700;">✓ Validé Admin</span>'
+                    : m.confidence === 'confirmed'
+                    ? '<span style="background:#1c3522;color:#34A853;padding:3px 8px;border-radius:6px;font-size:0.72rem;font-weight:700;">Confirmé</span>'
+                    : m.confidence === 'probable'
+                    ? '<span style="background:#332a14;color:#FABB05;padding:3px 8px;border-radius:6px;font-size:0.72rem;font-weight:700;">Probable</span>'
+                    : '<span style="background:#2d1a1a;color:#EA4335;padding:3px 8px;border-radius:6px;font-size:0.72rem;font-weight:700;">Incertain / Non vérifié</span>';
+
+                const bHtml = (m.broadcasters || []).slice(0, 6).map(b =>
+                    `<span style="background:rgba(255,255,255,0.06);padding:2px 7px;border-radius:6px;font-size:0.72rem;">${escHtml(b.channelName)} (${escHtml((b.sources || []).join('+'))})</span>`
+                ).join(' ') || '<span style="color:var(--text-muted);font-size:0.75rem;">Aucun diffuseur publié</span>';
+
+                const chHtml = (m.matchedChannels || []).map(c =>
+                    `<span style="display:inline-flex;align-items:center;gap:5px;background:#1e293b;padding:3px 9px;border-radius:6px;font-size:0.74rem;"><strong>${escHtml(c.name)}</strong> <span style="opacity:0.75;">(${c.streamCount || 1} flux • ${escHtml(c.confidenceLabel || '')})</span></span>`
+                ).join(' ') || '<span style="color:#EA4335;font-size:0.76rem;">Aucune chaîne disponible dans la playlist</span>';
+
+                return `
+                    <div style="background:rgba(255,255,255,0.03); border:1px solid var(--border); border-radius:12px; padding:14px;">
+                        <div style="display:flex; justify-content:space-between; align-items:center; gap:10px; flex-wrap:wrap; margin-bottom:8px;">
+                            <div>
+                                <strong style="font-size:0.95rem; color:#fff;">${escHtml(m.title)}</strong>
+                                <span style="font-size:0.76rem; color:var(--text-muted); margin-left:8px;">${escHtml(m.competition)} • ${escHtml(m.date)} ${escHtml(m.time)}</span>
+                            </div>
+                            <div style="display:flex; gap:6px; align-items:center;">${confBadge}</div>
+                        </div>
+                        <div style="font-size:0.76rem; color:var(--text-muted); margin-bottom:6px;">Diffuseurs détectés : ${bHtml}</div>
+                        <div style="font-size:0.78rem; margin-bottom:10px;">Chaînes BOKK TV associées : ${chHtml}</div>
+                        <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center;">
+                            <button class="btn-action btn-action-secondary btn-match-edit" data-mid="${escHtml(m.id)}">✏️ Modifier les chaînes</button>
+                            ${m.isManualOverride ? `<button class="btn-action btn-action-danger btn-match-clear" data-mid="${escHtml(m.id)}">↺ Réinitialiser en auto</button>` : ''}
+                        </div>
+                    </div>
+                `;
+            }).join('');
+
+            listEl.querySelectorAll('.btn-match-edit').forEach(btn => {
+                btn.onclick = () => {
+                    const mid = btn.dataset.mid;
+                    const match = adminMatchesData.find(x => x.id === mid);
+                    if (!match) return;
+                    const existingIds = (match.matchedChannels || []).map(c => c.id).join(', ');
+                    const query = prompt(`Rechercher une chaîne ou saisir directement des IDs séparés par virgule pour "${match.title}" (actuels: ${existingIds || 'aucun'}) :`, existingIds);
+                    if (query === null) return;
+                    const trimmed = query.trim();
+                    let ids = [];
+                    if (/^[\d,\s_-]+$/.test(trimmed) && trimmed.length > 0) {
+                        ids = trimmed.split(',').map(s => s.trim()).filter(Boolean);
+                    } else if (trimmed.length > 1) {
+                        const hits = adminMatchesActiveChannels.filter(c => c.name.toLowerCase().includes(trimmed.toLowerCase())).slice(0, 5);
+                        if (!hits.length) return showToast(`Aucune chaîne active trouvée pour "${trimmed}"`);
+                        const picked = prompt(
+                            `Chaînes trouvées :\n${hits.map(h => `${h.id} : ${h.name}`).join('\n')}\n\nEntrez les IDs à associer (séparés par virgule) :`,
+                            hits.slice(0, 2).map(h => h.id).join(', ')
+                        );
+                        if (!picked) return;
+                        ids = picked.split(',').map(s => s.trim()).filter(Boolean);
+                    }
+                    if (!ids.length) return showToast('Aucun ID de chaîne valide.');
+                    const note = prompt('Note / Source justificative (facultatif) :', 'Vérifié manuellement par admin') || '';
+                    fetch('/api/matches', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json', 'x-admin-secret': getAdminSecret() },
+                        body: JSON.stringify({ action: 'set_override', matchId: mid, channelIds: ids, note })
+                    }).then(r => r.json()).then(resp => {
+                        if (!resp.success) throw new Error(resp.error || 'Échec sauvegarde');
+                        showToast('Association sauvegardée et figée.');
+                        loadMatchesAdmin(false);
+                    }).catch(e => showToast('Erreur: ' + e.message));
+                };
+            });
+
+            listEl.querySelectorAll('.btn-match-clear').forEach(btn => {
+                btn.onclick = () => {
+                    const mid = btn.dataset.mid;
+                    fetch('/api/matches', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json', 'x-admin-secret': getAdminSecret() },
+                        body: JSON.stringify({ action: 'clear_override', matchId: mid })
+                    }).then(r => r.json()).then(() => {
+                        showToast('Match remis en détection automatique.');
+                        loadMatchesAdmin(false);
+                    }).catch(e => showToast('Erreur: ' + e.message));
+                };
+            });
+        }
+
+        const btnRefreshMatchesAdmin = document.getElementById('btn-refresh-matches-admin');
+        if (btnRefreshMatchesAdmin) btnRefreshMatchesAdmin.onclick = () => loadMatchesAdmin(true);
+        const matchesAdminFilter = document.getElementById('matches-admin-filter');
+        if (matchesAdminFilter) matchesAdminFilter.onchange = () => renderMatchesAdminList();
 
         if (getAdminSecret()) {
             adminApiGet().then(data => initAdmin(data)).catch(() => forceAdminRelogin(''));

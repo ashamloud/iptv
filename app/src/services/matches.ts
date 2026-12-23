@@ -1,7 +1,36 @@
 // ═══════════════════════════════════════════════════════════════
-// BOKK TV — Service des Matchs & Chocs Sportifs en Direct
-// Données officielles temps réel (ESPN Scoreboard & Vercel API)
+// BOKK TV — Service des Matchs & Diffuseurs Vérifiés Multi-Sources
+// Consomme /api/matches (ESPN + Footao + FootMercato + LiveOnSat + Overrides Admin)
+// avec cache mémoire intelligent pour éviter des requêtes répétitives.
 // ═══════════════════════════════════════════════════════════════
+
+export type MatchConfidence = 'confirmed' | 'probable' | 'unverified';
+
+export interface BroadcasterAnnouncement {
+  channelName: string;
+  territory?: string;
+  sources: string[];
+  isExplicitFeed?: boolean;
+}
+
+export interface ServerMatchedChannel {
+  id: number | string;
+  name: string;
+  logo?: string;
+  badge?: string;
+  group?: string;
+  url?: string;
+  backupUrls?: string[];
+  streamCount?: number;
+  announcedBroadcaster?: string;
+  territory?: string;
+  inPlaylist?: boolean;
+  streamStatus?: string;
+  confidence?: MatchConfidence;
+  confidenceLabel?: string;
+  confidenceReason?: string;
+  sources?: string[];
+}
 
 export interface TeamInfo {
   name: string;
@@ -20,51 +49,72 @@ export interface MatchItem {
   date: string;
   isLive: boolean;
   liveMinute?: string | null;
-  channels?: string;
+  channels?: string | ServerMatchedChannel[];
+  matchedChannels?: ServerMatchedChannel[];
+  broadcasters?: BroadcasterAnnouncement[];
+  confidence?: MatchConfidence;
+  isManualOverride?: boolean;
+  hasPlaylistMatch?: boolean;
+  matchStatusReason?: 'matched' | 'broadcaster_not_in_playlist' | 'no_broadcaster_data';
+  sources?: string[];
+  checkedAt?: string;
   rawDate?: number;
 }
 
 const DEFAULT_TV_LOGO = 'https://cdn-icons-png.flaticon.com/512/53/53283.png';
 
-const COMPETITION_CHANNELS: Record<string, string> = {
-  'Ligue 1': 'Canal+ Sport 360 / beIN Sports 1',
-  'Premier League': 'Canal+ Sport / Canal+ Foot',
-  'LaLiga': 'beIN Sports 1 / beIN Sports 2',
-  'UEFA Champions League': 'Canal+ Foot / beIN Sports 1',
-  'Serie A': 'beIN Sports 2 / beIN Sports 3',
-  'Bundesliga': 'beIN Sports 3',
-  'default': 'Canal+ Sport / beIN Sports 1'
+let clientMatchCache: { items: MatchItem[]; expiresAt: number } = {
+  items: [],
+  expiresAt: 0,
 };
 
 export const MatchesService = {
-  async getLiveAndUpcomingMatches(): Promise<MatchItem[]> {
-    try {
-      // 1. Tenter le proxy local/Vercel
-      try {
-        const localRes = await fetch('https://bokktv.vercel.app/api/matches', {
-          headers: { 'Cache-Control': 'no-cache' }
-        });
-        if (localRes.ok) {
-          const data = await localRes.json();
-          if (Array.isArray(data) && data.length > 0) {
-            return data.slice(0, 15);
-          }
-        }
-      } catch {}
+  async getLiveAndUpcomingMatches(forceRefresh = false): Promise<MatchItem[]> {
+    const nowTs = Date.now();
+    if (!forceRefresh && clientMatchCache.items.length > 0 && nowTs < clientMatchCache.expiresAt) {
+      return clientMatchCache.items;
+    }
 
-      // 2. Fetch direct via API ESPN (temps réel gratuit sans clé)
+    // 1. Source principale : Backend BOKK TV (/api/matches) avec vérification multi-sources + cache Firestore
+    try {
+      const url = `https://bokktv.vercel.app/api/matches${forceRefresh ? '?refresh=1' : ''}`;
+      const localRes = await fetch(url, {
+        headers: { 'Cache-Control': 'no-cache' },
+      });
+      if (localRes.ok) {
+        const data = await localRes.json();
+        const list: MatchItem[] = Array.isArray(data)
+          ? data
+          : Array.isArray(data?.matches)
+          ? data.matches
+          : [];
+        if (list.length > 0) {
+          const hasLive = list.some((m) => m.isLive);
+          clientMatchCache = {
+            items: list.slice(0, 20),
+            expiresAt: nowTs + (hasLive ? 90 * 1000 : 5 * 60 * 1000),
+          };
+          return clientMatchCache.items;
+        }
+      }
+    } catch {}
+
+    // 2. Repli direct ESPN temps réel (uniquement avec diffuseurs réels présents dans geoBroadcasts — JAMAIS de chaînes par défaut aléatoires)
+    try {
       const leagues = [
-        { slug: 'uefa.champions', name: 'Champions League', badge: 'UCL' },
-        { slug: 'fra.1',          name: 'Ligue 1',          badge: 'L1' },
-        { slug: 'eng.1',          name: 'Premier League',   badge: 'PL' },
-        { slug: 'esp.1',          name: 'LaLiga',           badge: 'LALIGA' },
-        { slug: 'ita.1',          name: 'Serie A',          badge: 'SERIE A' },
-        { slug: 'ger.1',          name: 'Bundesliga',       badge: 'BUNDESLIGA' }
+        { slug: 'uefa.champions', name: 'UEFA Champions League', badge: 'UCL' },
+        { slug: 'uefa.europa', name: 'UEFA Europa League', badge: 'EUROPA' },
+        { slug: 'fra.1', name: 'Ligue 1', badge: 'L1' },
+        { slug: 'eng.1', name: 'Premier League', badge: 'PL' },
+        { slug: 'esp.1', name: 'LaLiga', badge: 'LALIGA' },
+        { slug: 'ita.1', name: 'Serie A', badge: 'SERIE A' },
+        { slug: 'ger.1', name: 'Bundesliga', badge: 'BUNDESLIGA' },
+        { slug: 'caf.nations', name: 'CAN / CAF', badge: 'CAN' },
+        { slug: 'caf.champions', name: 'CAF Champions League', badge: 'CAF CL' },
       ];
 
       const matches: MatchItem[] = [];
       const now = new Date();
-      const nowTs = Date.now();
       const tomorrow = new Date(nowTs + 24 * 3600 * 1000);
 
       await Promise.allSettled(
@@ -88,15 +138,20 @@ export const MatchesService = {
               const state = comp.status?.type?.state || 'pre';
               const isLive = state === 'in';
               const isFinished = state === 'post';
+              if (isFinished || (evTs < nowTs - 7200000 && !isLive)) return;
 
-              // Ignorer les matchs terminés depuis plus de 2 heures
-              if (isFinished || (evTs < nowTs - 7200000 && !isLive)) {
-                return;
-              }
-
-              let liveMinute: string | null = null;
-              if (isLive) {
-                liveMinute = comp.status?.type?.detail || 'LIVE';
+              const broadcasters: BroadcasterAnnouncement[] = [];
+              const gbList = [...(comp.geoBroadcasts || []), ...(comp.broadcasts || [])];
+              for (const gb of gbList) {
+                const mediaName = gb?.media?.shortName || (Array.isArray(gb?.names) ? gb.names[0] : gb?.name);
+                if (mediaName) {
+                  broadcasters.push({
+                    channelName: String(mediaName).trim(),
+                    territory: (gb?.region || 'INTL').toUpperCase(),
+                    sources: ['ESPN'],
+                    isExplicitFeed: true,
+                  });
+                }
               }
 
               let scoreText = 'VS';
@@ -116,14 +171,14 @@ export const MatchesService = {
               let dateStr = evDate.toLocaleDateString('fr-FR', {
                 weekday: 'short',
                 day: 'numeric',
-                month: 'short'
+                month: 'short',
               });
               if (isEvToday) dateStr = "Aujourd'hui";
               else if (isEvTomorrow) dateStr = 'Demain';
 
               const timeStr = evDate.toLocaleTimeString('fr-FR', {
                 hour: '2-digit',
-                minute: '2-digit'
+                minute: '2-digit',
               });
 
               matches.push({
@@ -133,36 +188,43 @@ export const MatchesService = {
                 competitionBadge: league.badge,
                 teamA: {
                   name: home.team?.shortDisplayName || home.team?.displayName || 'Dom.',
-                  logo: home.team?.logo || DEFAULT_TV_LOGO
+                  logo: home.team?.logo || DEFAULT_TV_LOGO,
                 },
                 teamB: {
                   name: away.team?.shortDisplayName || away.team?.displayName || 'Ext.',
-                  logo: away.team?.logo || DEFAULT_TV_LOGO
+                  logo: away.team?.logo || DEFAULT_TV_LOGO,
                 },
                 score: scoreText,
                 time: timeStr,
                 date: dateStr,
                 isLive,
-                liveMinute,
-                channels: COMPETITION_CHANNELS[league.name] || COMPETITION_CHANNELS['default'],
-                rawDate: evTs
+                liveMinute: isLive ? comp.status?.type?.detail || 'LIVE' : null,
+                broadcasters,
+                confidence: broadcasters.length > 0 ? 'probable' : 'unverified',
+                sources: ['ESPN'],
+                checkedAt: new Date().toISOString(),
+                matchStatusReason: broadcasters.length > 0 ? 'broadcaster_not_in_playlist' : 'no_broadcaster_data',
+                rawDate: evTs,
               });
             });
           } catch {}
         })
       );
 
-      // Trier : direct en premier, puis par date chronologique
       matches.sort((a, b) => {
         if (a.isLive && !b.isLive) return -1;
         if (!a.isLive && b.isLive) return 1;
         return (a.rawDate || nowTs) - (b.rawDate || nowTs);
       });
 
-      return matches.slice(0, 16);
+      const finalMatches = matches.slice(0, 18);
+      clientMatchCache = {
+        items: finalMatches,
+        expiresAt: nowTs + 2 * 60 * 1000,
+      };
+      return finalMatches;
     } catch {
       return [];
     }
-  }
+  },
 };
-

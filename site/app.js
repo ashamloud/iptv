@@ -2831,11 +2831,20 @@
             heroSub.textContent = `${timeInfo} · HD & 4K`;
         }
 
-        // Indication dynamique des chaînes de diffusion directe
+        // Indication dynamique des chaînes de diffusion vérifiées dans la playlist active
+        const visibleIds = new Map(
+            (typeof channels !== 'undefined' && Array.isArray(channels) ? channels : [])
+                .filter(c => c && !isChannelBlockedByAdmin(c))
+                .map(c => [String(c.id), c])
+        );
+        const heroVerifiedChannels = (match.matchedChannels || match.channels || []).filter(
+            ch => ch && visibleIds.has(String(ch.id))
+        );
+
         if (chipsContainer) {
-            if (match.channels && match.channels.length > 0) {
-                chipsContainer.innerHTML = match.channels.map(ch => `
-                    <button class="hero-ch-chip" data-chid="${ch.id}" data-chname="${ch.name}">
+            if (heroVerifiedChannels.length > 0) {
+                chipsContainer.innerHTML = heroVerifiedChannels.map(ch => `
+                    <button class="hero-ch-chip" data-chid="${ch.id}" data-chname="${ch.name}" title="${ch.confidenceReason || ''}">
                         <span class="hero-ch-badge">${ch.badge || ch.quality || 'HD'}</span>
                         <span>${ch.name}</span>
                     </button>
@@ -2861,13 +2870,17 @@
         // Bouton Regarder en direct
         if (heroBtnWatch) {
             heroBtnWatch.onclick = () => {
-                if (match.channels && match.channels.length > 0) {
-                    const firstCh = match.channels[0];
+                if (heroVerifiedChannels.length > 0) {
+                    const firstCh = heroVerifiedChannels[0];
                     showToast(`Lancement de ${firstCh.name} (${match.title})`);
                     enableAudioOnFirstGesture();
                     revealPlayer();
                     loadChannelByIdOrQuery(firstCh.id, firstCh.name);
                 } else {
+                    const announced = Array.isArray(match.broadcasters) && match.broadcasters.length
+                        ? match.broadcasters.slice(0, 3).map(b => b.channelName).join(', ')
+                        : 'diffuseurs non encore publiés';
+                    showToast(`Aucune chaîne active correspondante (${announced})`);
                     const sec = document.getElementById('section-matchs');
                     if (sec) sec.scrollIntoView({ behavior: 'smooth', block: 'start' });
                 }
@@ -3866,12 +3879,29 @@
             ? `<span class="match-status-live"><span class="live-dot"></span> LIVE ${m.liveMinute || ''}</span>`
             : `<span class="match-status-scheduled">${m.date} • ${m.time}</span>`;
 
-        const channelBtnsHtml = (m.channels || []).slice(0, 3).map(ch =>
-            `<button class="mm-ch-btn" data-chid="${ch.id}" data-chname="${ch.name}">
-                <span class="mm-ch-quality">${ch.badge || 'HD'}</span>
-                ▶ ${ch.name}
-            </button>`
-        ).join('');
+        // Filtrer uniquement les chaînes réellement actives dans la playlist locale (zéro lien fantôme)
+        const visibleMap = new Map(
+            (typeof channels !== 'undefined' && Array.isArray(channels) ? channels : [])
+                .filter(c => c && !isChannelBlockedByAdmin(c))
+                .map(c => [String(c.id), c])
+        );
+        const verifiedChannels = (m.matchedChannels || m.channels || [])
+            .filter(ch => ch && visibleMap.has(String(ch.id)));
+
+        const confTag = m.confidence === 'confirmed'
+            ? `<span style="font-size:0.65rem;color:#34A853;font-weight:700;">● Confirmé</span>`
+            : m.confidence === 'probable'
+            ? `<span style="font-size:0.65rem;color:#FABB05;font-weight:700;">● Probable</span>`
+            : `<span style="font-size:0.65rem;color:#AAAAAA;font-weight:600;">● Non vérifié</span>`;
+
+        const channelBtnsHtml = verifiedChannels.length > 0
+            ? verifiedChannels.slice(0, 3).map(ch =>
+                `<button class="mm-ch-btn" data-chid="${ch.id}" data-chname="${ch.name}" title="${ch.confidenceReason || ''}">
+                    <span class="mm-ch-quality">${ch.badge || 'HD'}</span>
+                    ▶ ${ch.name}
+                </button>`
+              ).join('')
+            : `<span style="font-size:0.75rem;color:#AAAAAA;">Aucune chaîne de la playlist confirmée${Array.isArray(m.broadcasters) && m.broadcasters.length ? ' (' + m.broadcasters.slice(0,2).map(b=>b.channelName).join(', ') + ')' : ''}</span>`;
 
         const logoA = (m.teamA && m.teamA.logo) ? m.teamA.logo : 'favicon.png';
         const nameA = (m.teamA && m.teamA.name) ? m.teamA.name : 'Équipe A';
@@ -3901,7 +3931,10 @@
                 </div>
             </div>
             <div class="match-mini-body">
-                <div class="match-mini-title">${m.title || ''}</div>
+                <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;margin-bottom:4px;">
+                    <div class="match-mini-title" style="margin:0;">${m.title || ''}</div>
+                    ${confTag}
+                </div>
                 <div class="match-mini-channels">${channelBtnsHtml}</div>
             </div>
         `;
@@ -3910,7 +3943,7 @@
         card.querySelectorAll('.mm-ch-btn').forEach(btn => {
             btn.addEventListener('click', (e) => {
                 e.stopPropagation();
-                const chId = parseInt(btn.dataset.chid, 10);
+                const chId = btn.dataset.chid;
                 const chName = btn.dataset.chname;
                 showToast(`▶ ${chName} — ${m.title}`);
                 enableAudioOnFirstGesture();
@@ -3919,14 +3952,19 @@
             });
         });
 
-        // Clic global sur la carte → première chaîne
+        // Clic global sur la carte -> première chaîne vérifiée OU message clair (jamais de chaîne sport aléatoire)
         card.addEventListener('click', () => {
-            if (m.channels && m.channels.length > 0) {
-                const ch = m.channels[0];
+            if (verifiedChannels.length > 0) {
+                const ch = verifiedChannels[0];
                 showToast(`▶ ${ch.name} — ${m.title}`);
                 enableAudioOnFirstGesture();
                 revealPlayer();
                 loadChannelByIdOrQuery(ch.id, ch.name);
+            } else {
+                const announced = Array.isArray(m.broadcasters) && m.broadcasters.length
+                    ? m.broadcasters.slice(0, 3).map(b => b.channelName).join(', ')
+                    : 'non encore publiés';
+                showToast(`Aucune chaîne active correspondante (${announced})`);
             }
         });
 
@@ -4055,209 +4093,54 @@
     // Source : API Officielle ESPN Sports (Mondial, Fiable, Temps Réel)
     // ═══════════════════════════════════════════════════════════════
 
-    // ── Mapping dynamique et intelligent des chaînes BOKK TV ──
-    // Synchronisé avec les IDs réels du catalogue 2 056 chaînes actives
-    function getDynamicMatchChannels(leagueName, matchIndex = 0, teamA = '', teamB = '') {
-        const tUpper = `${teamA} ${teamB}`.toUpperCase();
-
-        if (leagueName === 'UEFA Champions League') {
-            const uclChannels = [
-                // Match 0 (Choc 1 : Arsenal vs Dortmund, etc.)
-                [
-                    { id: 98,  name: 'Canal+ Foot HD',        badge: 'FHD' },
-                    { id: 109, name: 'beIN Sports 1 HD',     badge: 'FHD' },
-                    { id: 89,  name: 'M+ Liga de Campeones', badge: 'HD'  },
-                    { id: 136, name: 'beIN Sports 8K',       badge: '4K'  }
-                ],
-                // Match 1 (Choc 2 : Man City vs Napoli, etc.)
-                [
-                    { id: 97,  name: 'Canal+ 360 HD',        badge: 'FHD' },
-                    { id: 110, name: 'beIN Sports 2 HD',     badge: 'FHD' },
-                    { id: 90,  name: 'M+ Liga Campeones 2',  badge: 'HD'  },
-                    { id: 137, name: 'Canal+ 8K',            badge: '4K'  }
-                ],
-                // Match 2 (Feyenoord vs Porto, etc.)
-                [
-                    { id: 99,  name: 'Canal+ Live 1',        badge: 'HD'  },
-                    { id: 111, name: 'beIN Sports 3 HD',     badge: 'FHD' },
-                    { id: 91,  name: 'M+ Liga Campeones 3',  badge: 'HD'  }
-                ],
-                // Match 3 (RB Leipzig vs Lens, etc.)
-                [
-                    { id: 100, name: 'Canal+ Live 2',        badge: 'HD'  },
-                    { id: 112, name: 'beIN Sports 4 HD',     badge: 'FHD' },
-                    { id: 92,  name: 'M+ Liga Campeones 4',  badge: 'HD'  }
-                ],
-                // Match 4 (Como vs AEK Athens, etc.)
-                [
-                    { id: 101, name: 'Canal+ Live 3',        badge: 'HD'  },
-                    { id: 113, name: 'beIN Sports 5 HD',     badge: 'FHD' },
-                    { id: 93,  name: 'M+ Liga Campeones 5',  badge: 'HD'  }
-                ],
-                // Match 5 (Galatasaray vs Aston Villa, etc.)
-                [
-                    { id: 102, name: 'Canal+ Live 4',        badge: 'HD'  },
-                    { id: 114, name: 'beIN Sports 6 HD',     badge: 'FHD' },
-                    { id: 94,  name: 'M+ Liga Campeones 6',  badge: 'HD'  }
-                ],
-                // Match 6
-                [
-                    { id: 103, name: 'Canal+ Live 5',        badge: 'HD'  },
-                    { id: 115, name: 'beIN Sports 7 HD',     badge: 'FHD' },
-                    { id: 95,  name: 'M+ Liga Campeones 7',  badge: 'HD'  }
-                ],
-                // Match 7
-                [
-                    { id: 104, name: 'Canal+ Live 6',        badge: 'HD'  },
-                    { id: 116, name: 'beIN Sports 8 HD',     badge: 'FHD' },
-                    { id: 96,  name: 'M+ Liga Campeones 8',  badge: 'HD'  }
-                ]
-            ];
-            // Priorité absolue sur Canal+ Foot / Canal+ 360 si club français engagé
-            if (/PSG|PARIS|LENS|BREST|MONACO|LILLE|MARSEILLE|LYON/.test(tUpper)) {
-                return [
-                    { id: 98,  name: 'Canal+ Foot HD',        badge: 'FHD' },
-                    { id: 97,  name: 'Canal+ 360 HD',        badge: 'FHD' },
-                    { id: 109, name: 'beIN Sports 1 HD',     badge: 'FHD' },
-                    { id: 89,  name: 'M+ Liga de Campeones', badge: 'HD'  }
-                ];
+    // Remplace l'ancien mapping aléatoire par l'extraction de diffuseurs réels (sans aucune chaîne par défaut)
+    function extractEspnBroadcasters(comp) {
+        const out = [];
+        const gbList = [...((comp && comp.geoBroadcasts) || []), ...((comp && comp.broadcasts) || [])];
+        for (const gb of gbList) {
+            const mediaName = (gb && gb.media && gb.media.shortName) || (gb && Array.isArray(gb.names) ? gb.names[0] : gb && gb.name);
+            if (mediaName) {
+                out.push({
+                    channelName: String(mediaName).trim(),
+                    territory: ((gb && gb.region) || 'INTL').toUpperCase(),
+                    sources: ['ESPN'],
+                    isExplicitFeed: true,
+                });
             }
-            return uclChannels[matchIndex % uclChannels.length];
         }
-
-        if (leagueName === 'LaLiga') {
-            const laligaChannels = [
-                // Match 0 (Clasico, Real Madrid, Barça, Atletico)
-                [
-                    { id: 1559, name: 'M+ LaLiga 4K',    badge: '4K'  },
-                    { id: 1607, name: 'DAZN LaLiga 4K',  badge: '4K'  },
-                    { id: 109,  name: 'beIN Sports 1 HD', badge: 'FHD' }
-                ],
-                // Match 1
-                [
-                    { id: 1560, name: 'M+ LaLiga HD',    badge: 'FHD' },
-                    { id: 1608, name: 'DAZN LaLiga HD',  badge: 'HD'  },
-                    { id: 110,  name: 'beIN Sports 2 HD', badge: 'FHD' }
-                ],
-                // Match 2
-                [
-                    { id: 1564, name: 'M+ LaLiga 2 4K',  badge: '4K'  },
-                    { id: 1610, name: 'DAZN LaLiga 2 4K', badge: '4K' },
-                    { id: 111,  name: 'beIN Sports 3 HD', badge: 'FHD' }
-                ],
-                // Match 3
-                [
-                    { id: 1566, name: 'M+ LaLiga 3 4K',  badge: '4K'  },
-                    { id: 1612, name: 'DAZN 1 4K',       badge: '4K'  }
-                ]
-            ];
-            return laligaChannels[matchIndex % laligaChannels.length];
-        }
-
-        if (leagueName === 'Premier League') {
-            const plChannels = [
-                [
-                    { id: 97,  name: 'Canal+ 360 HD',      badge: 'FHD' },
-                    { id: 109, name: 'beIN Sports 1 HD',   badge: 'FHD' },
-                    { id: 120, name: 'Sky Sport Football', badge: 'FHD' }
-                ],
-                [
-                    { id: 98,  name: 'Canal+ Foot HD',      badge: 'FHD' },
-                    { id: 110, name: 'beIN Sports 2 HD',   badge: 'FHD' },
-                    { id: 119, name: 'Sky Sport Uno',      badge: 'FHD' }
-                ],
-                [
-                    { id: 99,  name: 'Canal+ Live 1',      badge: 'HD'  },
-                    { id: 111, name: 'beIN Sports 3 HD',   badge: 'FHD' }
-                ]
-            ];
-            return plChannels[matchIndex % plChannels.length];
-        }
-
-        if (leagueName === 'Serie A') {
-            const saChannels = [
-                [
-                    { id: 119, name: 'Sky Sport Uno',      badge: 'FHD' },
-                    { id: 110, name: 'beIN Sports 2 HD',   badge: 'FHD' },
-                    { id: 97,  name: 'Canal+ 360 HD',      badge: 'FHD' }
-                ],
-                [
-                    { id: 120, name: 'Sky Sport Football', badge: 'FHD' },
-                    { id: 111, name: 'beIN Sports 3 HD',   badge: 'FHD' },
-                    { id: 98,  name: 'Canal+ Foot HD',      badge: 'FHD' }
-                ]
-            ];
-            return saChannels[matchIndex % saChannels.length];
-        }
-
-        if (leagueName === 'Bundesliga') {
-            const blChannels = [
-                [
-                    { id: 110, name: 'beIN Sports 2 HD',   badge: 'FHD' },
-                    { id: 97,  name: 'Canal+ 360 HD',      badge: 'FHD' },
-                    { id: 118, name: 'Sky Sport Action',   badge: 'FHD' }
-                ],
-                [
-                    { id: 111, name: 'beIN Sports 3 HD',   badge: 'FHD' },
-                    { id: 98,  name: 'Canal+ Foot HD',      badge: 'FHD' }
-                ]
-            ];
-            return blChannels[matchIndex % blChannels.length];
-        }
-
-        if (leagueName === 'Ligue 1') {
-            return [
-                { id: 98,  name: 'Canal+ Foot HD',   badge: 'FHD' },
-                { id: 97,  name: 'Canal+ 360 HD',   badge: 'FHD' },
-                { id: 109, name: 'beIN Sports 1 HD', badge: 'FHD' }
-            ];
-        }
-
-        return [
-            { id: 98,  name: 'Canal+ Foot HD',   badge: 'FHD' },
-            { id: 109, name: 'beIN Sports 1 HD', badge: 'FHD' },
-            { id: 97,  name: 'Canal+ 360 HD',   badge: 'FHD' }
-        ];
+        return out;
     }
 
-    // Poster de match cinématique par compétition
-    function getMatchPoster(competition) {
-        const posters = {
-            'UEFA Champions League': 'https://images.unsplash.com/photo-1522778119026-d647f0596c20?auto=format&fit=crop&w=1200&q=80',
-            'LaLiga':                'https://images.unsplash.com/photo-1543326727-cf6c39e8f84c?auto=format&fit=crop&w=1200&q=80',
-            'Ligue 1':               'https://images.unsplash.com/photo-1508098682722-e99c43a406b2?auto=format&fit=crop&w=1200&q=80',
-            'Premier League':        'https://images.unsplash.com/photo-1529900748604-07564a03e7a6?auto=format&fit=crop&w=1200&q=80',
-            'Serie A':               'https://images.unsplash.com/photo-1517466787929-bc90951d0974?auto=format&fit=crop&w=1200&q=80',
-            'Bundesliga':            'https://images.unsplash.com/photo-1540747913346-19e32dc3e97e?auto=format&fit=crop&w=1200&q=80',
-        };
-        return posters[competition] || 'https://images.unsplash.com/photo-1568430462989-44163eb1752f?auto=format&fit=crop&w=1200&q=80';
-    }
-
-    // Fetch des VRAIS matchs en direct et prochains chocs via API ESPN & serveur local
+    // Fetch des VRAIS matchs en direct et diffuseurs vérifiés via /api/matches + repli ESPN sans aléa
     async function fetchLiveMatchData() {
         try {
-            // 1. Tenter d'abord de charger la base locale /api/matches (générée par update_matches.py)
+            // 1. Source principale : /api/matches (multi-sources ESPN, Footao, FootMercato, LiveOnSat + playlist active)
             try {
-                const localRes = await fetch('/api/matches', { signal: AbortSignal.timeout(3000) });
+                const localRes = await fetch('/api/matches', { signal: AbortSignal.timeout(7000) });
                 if (localRes.ok) {
                     const localData = await localRes.json();
-                    if (Array.isArray(localData) && localData.length > 0) {
-                        window.FEATURED_MATCHES = localData;
-                        heroMatches = localData;
+                    const matchesArr = Array.isArray(localData) ? localData : (localData && Array.isArray(localData.matches) ? localData.matches : []);
+                    if (matchesArr.length > 0) {
+                        window.FEATURED_MATCHES = matchesArr;
+                        heroMatches = matchesArr;
                         renderHeroSlide(heroCurrentIndex);
                         renderMatchesScrollRow(currentMatchFilter);
+                        setTimeout(fetchLiveMatchData, 2 * 60 * 1000);
+                        return;
                     }
                 }
             } catch (_) {}
 
-            // 2. Récupérer les données fraîches en temps réel via l'API ESPN
+            // 2. Repli ESPN direct (uniquement si /api/matches est indisponible — sans associer de chaînes au hasard)
             const leagues = [
                 { slug: 'uefa.champions', name: 'UEFA Champions League', badge: 'CHAMPIONS LEAGUE' },
+                { slug: 'uefa.europa',    name: 'UEFA Europa League',    badge: 'EUROPA LEAGUE' },
                 { slug: 'fra.1',          name: 'Ligue 1',               badge: 'LIGUE 1' },
                 { slug: 'esp.1',          name: 'LaLiga',                badge: 'LALIGA' },
                 { slug: 'eng.1',          name: 'Premier League',        badge: 'PREMIER LEAGUE' },
                 { slug: 'ita.1',          name: 'Serie A',               badge: 'SERIE A' },
-                { slug: 'ger.1',          name: 'Bundesliga',            badge: 'BUNDESLIGA' }
+                { slug: 'ger.1',          name: 'Bundesliga',            badge: 'BUNDESLIGA' },
+                { slug: 'caf.nations',    name: 'CAN / CAF',             badge: 'CAN' }
             ];
 
             const espnMatches = [];
@@ -4272,7 +4155,7 @@
                     const data = await res.json();
                     const events = data.events || [];
 
-                    events.forEach((ev, evIdx) => {
+                    events.forEach((ev) => {
                         const comp = (ev.competitions && ev.competitions[0]) ? ev.competitions[0] : null;
                         if (!comp || !comp.competitors || comp.competitors.length < 2) return;
 
@@ -4283,34 +4166,20 @@
                         const state = comp.status && comp.status.type ? comp.status.type.state : 'pre';
                         const isLive = (state === 'in');
                         const isFinished = (state === 'post');
-
-                        let liveMinute = null;
-                        if (isLive) {
-                            liveMinute = comp.status.type.detail || 'LIVE';
-                        }
+                        if (isFinished || (evDate.getTime() < Date.now() - 7200000 && !isLive)) return;
 
                         let scoreText = 'VS';
-                        if (home.score !== undefined && away.score !== undefined && (isLive || isFinished)) {
+                        if (home.score !== undefined && away.score !== undefined && isLive) {
                             scoreText = `${home.score} - ${away.score}`;
                         }
 
-                        const channels = getDynamicMatchChannels(league.name, evIdx, home.team.displayName, away.team.displayName);
-
-                        // Calcul précis Aujourd'hui / Demain / Date
+                        const broadcasters = extractEspnBroadcasters(comp);
                         const isEvToday = (evDate.getDate() === now.getDate() && evDate.getMonth() === now.getMonth() && evDate.getFullYear() === now.getFullYear());
                         const isEvTomorrow = (evDate.getDate() === tomorrow.getDate() && evDate.getMonth() === tomorrow.getMonth() && evDate.getFullYear() === tomorrow.getFullYear());
-
-                        // RÈGLE ABSOLUE : EXCLURE STRICTEMENT TOUT MATCH PASSÉ OU TERMINÉ
-                        const nowTs = Date.now();
-                        if (isFinished || (evDate.getTime() < nowTs - 7200000 && !isLive)) {
-                            return;
-                        }
 
                         let dateStr = evDate.toLocaleDateString('fr-FR', { weekday: 'short', day: 'numeric', month: 'short' });
                         if (isEvToday) dateStr = "Aujourd'hui";
                         else if (isEvTomorrow) dateStr = "Demain";
-
-                        const timeStr = evDate.toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' });
 
                         espnMatches.push({
                             id: `espn-${ev.id}`,
@@ -4318,24 +4187,20 @@
                             competition: league.name,
                             competitionBadge: league.badge,
                             category: 'football',
-                            teamA: {
-                                name: home.team.displayName,
-                                logo: home.team.logo || DEFAULT_TV_LOGO
-                            },
-                            teamB: {
-                                name: away.team.displayName,
-                                logo: away.team.logo || DEFAULT_TV_LOGO
-                            },
+                            teamA: { name: home.team.displayName, logo: home.team.logo || DEFAULT_TV_LOGO },
+                            teamB: { name: away.team.displayName, logo: away.team.logo || DEFAULT_TV_LOGO },
                             poster: getMatchPoster(league.name),
                             score: scoreText,
                             date: dateStr,
-                            time: timeStr,
-                            isLive: isLive,
+                            time: evDate.toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' }),
+                            isLive,
                             isFinished: false,
-                            liveMinute: liveMinute,
+                            liveMinute: isLive ? (comp.status.type.detail || 'LIVE') : null,
                             stage: comp.notes && comp.notes[0] ? comp.notes[0].headline : league.name,
-                            description: `${home.team.displayName} contre ${away.team.displayName} en direct sur BOKK TV.`,
-                            channels: channels,
+                            description: `${home.team.displayName} contre ${away.team.displayName}.`,
+                            broadcasters,
+                            channels: [],
+                            confidence: broadcasters.length ? 'probable' : 'unverified',
                             rawDate: evDate.getTime()
                         });
                     });
@@ -4343,45 +4208,17 @@
             }));
 
             if (espnMatches.length > 0) {
-                const existing = (typeof window !== 'undefined' && Array.isArray(window.FEATURED_MATCHES))
-                    ? window.FEATURED_MATCHES.filter(m => !m.id.startsWith('espn-'))
-                    : [];
-
-                const combined = [...existing];
-                const seenTitles = new Set(combined.map(m => m.title.toLowerCase()));
-
-                for (const em of espnMatches) {
-                    if (!seenTitles.has(em.title.toLowerCase())) {
-                        combined.push(em);
-                        seenTitles.add(em.title.toLowerCase());
-                    }
-                }
-
-                // Filtrer pour ne garder STRICTEMENT que les événements en direct ou à venir
-                const nowTs = Date.now();
-                const upcomingOnly = combined.filter(m => m.isLive || (m.rawDate >= nowTs - 7200000 && !m.isFinished));
-
-                upcomingOnly.sort((a, b) => {
-                    if (a.isLive && !b.isLive) return -1;
-                    if (!a.isLive && b.isLive) return 1;
-                    return (a.rawDate || nowTs) - (b.rawDate || nowTs);
-                });
-
-                window.FEATURED_MATCHES = upcomingOnly;
-                heroMatches = upcomingOnly;
-
-                // Rafraîchir l'interface
+                espnMatches.sort((a, b) => (a.isLive === b.isLive ? (a.rawDate || 0) - (b.rawDate || 0) : a.isLive ? -1 : 1));
+                window.FEATURED_MATCHES = espnMatches;
+                heroMatches = espnMatches;
                 renderHeroSlide(heroCurrentIndex);
                 renderMatchesScrollRow(currentMatchFilter);
-
-                console.log(`[BOKK TV] ${combined.length} événements sportifs synchronisés en direct.`);
             }
         } catch (e) {
-            console.warn('[BOKK TV] Erreur API Live :', e.message);
+            console.warn('[BOKK TV] Erreur API Matchs :', e.message);
         }
 
-        // Rafraîchissement automatique toutes les 60 secondes (scores, minutes live & nouveaux chocs)
-        setTimeout(fetchLiveMatchData, 60 * 1000);
+        setTimeout(fetchLiveMatchData, 2 * 60 * 1000);
     }
 
     // Mise à jour du Hero avec un match live réel (depuis API ESPN)

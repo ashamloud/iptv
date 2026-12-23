@@ -39,6 +39,7 @@ import { NativePlayer } from '../components/NativePlayer';
 import { AccountModal } from '../components/AccountModal';
 import { TvSidebar, NavTabId } from '../components/TvSidebar';
 import { MatchHeaderTicker } from '../components/MatchHeaderTicker';
+import { MatchChannelsModal } from '../components/MatchChannelsModal';
 import { VodSection } from '../components/VodSection';
 import { HomeDashboard } from '../components/HomeDashboard';
 import { BokkPressable, BokkScreenHeader, BokkStateCard } from '../components/BokkUi';
@@ -282,6 +283,7 @@ export default function NativeBokkApp() {
 
   // Vue active de navigation (home=Accueil, tv=Direct TV, sport=Sports, films=Films & Séries, favoris, search=Recherche, account=Mon ID)
   const [activeNavTab, setActiveNavTab] = useState<NavTabId>('home');
+  const [selectedMatchForModal, setSelectedMatchForModal] = useState<MatchItem | null>(null);
   const navHistoryRef = useRef<Array<{ tab: NavTabId; category: string }>>([]);
   const subBackHandlerRef = useRef<(() => boolean) | null>(null);
   const lastRootBackAtRef = useRef<number>(0);
@@ -713,6 +715,10 @@ export default function NativeBokkApp() {
         dismissAdminMessage();
         return true;
       }
+      if (selectedMatchForModal) {
+        setSelectedMatchForModal(null);
+        return true;
+      }
       if (activeChannel) {
         // NativePlayer enregistre son propre BackHandler quand il est monté ;
         // filet de sécurité au cas où :
@@ -764,6 +770,7 @@ export default function NativeBokkApp() {
   }, [
     adminMessage,
     dismissAdminMessage,
+    selectedMatchForModal,
     activeChannel,
     isSearchOpen,
     activeNavTab,
@@ -1110,75 +1117,10 @@ export default function NativeBokkApp() {
       (subscriber && subscriber.status === 'active')
   );
 
-  // Clic sur un choc sportif du Header Ticker -> Lancement direct et précis de la chaîne sportive ciblée
-  const handleSelectMatch = useCallback(
-    (match: MatchItem) => {
-      const matchQuery = (match.channels || '').toLowerCase();
-      let found: Channel | undefined;
-
-      // 1. Recherche ultra-ciblée selon les diffuseurs réels (sur les chaînes visibles uniquement)
-      if (matchQuery.includes('foot')) {
-        found = visibleBaseChannels.find((c) => {
-          const n = c.name.toLowerCase();
-          return (n.includes('canal') && n.includes('foot')) || (c.id === 98);
-        });
-      } else if (matchQuery.includes('360')) {
-        found = visibleBaseChannels.find((c) => {
-          const n = c.name.toLowerCase();
-          return (n.includes('canal') && (n.includes('360') || n.includes('sport 360'))) || (c.id === 97);
-        });
-      } else if (matchQuery.includes('bein') && (matchQuery.includes('1') || matchQuery.includes('one'))) {
-        found = visibleBaseChannels.find((c) => {
-          const n = c.name.toLowerCase();
-          return (n.includes('bein') && n.includes('1') && !n.includes('10')) || (c.id === 109) || (c.id === 2195);
-        });
-      } else if (matchQuery.includes('bein') && matchQuery.includes('2')) {
-        found = visibleBaseChannels.find((c) => {
-          const n = c.name.toLowerCase();
-          return (n.includes('bein') && n.includes('2')) || (c.id === 110) || (c.id === 2198);
-        });
-      } else if (matchQuery.includes('campeones') || matchQuery.includes('liga de campeones')) {
-        found = visibleBaseChannels.find((c) => {
-          const n = c.name.toLowerCase();
-          return n.includes('campeones') || (c.id === 89);
-        });
-      } else if (matchQuery.includes('canal')) {
-        found = visibleBaseChannels.find((c) => {
-          const n = c.name.toLowerCase();
-          return n.includes('canal+ sport') || n.includes('canal+ foot') || n.includes('canal+ 360') || (c.id === 2342);
-        });
-      } else if (matchQuery.includes('bein')) {
-        found = visibleBaseChannels.find((c) => {
-          const n = c.name.toLowerCase();
-          return n.includes('bein sports') || n.includes('bein');
-        });
-      }
-
-      // 2. Si non trouvé par règle précise, recherche par inclusion de nom
-      if (!found && matchQuery) {
-        found = visibleBaseChannels.find((c) => {
-          const n = c.name.toLowerCase();
-          return matchQuery.split(/[\/,]/).some(part => {
-            const p = part.trim().toLowerCase();
-            return p.length > 3 && n.includes(p);
-          });
-        });
-      }
-
-      // 3. Repli de secours sur le premier canal de sport
-      if (!found) {
-        found = visibleBaseChannels.find((c) => (c.category || '').toLowerCase() === 'sport');
-      }
-
-      if (found) {
-        setActiveChannel(found);
-      } else {
-        setSelectedCategory('sport');
-        setActiveNavTab('sport');
-      }
-    },
-    [visibleBaseChannels]
-  );
+  // Clic sur une rencontre : ouvre le sélecteur intelligent de diffuseurs présents dans la playlist BOKK TV (zéro association aléatoire)
+  const handleSelectMatch = useCallback((match: MatchItem) => {
+    setSelectedMatchForModal(match);
+  }, []);
 
   // Chaînes récemment regardées (max 8, uniquement parmi les chaînes visibles)
   const recentWatchedChannels = useMemo(() => {
@@ -1822,6 +1764,15 @@ export default function NativeBokkApp() {
           ]}
         />
       )}
+
+      {/* ── SÉLECTEUR DE CHAÎNES VÉRIFIÉES POUR UN MATCH ── */}
+      <MatchChannelsModal
+        visible={Boolean(selectedMatchForModal)}
+        match={selectedMatchForModal}
+        visibleChannels={visibleBaseChannels}
+        onSelectChannel={(ch) => handleSelectChannel(ch)}
+        onClose={() => setSelectedMatchForModal(null)}
+      />
 
       {/* ── TOAST DISCRET ANTI-SORTIE ACCIDENTELLE ── */}
       {showExitHint && (

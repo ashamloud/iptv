@@ -134,11 +134,39 @@ export const MatchHeaderTicker = memo(function MatchHeaderTicker({
               </View>
             </View>
 
-            {/* Bottom : Chaîne de diffusion TV */}
+            {/* Bottom : Chaîne de diffusion vérifiée + Fiabilité */}
             <View style={styles.cardFooter}>
-              <Ionicons name="tv-outline" size={10} color="#60a5fa" />
+              <Ionicons
+                name={
+                  item.confidence === 'confirmed'
+                    ? 'checkmark-circle'
+                    : item.confidence === 'probable'
+                    ? 'tv-outline'
+                    : 'help-circle-outline'
+                }
+                size={11}
+                color={
+                  item.confidence === 'confirmed'
+                    ? NUVIO_TOKENS.success
+                    : item.confidence === 'probable'
+                    ? NUVIO_TOKENS.info
+                    : NUVIO_TOKENS.textMuted
+                }
+              />
               <Text style={styles.channelText} numberOfLines={1}>
-                {item.channels || 'Direct TV'}
+                {(() => {
+                  if (Array.isArray(item.channels) && item.channels.length > 0) {
+                    const names = item.channels.slice(0, 2).map((c) => c.name).join(' • ');
+                    return names;
+                  }
+                  if (typeof item.channels === 'string' && item.channels.trim()) {
+                    return item.channels;
+                  }
+                  if (Array.isArray(item.broadcasters) && item.broadcasters.length > 0) {
+                    return `${item.broadcasters.slice(0, 2).map((b) => b.channelName).join(' • ')}`;
+                  }
+                  return 'Diffuseur à confirmer';
+                })()}
               </Text>
             </View>
           </Pressable>
