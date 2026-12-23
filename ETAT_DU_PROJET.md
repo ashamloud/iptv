@@ -1,7 +1,7 @@
 # 📺 BOKK TV — JOURNAL DE BORD & ÉTAT D'AVANCEMENT DU PROJET
 
 > **Document de référence pour le développement et la reprise de session.**  
-> *Dernière mise à jour : 23 Décembre 2026 — Refonte Complète Expérience Utilisateur, Design System BOKK TV, Navigation Android TV & Historique Retour*
+> *Dernière mise à jour : 23 Décembre 2026 — Refonte Visuelle & Ergonomique Style YouTube TV (Mobile, Android TV, Web PWA, Web `/tv/`, Windows Desktop)*
 
 ---
 
@@ -39,6 +39,27 @@
 ---
 
 ## ✅ 3. Ce qui a été Réalisé (Historique des Commits)
+
+### 0. Refonte Complète Direction Artistique « Style YouTube TV » & Ergonomie Multi-Écrans (23 Déc 2026) ✅
+
+- **Identité Visuelle YouTube TV unie & sobre (toutes plateformes)** :
+  - Surfaces mates sans dégradés violet, sans reflets spéculaires (`NuvioCardDepth` neutralisé), sans effet verre/flou excessif (`backdrop-filter`), sans bordures décoratives permanentes ni boutons circulaires.
+  - Palette unie `#0F0F0F` (fond), `#141414` (barres/sidebars), `#1E1E1E` (cartes), `#2A2A2A` (contrôles), focus haute lisibilité (`#F1F1F1` fond uni + texte `#0F0F0F` sur TV), accent rouge `#E50914` réservé au logo/DIRECT.
+  - Boutons et badges en **rectangles arrondis** (`borderRadius: 10px`), barre mobile ancrée (`#141414`) ne masquant plus les affiches.
+- **Corrections Smart TV & Lecteur Réduit** :
+  - **`TvSidebar.tsx`** : zone de navigation passée en `ScrollView` flexible entre l'en-tête et le footer pour supprimer tout chevauchement entre les boutons du haut et du bas sur écrans compacts (`960×540` / 720p).
+  - **`NativePlayer.tsx` & `app/src/app/index.tsx`** : en mode TV réduit (`!isPlayerFullscreen`), affichage d'une barre mini-lecteur horizontale compacte (`104dp`) avec boutons `Plein écran` / `Fermer` sans piéger le focus (`hasTVPreferredFocus={false}`), libérant >80% de l'écran et permettant un défilement complet de la grille `FlatList`.
+  - **Titres défilants** : déplacement des en-têtes `Direct TV`, `Sports`, `Favoris`, `Recherche` et barre catégories dans `FlatList ListHeaderComponent` pour qu'ils ne restent plus bloqués au-dessus des chaînes lors du scroll.
+  - **`AccountModal.tsx` (`Mon ID`)** : correction compatibilité `Clipboard` sur Web (`navigator.clipboard` fallback) et refonte des boutons/thèmes/cartes en rectangles arrondis sobres.
+- **Web PWA & Web `/tv/` (`site/app.js`, `site/style.css`, `site/tv/tv-style.css`, `site/sw.js` `v31`)** :
+  - Suppression de l'ouverture automatique de la modale d'inscription au chargement du site (accès volontaire via `Mon ID`).
+  - Flèches hero mobile repositionnées sans chevaucher le texte (`padding: 24px 52px`), barre `.tv-header` non rognée avec `.tv-grid` scrollable (`flex: 1; min-height: 0`).
+- **Tests réellement exécutés après la dernière modification** :
+  - `npx tsc --noEmit` : **PASS** (0 erreur TypeScript).
+  - `node --check site/app.js`, `site/sw.js`, `site/tv/tv-app.js` : **PASS**.
+  - `node desktop/scripts/prepare-assets.js` : **PASS** (`desktop/app-site` synchronisé).
+  - Captures visuelles Chrome Headless CDP Avant/Après (0 erreur console JS) sur Web (`1280×720`), Mobile (`390×844`), Web `/tv/`, Expo TV compact (`960×540`), TV standard (`1280×720`), Direct TV, Sports (scroll vérifié), Films & Séries et `Mon ID`.
+- **Limite honnête restante** : aucun `adb` / télécommande Android TV physique n'étant disponible localement, le test final au D-Pad sur téléviseur réel doit être validé après installation du prochain APK généré via GitHub Actions / EAS.
 
 ### A. Panneau d'Administration (`site/adminee/index.html`)
 - **Dashboard Analytics en temps réel** : cartes avec total abonnés actifs, expirés, suspendus, nouveaux inscrits des 7 derniers jours, revenus estimés en F CFA.

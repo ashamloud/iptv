@@ -9,13 +9,17 @@ import {
   ActivityIndicator,
   Linking,
   Alert,
-  Clipboard,
   ScrollView,
   Image,
   Platform,
   useWindowDimensions,
   Pressable,
 } from 'react-native';
+let ClipboardModule: { setString?: (val: string) => void } | null = null;
+try {
+  // Evite les erreurs web si Clipboard legacy est absent de react-native-web
+  ClipboardModule = require('react-native').Clipboard || null;
+} catch {}
 import { Ionicons } from '@expo/vector-icons';
 import { Subscriber, FirebaseService, validatePhone } from '../services/firebase';
 import {
@@ -385,10 +389,16 @@ export function AccountModal({
   const WHATSAPP_PHONE = '221783055520';
 
   const handleCopyId = () => {
-    if (subscriber?.phone || subscriber?.id) {
-      Clipboard.setString(subscriber.phone || subscriber.id);
+    const val = subscriber?.phone || subscriber?.id;
+    if (!val) return;
+    try {
+      if (Platform.OS === 'web' && typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+        navigator.clipboard.writeText(val).catch(() => {});
+      } else if (ClipboardModule?.setString) {
+        ClipboardModule.setString(val);
+      }
       Alert.alert('Copié !', 'Votre numéro BOKK TV a été copié dans le presse-papiers.');
-    }
+    } catch {}
   };
 
   const handleWavePay = () => {
@@ -431,17 +441,13 @@ export function AccountModal({
     <View
       style={[
         styles.appearanceBox,
-        {
-          backgroundColor: theme.surfaceCard,
-          borderColor: NUVIO_TOKENS.borderDefault,
-        },
+        { backgroundColor: '#1E1E1E' },
       ]}
     >
-      <NuvioCardDepth radius={NUVIO_TOKENS.radius.card} />
       <View style={styles.appearanceHeader}>
         <View style={styles.appearanceTitleWrap}>
           <Ionicons name="color-palette-outline" size={16} color={theme.accent} />
-          <Text style={styles.appearanceTitle}>THÈME NUVIO (12 STYLES)</Text>
+          <Text style={styles.appearanceTitle}>THÈME BOKK TV (12 STYLES)</Text>
         </View>
         <Pressable
           focusable={true}
@@ -452,13 +458,12 @@ export function AccountModal({
           style={({ pressed }) => [
             styles.amoledPill,
             {
-              backgroundColor: amoledMode ? theme.accent : theme.surface,
-              borderColor:
+              backgroundColor:
                 focusedActionBtn === 'amoled'
-                  ? theme.focusRing
+                  ? '#F1F1F1'
                   : amoledMode
                   ? theme.accent
-                  : NUVIO_TOKENS.borderStrong,
+                  : '#2A2A2A',
             },
             pressed && { opacity: 0.85 },
           ]}
@@ -466,12 +471,25 @@ export function AccountModal({
           <Ionicons
             name={amoledMode ? 'moon' : 'moon-outline'}
             size={12}
-            color={amoledMode ? theme.onAccent : NUVIO_TOKENS.textSecondary}
+            color={
+              focusedActionBtn === 'amoled'
+                ? '#0F0F0F'
+                : amoledMode
+                ? theme.onAccent
+                : NUVIO_TOKENS.textSecondary
+            }
           />
           <Text
             style={[
               styles.amoledPillText,
-              { color: amoledMode ? theme.onAccent : NUVIO_TOKENS.textSecondary },
+              {
+                color:
+                  focusedActionBtn === 'amoled'
+                    ? '#0F0F0F'
+                    : amoledMode
+                    ? theme.onAccent
+                    : NUVIO_TOKENS.textSecondary,
+              },
             ]}
           >
             AMOLED #000
@@ -499,16 +517,10 @@ export function AccountModal({
                 styles.themeChip,
                 {
                   backgroundColor: isFocused
-                    ? theme.focusBackground
+                    ? '#F1F1F1'
                     : isSelected
-                    ? hexToRgba(preset.accent, 0.16)
-                    : theme.surface,
-                  borderColor: isFocused
-                    ? theme.focusRing
-                    : isSelected
-                    ? preset.accent
-                    : NUVIO_TOKENS.borderDefault,
-                  borderWidth: isFocused ? 2 : 0.75,
+                    ? '#323232'
+                    : '#262626',
                 },
                 pressed && { opacity: 0.85 },
               ]}
@@ -517,7 +529,13 @@ export function AccountModal({
               <Text
                 style={[
                   styles.themeChipText,
-                  { color: isSelected ? NUVIO_TOKENS.textPrimary : NUVIO_TOKENS.textSecondary },
+                  {
+                    color: isFocused
+                      ? '#0F0F0F'
+                      : isSelected
+                      ? NUVIO_TOKENS.textPrimary
+                      : NUVIO_TOKENS.textSecondary,
+                  },
                 ]}
               >
                 {preset.label}
@@ -1631,7 +1649,7 @@ const styles = StyleSheet.create({
   },
   pageInnerCenter: {
     width: '100%',
-    maxWidth: 740,
+    maxWidth: 820,
   },
   backdrop: {
     flex: 1,
@@ -1643,10 +1661,8 @@ const styles = StyleSheet.create({
   modalBox: {
     width: '100%',
     maxWidth: 460,
-    backgroundColor: '#1A1A1A',
+    backgroundColor: '#181818',
     borderRadius: NUVIO_TOKENS.radius.dialog,
-    borderWidth: 1,
-    borderColor: NUVIO_TOKENS.borderDefault,
     overflow: 'hidden',
     elevation: 0,
   },
@@ -1665,10 +1681,9 @@ const styles = StyleSheet.create({
     gap: 10,
   },
   headerBadgeIcon: {
-    width: 32,
-    height: 32,
-    borderRadius: 10,
-    borderWidth: 1,
+    width: 34,
+    height: 34,
+    borderRadius: 8,
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -1680,8 +1695,7 @@ const styles = StyleSheet.create({
   closeBtn: {
     width: 36,
     height: 36,
-    borderRadius: 18,
-    borderWidth: 1,
+    borderRadius: 8,
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -1700,7 +1714,7 @@ const styles = StyleSheet.create({
   avatarCircle: {
     width: 56,
     height: 56,
-    borderRadius: 28,
+    borderRadius: 12,
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -1718,10 +1732,9 @@ const styles = StyleSheet.create({
     marginTop: 2,
   },
   renewalPlansBox: {
-    borderWidth: 1,
     borderRadius: NUVIO_TOKENS.radius.card,
-    padding: 16,
-    marginBottom: 12,
+    padding: 18,
+    marginBottom: 14,
     overflow: 'hidden',
   },
   plansContainer: {
@@ -1732,10 +1745,9 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    borderWidth: 1,
     borderRadius: NUVIO_TOKENS.radius.button,
-    paddingVertical: 11,
-    paddingHorizontal: 14,
+    paddingVertical: 13,
+    paddingHorizontal: 15,
   },
   planInfo: {
     flexDirection: 'row',
@@ -1781,9 +1793,8 @@ const styles = StyleSheet.create({
   },
   passCard: {
     borderRadius: NUVIO_TOKENS.radius.card,
-    padding: 18,
-    borderWidth: 1,
-    marginBottom: 12,
+    padding: 20,
+    marginBottom: 14,
     overflow: 'hidden',
   },
   passHeader: {
@@ -1910,10 +1921,9 @@ const styles = StyleSheet.create({
   },
   // ─── Sélecteur Thème Nuvio ───
   appearanceBox: {
-    borderWidth: 1,
     borderRadius: NUVIO_TOKENS.radius.card,
-    padding: 14,
-    marginBottom: 12,
+    padding: 16,
+    marginBottom: 14,
     overflow: 'hidden',
   },
   appearanceHeader: {
@@ -1938,13 +1948,12 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 5,
-    borderWidth: 1,
-    borderRadius: NUVIO_TOKENS.radius.pill,
-    paddingHorizontal: 10,
-    paddingVertical: 5,
+    borderRadius: NUVIO_TOKENS.radius.button,
+    paddingHorizontal: 12,
+    paddingVertical: 7,
   },
   amoledPillText: {
-    fontSize: 10.5,
+    fontSize: 11,
     fontWeight: '700',
   },
   themeSwatchesRow: {
@@ -1956,15 +1965,14 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 6,
-    borderWidth: 1,
-    borderRadius: NUVIO_TOKENS.radius.pill,
-    paddingHorizontal: 11,
-    paddingVertical: 7,
+    borderRadius: NUVIO_TOKENS.radius.button,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
   },
   themeDot: {
     width: 10,
     height: 10,
-    borderRadius: 5,
+    borderRadius: 3,
   },
   themeChipText: {
     fontSize: 12,
@@ -1977,9 +1985,7 @@ const styles = StyleSheet.create({
     gap: 8,
     height: 48,
     borderRadius: NUVIO_TOKENS.radius.button,
-    borderWidth: 1,
-    borderColor: 'rgba(102, 187, 106, 0.35)',
-    backgroundColor: 'rgba(102, 187, 106, 0.10)',
+    backgroundColor: '#1E2A21',
     marginBottom: 10,
   },
   whatsappText: {
@@ -1994,9 +2000,7 @@ const styles = StyleSheet.create({
     gap: 6,
     height: 46,
     borderRadius: NUVIO_TOKENS.radius.button,
-    borderWidth: 1,
-    borderColor: 'rgba(227, 106, 138, 0.32)',
-    backgroundColor: 'rgba(227, 106, 138, 0.08)',
+    backgroundColor: '#2A1D1F',
   },
   logoutText: {
     color: NUVIO_TOKENS.danger,
@@ -2132,9 +2136,8 @@ const styles = StyleSheet.create({
   tvQrCloseBtn: {
     marginTop: 16,
     paddingHorizontal: 28,
-    paddingVertical: 11,
-    borderRadius: NUVIO_TOKENS.radius.pill,
-    borderWidth: 1.5,
+    paddingVertical: 12,
+    borderRadius: NUVIO_TOKENS.radius.button,
   },
   tvQrCloseBtnText: {
     color: NUVIO_TOKENS.textPrimary,
@@ -2143,10 +2146,9 @@ const styles = StyleSheet.create({
   },
   // ─── QR Pairing + Appareils ───
   qrHeroCard: {
-    borderWidth: 1,
     borderRadius: NUVIO_TOKENS.radius.card,
-    padding: 16,
-    marginBottom: 12,
+    padding: 18,
+    marginBottom: 14,
     overflow: 'hidden',
   },
   qrExplainText: {

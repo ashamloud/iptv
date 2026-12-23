@@ -295,7 +295,7 @@ export const VodSection = memo(function VodSection({
             onPress={() => setSelectedVodForModal(null)}
             style={[
               styles.detailBackBtn,
-              { backgroundColor: theme.surface, borderColor: NUVIO_TOKENS.borderDefault },
+              { backgroundColor: NUVIO_TOKENS.surfaceControl },
             ]}
             accessibilityLabel="Revenir à la liste Films et Séries"
           >
@@ -381,13 +381,11 @@ export const VodSection = memo(function VodSection({
                 onPress={() => setSelectedCategory(cat.key)}
                 style={({ pressed }) => [
                   styles.catPill,
-                  { backgroundColor: theme.surface, borderColor: NUVIO_TOKENS.borderDefault },
-                  isSelected && { backgroundColor: theme.accent, borderColor: theme.accent },
+                  { backgroundColor: '#1E1E1E' },
+                  isSelected && { backgroundColor: '#F1F1F1' },
                   isCatFocused && {
-                    borderColor: theme.focusRing,
-                    borderWidth: 2,
-                    backgroundColor: theme.focusBackground,
-                    transform: [{ scale: 1.04 }],
+                    backgroundColor: '#F1F1F1',
+                    transform: [{ scale: 1.03 }],
                   },
                   pressed && { opacity: 0.8 },
                 ]}
@@ -395,8 +393,7 @@ export const VodSection = memo(function VodSection({
                 <Text
                   style={[
                     styles.catPillText,
-                    isSelected && { color: theme.onAccent, fontWeight: '700' },
-                    isCatFocused && { color: NUVIO_TOKENS.textPrimary, fontWeight: '700' },
+                    (isSelected || isCatFocused) && { color: '#0F0F0F', fontWeight: '700' },
                   ]}
                 >
                   {cat.label}
@@ -713,10 +710,9 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 6,
-    paddingHorizontal: 14,
-    paddingVertical: 8,
-    borderRadius: NUVIO_TOKENS.radius.pill,
-    borderWidth: 1,
+    paddingHorizontal: 16,
+    paddingVertical: 10,
+    borderRadius: NUVIO_TOKENS.radius.button,
   },
   detailBackText: {
     color: NUVIO_TOKENS.textPrimary,
@@ -732,7 +728,7 @@ const styles = StyleSheet.create({
   },
   container: {
     flex: 1,
-    backgroundColor: '#0D0D0D',
+    backgroundColor: '#0F0F0F',
   },
   scrollContent: {
     paddingTop: 6,
@@ -740,17 +736,15 @@ const styles = StyleSheet.create({
 
   catBarWrapper: {
     paddingVertical: 10,
-    borderBottomWidth: 0.75,
   },
   catBarScroll: {
     paddingHorizontal: 16,
     gap: 8,
   },
   catPill: {
-    paddingHorizontal: 14,
-    paddingVertical: 7,
-    borderRadius: NUVIO_TOKENS.radius.pill,
-    borderWidth: 0.75,
+    paddingHorizontal: 15,
+    paddingVertical: 8,
+    borderRadius: NUVIO_TOKENS.radius.button,
   },
   catPillText: {
     fontSize: 12.5,
@@ -835,12 +829,12 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: 8,
     backgroundColor: NUVIO_TOKENS.textPrimary,
-    paddingHorizontal: 28,
+    paddingHorizontal: 26,
     paddingVertical: 12,
-    borderRadius: 40,
+    borderRadius: NUVIO_TOKENS.radius.button,
   },
   playBtnText: {
-    color: '#0D0D0D',
+    color: '#0F0F0F',
     fontSize: 15,
     fontWeight: '700',
   },
@@ -848,12 +842,10 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 6,
-    backgroundColor: NUVIO_TOKENS.hover,
-    borderWidth: 0.75,
-    borderColor: NUVIO_TOKENS.borderStrong,
+    backgroundColor: '#2A2A2A',
     paddingHorizontal: 18,
     paddingVertical: 12,
-    borderRadius: 40,
+    borderRadius: NUVIO_TOKENS.radius.button,
   },
   infoBtnText: {
     color: NUVIO_TOKENS.textPrimary,
@@ -864,8 +856,8 @@ const styles = StyleSheet.create({
     marginLeft: 2,
     width: 40,
     height: 40,
-    borderRadius: 20,
-    borderWidth: 0.75,
+    borderRadius: NUVIO_TOKENS.radius.button,
+    backgroundColor: '#2A2A2A',
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -896,10 +888,10 @@ const styles = StyleSheet.create({
     color: NUVIO_TOKENS.textPrimary,
   },
   railMorePill: {
-    width: 34,
-    height: 34,
-    borderRadius: 17,
-    borderWidth: 0.75,
+    width: 36,
+    height: 36,
+    borderRadius: NUVIO_TOKENS.radius.button,
+    backgroundColor: '#262626',
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -929,9 +921,7 @@ const styles = StyleSheet.create({
     borderRadius: NUVIO_TOKENS.radius.poster,
     overflow: 'hidden',
     position: 'relative',
-    backgroundColor: '#1A1A1A',
-    borderWidth: 0.75,
-    borderColor: NUVIO_TOKENS.borderDefault,
+    backgroundColor: '#1E1E1E',
   },
   posterImage: {
     width: '100%',
@@ -1000,9 +990,9 @@ const styles = StyleSheet.create({
   },
   resetFilterBtn: {
     paddingHorizontal: 14,
-    paddingVertical: 7,
-    borderRadius: NUVIO_TOKENS.radius.pill,
-    borderWidth: 0.75,
+    paddingVertical: 8,
+    borderRadius: NUVIO_TOKENS.radius.button,
+    backgroundColor: '#262626',
   },
   resetFilterText: {
     color: NUVIO_TOKENS.textSecondary,
@@ -1043,10 +1033,9 @@ const styles = StyleSheet.create({
     position: 'absolute',
     top: 14,
     right: 14,
-    width: 36,
-    height: 36,
-    borderRadius: 18,
-    borderWidth: 0.75,
+    width: 38,
+    height: 38,
+    borderRadius: NUVIO_TOKENS.radius.button,
     alignItems: 'center',
     justifyContent: 'center',
   },

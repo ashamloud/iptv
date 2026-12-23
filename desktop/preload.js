@@ -9,3 +9,4 @@ contextBridge.exposeInMainWorld('BOKK_DESKTOP', {
   navigateMode: (mode) => ipcRenderer.invoke('desktop:navigate', mode),
   toggleFullscreen: () => ipcRenderer.invoke('desktop:toggle-fullscreen'),
 });
+

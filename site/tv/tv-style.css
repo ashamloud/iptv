@@ -5,21 +5,21 @@
    ═══════════════════════════════════════════════════════════════ */
 
 :root {
-    --bg-tv: #0D0D0D;
-    --bg-surface: #1A1A1A;
-    --bg-card: #222222;
-    --bg-card-focused: #303030;
-    --brand: #F5F5F5;
-    --brand-text: #111111;
-    --brand-glow: rgba(255, 255, 255, 0.18);
-    --gold: #FFC857;
-    --emerald: #66BB6A;
-    --live-red: #E36A8A;
-    --cyan: #42A5F5;
-    --text-primary: #F5F7F8;
-    --text-muted: #969CA3;
-    --border: #252A2A;
-    --border-strong: #3A4040;
+    --bg-tv: #0F0F0F;
+    --bg-surface: #181818;
+    --bg-card: #1E1E1E;
+    --bg-card-focused: #F1F1F1;
+    --brand: #F1F1F1;
+    --brand-text: #0F0F0F;
+    --brand-red: #E50914;
+    --gold: #FABB05;
+    --emerald: #34A853;
+    --live-red: #E50914;
+    --cyan: #3EA6FF;
+    --text-primary: #F1F1F1;
+    --text-muted: #AAAAAA;
+    --border: rgba(255, 255, 255, 0.08);
+    --border-strong: rgba(255, 255, 255, 0.16);
 }
 
 * {
@@ -225,20 +225,24 @@ body.tv-body {
     line-height: 1.5;
 }
 
-/* ═══════════════ OVERLAY GUIDE TV (NUVIO DARK CINEMA) ═══════════════ */
+/* ═══════════════ OVERLAY GUIDE TV (STYLE YOUTUBE TV) ═══════════════ */
 .tv-overlay {
     position: absolute;
     inset: 0;
-    background: linear-gradient(180deg, rgba(13, 13, 13, 0.96) 0%, rgba(13, 13, 13, 0.92) 65%, rgba(13, 13, 13, 0.98) 100%);
-    backdrop-filter: blur(20px);
+    background: rgba(15, 15, 15, 0.96);
     z-index: 30;
     display: flex;
     flex-direction: column;
-    padding: 24px 48px;
+    padding: 20px 40px 20px;
+    overflow: hidden;
     opacity: 0;
     pointer-events: none;
-    transform: translateY(15px);
-    transition: opacity 0.24s cubic-bezier(0.2, 0.0, 0.0, 1.0), transform 0.24s cubic-bezier(0.2, 0.0, 0.0, 1.0);
+    transform: translateY(12px);
+    transition: opacity 0.22s cubic-bezier(0.2, 0.0, 0.0, 1.0), transform 0.22s cubic-bezier(0.2, 0.0, 0.0, 1.0);
+}
+
+.tv-overlay::-webkit-scrollbar {
+    display: none;
 }
 
 .tv-overlay.visible {
@@ -247,13 +251,14 @@ body.tv-body {
     transform: translateY(0);
 }
 
-/* Header */
+/* Header (défile avec l'overlay pour ne jamais bloquer les chaînes) */
 .tv-header {
     display: flex;
     align-items: center;
     justify-content: space-between;
-    padding-bottom: 16px;
+    padding-bottom: 14px;
     border-bottom: 1px solid var(--border);
+    flex-shrink: 0;
 }
 
 .tv-brand {
@@ -362,43 +367,41 @@ body.tv-body {
 
 /* Catégorie Pill */
 .tv-cat-btn, .tv-bouquet-btn {
-    padding: 9px 20px;
-    border-radius: 12px;
-    background: var(--bg-card);
-    border: 2px solid transparent;
+    padding: 10px 20px;
+    border-radius: 10px;
+    background: #272727;
+    border: none;
     color: var(--text-muted);
-    font-size: 1.05rem;
+    font-size: 1.02rem;
     font-weight: 600;
     white-space: nowrap;
-    transition: transform 0.15s ease, background 0.15s ease, border-color 0.15s ease, box-shadow 0.15s ease;
+    transition: transform 0.15s ease, background 0.15s ease, color 0.15s ease;
     cursor: pointer;
 }
 
 .tv-cat-btn.active {
-    background: rgba(255, 255, 255, 0.15);
-    border-color: var(--border-strong);
+    background: #383838;
     color: var(--text-primary);
 }
 
-/* FOCUS TÉLÉCOMMANDE NUVIO (CONTRASTE LUMINANCE + BORDURE NETTE) */
+/* FOCUS TÉLÉCOMMANDE YOUTUBE TV (FOND BLANC UNI + TEXTE NOIR CONTRASTÉ) */
 .tv-cat-btn:focus,
 .tv-cat-btn.focused,
 .tv-bouquet-btn:focus,
 .tv-bouquet-btn.focused {
-    transform: scale(1.05);
+    transform: scale(1.04);
     background: var(--brand);
     color: var(--brand-text);
-    border-color: #ffffff;
     z-index: 5;
 }
 
 /* Section Chaînes (Grille) */
 .tv-channels-section {
     flex: 1;
+    min-height: 0;
     margin-top: 14px;
     display: flex;
     flex-direction: column;
-    min-height: 0;
 }
 
 .tv-section-meta {
@@ -415,13 +418,14 @@ body.tv-body {
 
 .tv-grid {
     flex: 1;
-    display: grid;
-    grid-template-columns: repeat(6, 1fr);
-    grid-auto-rows: 155px;
-    gap: 16px;
+    min-height: 0;
     overflow-y: auto;
-    padding: 8px 4px 20px;
     scrollbar-width: none;
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(186px, 1fr));
+    grid-auto-rows: 152px;
+    gap: 16px;
+    padding: 8px 4px 28px;
 }
 
 .tv-grid::-webkit-scrollbar {
@@ -431,8 +435,8 @@ body.tv-body {
 /* Carte de Chaîne TV */
 .tv-card {
     background: var(--bg-card);
-    border: 1px solid var(--border);
-    border-radius: 14px;
+    border: none;
+    border-radius: 12px;
     padding: 14px 12px;
     display: flex;
     flex-direction: column;
@@ -441,21 +445,30 @@ body.tv-body {
     text-align: center;
     position: relative;
     cursor: pointer;
-    transition: transform 0.2s cubic-bezier(0.2, 0.0, 0.0, 1.0), background 0.16s ease, border-color 0.16s ease;
+    transition: transform 0.18s cubic-bezier(0.2, 0.0, 0.0, 1.0), background 0.15s ease, color 0.15s ease;
 }
 
 .tv-card.active {
-    border-color: var(--emerald);
-    background: rgba(102, 187, 106, 0.12);
+    background: #2C2C2C;
 }
 
-/* FOCUS STATE TV CARDS (NUVIO SANS EFFET NÉON) */
+/* FOCUS STATE TV CARDS (FOND BLANC CONTRASTÉ YOUTUBE TV) */
 .tv-card:focus,
 .tv-card.focused {
-    transform: scale(1.05);
+    transform: scale(1.04);
     background: var(--bg-card-focused);
-    border: 2px solid #ffffff;
+    color: #0F0F0F;
     z-index: 10;
+}
+
+.tv-card:focus .tv-card-name,
+.tv-card.focused .tv-card-name {
+    color: #0F0F0F;
+}
+
+.tv-card:focus .tv-card-sub,
+.tv-card.focused .tv-card-sub {
+    color: #444444;
 }
 
 .tv-card-badge {

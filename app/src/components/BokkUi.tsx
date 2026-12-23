@@ -64,9 +64,8 @@ export function BokkPressable({
       style={({ pressed }) => [
         style,
         isFocused && {
-          borderColor: theme.focusRing,
-          borderWidth: 2,
           backgroundColor: theme.focusBackground,
+          borderColor: 'transparent',
           transform: [{ scale: focusScale }],
           zIndex: 20,
         },
@@ -137,7 +136,7 @@ export const BokkSectionHeader = memo(function BokkSectionHeader({
           onPress={onActionPress}
           style={[
             styles.seeAllPill,
-            { backgroundColor: theme.surface, borderColor: NUVIO_TOKENS.borderDefault },
+            { backgroundColor: NUVIO_TOKENS.surfaceControl },
           ]}
           accessibilityLabel={actionLabel}
         >
@@ -307,10 +306,9 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 4,
-    paddingHorizontal: 13,
-    paddingVertical: 7,
-    borderRadius: NUVIO_TOKENS.radius.pill,
-    borderWidth: 0.75,
+    paddingHorizontal: 14,
+    paddingVertical: 8,
+    borderRadius: NUVIO_TOKENS.radius.button,
   },
   seeAllText: {
     fontSize: 12.5,
@@ -333,7 +331,6 @@ const styles = StyleSheet.create({
     width: '100%',
     maxWidth: 440,
     borderRadius: NUVIO_TOKENS.radius.card,
-    borderWidth: 0.75,
     padding: 24,
     alignItems: 'center',
     overflow: 'hidden',
@@ -341,7 +338,7 @@ const styles = StyleSheet.create({
   stateIconCircle: {
     width: 60,
     height: 60,
-    borderRadius: 30,
+    borderRadius: 14,
     alignItems: 'center',
     justifyContent: 'center',
     marginBottom: 14,
@@ -372,7 +369,6 @@ const styles = StyleSheet.create({
     paddingHorizontal: 20,
     paddingVertical: 11,
     borderRadius: NUVIO_TOKENS.radius.button,
-    borderWidth: 1,
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -385,7 +381,6 @@ const styles = StyleSheet.create({
     paddingHorizontal: 18,
     paddingVertical: 11,
     borderRadius: NUVIO_TOKENS.radius.button,
-    borderWidth: 0.75,
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -395,3 +390,4 @@ const styles = StyleSheet.create({
     color: NUVIO_TOKENS.textPrimary,
   },
 });
+

@@ -156,26 +156,23 @@ export const ChannelCard = memo(function ChannelCard({
       onBlur={() => setIsFocused(false)}
       style={({ pressed }) => [
         styles.gridCard,
-        { backgroundColor: theme.surfaceCard, borderColor: NUVIO_TOKENS.borderDefault },
-        isPlaying && { borderColor: theme.accent, borderWidth: 1.5 },
+        { backgroundColor: '#1E1E1E' },
+        isPlaying && { backgroundColor: '#252525' },
         isHighlighted && [
           styles.cardFocused,
-          { borderColor: theme.focusRing, backgroundColor: theme.focusBackground }
+          { backgroundColor: '#F1F1F1' }
         ],
         pressed && styles.cardActive
       ]}
       onPress={onPress}
     >
-      {/* Zone visuelle avec Logo + Reflet spéculaire NuvioCardDepth */}
+      {/* Zone visuelle avec Logo */}
       <View
         style={[
           styles.gridVisualBox,
-          { backgroundColor: theme.surface },
-          isHighlighted && { backgroundColor: theme.focusBackground }
+          { backgroundColor: isHighlighted ? '#2C2C2C' : '#161616' },
         ]}
       >
-        <NuvioCardDepth radius={12} />
-
         {logoUri ? (
           <Image
             source={{ uri: logoUri }}
@@ -185,24 +182,24 @@ export const ChannelCard = memo(function ChannelCard({
           />
         ) : (
           <View style={styles.placeholderLogo}>
-            <Ionicons name="tv-outline" size={26} color={isHighlighted ? theme.focusRing : theme.accent} />
+            <Ionicons name="tv-outline" size={28} color={isHighlighted ? '#F1F1F1' : NUVIO_TOKENS.textSecondary} />
           </View>
         )}
 
         {/* Badge supérieur gauche */}
         <View style={styles.topBadgeRow}>
           {isPlaying ? (
-            <View style={[styles.liveNowBadge, { backgroundColor: NUVIO_TOKENS.success }]}>
-              <View style={[styles.pulseDot, { backgroundColor: '#111111' }]} />
-              <Text style={[styles.liveNowText, { color: '#111111' }]}>EN COURS</Text>
+            <View style={[styles.liveNowBadge, { backgroundColor: NUVIO_TOKENS.brandRed }]}>
+              <View style={[styles.pulseDot, { backgroundColor: '#FFFFFF' }]} />
+              <Text style={[styles.liveNowText, { color: '#FFFFFF' }]}>EN DIRECT</Text>
             </View>
           ) : channel.badge ? (
-            <View style={[styles.qualityBadge, isHighlighted && { backgroundColor: theme.accent, borderColor: theme.accent }]}>
-              <Text style={[styles.qualityText, isHighlighted && { color: theme.onAccent }]}>{channel.badge}</Text>
+            <View style={[styles.qualityBadge, isHighlighted && { backgroundColor: NUVIO_TOKENS.brandRed }]}>
+              <Text style={[styles.qualityText, isHighlighted && { color: '#FFFFFF' }]}>{channel.badge}</Text>
             </View>
           ) : (
-            <View style={[styles.qualityBadge, isHighlighted && { backgroundColor: theme.accent, borderColor: theme.accent }]}>
-              <Text style={[styles.qualityText, isHighlighted && { color: theme.onAccent }]}>HD</Text>
+            <View style={[styles.qualityBadge, isHighlighted && { backgroundColor: NUVIO_TOKENS.brandRed }]}>
+              <Text style={[styles.qualityText, isHighlighted && { color: '#FFFFFF' }]}>HD</Text>
             </View>
           )}
 
@@ -214,7 +211,7 @@ export const ChannelCard = memo(function ChannelCard({
           )}
         </View>
 
-        {/* Bouton Favori en haut à droite */}
+        {/* Bouton Favori en haut à droite (rectangle arrondi) */}
         <Pressable
           focusable={false}
           hitSlop={12}
@@ -236,33 +233,32 @@ export const ChannelCard = memo(function ChannelCard({
       <View
         style={[
           styles.gridInfoBox,
-          { backgroundColor: theme.surfaceCard, borderTopColor: NUVIO_TOKENS.borderSubtle },
-          isPlaying && { backgroundColor: theme.surface },
-          isHighlighted && { backgroundColor: theme.focusBackground }
+          { backgroundColor: isPlaying ? '#242424' : '#1E1E1E' },
+          isHighlighted && { backgroundColor: '#F1F1F1' }
         ]}
       >
         <Text
           style={[
             styles.gridName,
             isPlaying && { color: theme.accent, fontWeight: '700' },
-            isHighlighted && { color: NUVIO_TOKENS.textPrimary, fontWeight: '700' }
+            isHighlighted && { color: '#0F0F0F', fontWeight: '700' }
           ]}
           numberOfLines={1}
         >
           {channel.name}
         </Text>
-        <Text style={[styles.gridMeta, isHighlighted && { color: NUVIO_TOKENS.textSecondary }]} numberOfLines={1}>
+        <Text style={[styles.gridMeta, isHighlighted && { color: '#444444', fontWeight: '600' }]} numberOfLines={1}>
           {channel.group || channel.category || 'Direct TV'}
         </Text>
       </View>
 
       {isHighlighted ? (
-        <View style={[styles.tvFocusFooter, { borderTopColor: theme.accentBorder, backgroundColor: theme.accentSoft }]}>
-          <Ionicons name="play-circle" size={13} color={theme.accent} />
-          <Text style={[styles.tvFocusFooterText, { color: NUVIO_TOKENS.textPrimary }]}>Regarder</Text>
+        <View style={[styles.tvFocusFooter, { backgroundColor: '#E4E4E4' }]}>
+          <Ionicons name="play" size={12} color="#0F0F0F" />
+          <Text style={[styles.tvFocusFooterText, { color: '#0F0F0F' }]}>Regarder</Text>
         </View>
       ) : isPlaying ? (
-        <View style={[styles.playingUnderline, { backgroundColor: theme.accent }]} />
+        <View style={[styles.playingUnderline, { backgroundColor: NUVIO_TOKENS.brandRed }]} />
       ) : null}
     </Pressable>
   );
@@ -273,31 +269,28 @@ const styles = StyleSheet.create({
   gridCard: {
     flex: 1,
     margin: 7,
-    borderRadius: NUVIO_TOKENS.radius.poster,
-    backgroundColor: '#222222',
-    borderWidth: 0.75,
-    borderColor: NUVIO_TOKENS.borderDefault,
+    borderRadius: NUVIO_TOKENS.radius.card,
+    backgroundColor: '#1E1E1E',
     overflow: 'hidden',
     position: 'relative',
   },
   gridCardPlaying: {
-    borderWidth: 1.5,
+    backgroundColor: '#252525',
   },
   cardActive: {
     transform: [{ scale: 0.97 }],
     opacity: 0.88,
   },
   cardFocused: {
-    borderWidth: 2,
     transform: [{ scale: 1.03 }],
     zIndex: 25,
   },
   gridVisualBox: {
-    height: 86,
+    height: 94,
     alignItems: 'center',
     justifyContent: 'center',
     position: 'relative',
-    padding: 8,
+    padding: 10,
   },
   gridVisualBoxFocused: {
     backgroundColor: '#13283c',
@@ -338,63 +331,54 @@ const styles = StyleSheet.create({
     backgroundColor: '#ffffff',
   },
   qualityBadge: {
-    backgroundColor: 'rgba(0, 0, 0, 0.65)',
-    paddingHorizontal: 5,
-    paddingVertical: 2,
-    borderRadius: 4,
-    borderWidth: 1,
-    borderColor: 'rgba(255, 255, 255, 0.1)',
+    backgroundColor: '#262626',
+    paddingHorizontal: 6,
+    paddingVertical: 3,
+    borderRadius: 6,
   },
   qualityBadgeFocused: {
-    backgroundColor: '#38bdf8',
-    borderColor: '#38bdf8',
+    backgroundColor: NUVIO_TOKENS.brandRed,
   },
   qualityText: {
-    color: '#94a3b8',
-    fontSize: 8,
-    fontWeight: '800',
+    color: NUVIO_TOKENS.textSecondary,
+    fontSize: 9,
+    fontWeight: '700',
     letterSpacing: 0.3,
   },
   qualityTextFocused: {
-    color: '#030712',
-    fontWeight: '900',
+    color: '#FFFFFF',
+    fontWeight: '800',
   },
   backupBadge: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 3,
-    backgroundColor: 'rgba(0, 0, 0, 0.65)',
-    borderWidth: 0.75,
-    borderColor: 'rgba(66, 165, 245, 0.45)',
-    paddingHorizontal: 5,
-    paddingVertical: 2,
+    backgroundColor: '#262626',
+    paddingHorizontal: 6,
+    paddingVertical: 3,
     borderRadius: 6,
   },
   backupBadgeText: {
     color: NUVIO_TOKENS.info,
-    fontSize: 8,
+    fontSize: 8.5,
     fontWeight: '700',
   },
   gridFavBtn: {
     position: 'absolute',
     top: 6,
     right: 6,
-    width: 26,
-    height: 26,
-    borderRadius: 13,
-    backgroundColor: 'rgba(0, 0, 0, 0.55)',
+    width: 28,
+    height: 28,
+    borderRadius: 8,
+    backgroundColor: '#262626',
     alignItems: 'center',
     justifyContent: 'center',
-    borderWidth: 0.75,
-    borderColor: 'rgba(255, 255, 255, 0.16)',
     zIndex: 2,
   },
   gridInfoBox: {
-    paddingHorizontal: 10,
-    paddingVertical: 9,
-    backgroundColor: '#222222',
-    borderTopWidth: 0.75,
-    borderTopColor: NUVIO_TOKENS.borderSubtle,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    backgroundColor: '#1E1E1E',
   },
   gridInfoBoxPlaying: {
     backgroundColor: '#1A1A1A',
@@ -434,14 +418,13 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    paddingVertical: 4,
-    borderTopWidth: 0.75,
+    paddingVertical: 5,
     gap: 5,
     width: '100%',
   },
   tvFocusFooterText: {
-    fontSize: 10.5,
-    fontWeight: '600',
+    fontSize: 11,
+    fontWeight: '700',
     letterSpacing: 0.2,
   },
 
@@ -449,32 +432,27 @@ const styles = StyleSheet.create({
   listCard: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: '#222222',
+    backgroundColor: '#1E1E1E',
     borderRadius: NUVIO_TOKENS.radius.compactCard,
     padding: 12,
     marginVertical: 4,
     marginHorizontal: 10,
-    borderWidth: 0.75,
-    borderColor: NUVIO_TOKENS.borderDefault,
   },
   listCardPlaying: {
-    borderWidth: 1.5,
+    backgroundColor: '#262626',
   },
   listCardFocused: {
-    borderWidth: 2,
     transform: [{ scale: 1.015 }],
     zIndex: 20,
   },
   listLogoWrap: {
-    width: 46,
-    height: 46,
-    borderRadius: 10,
-    backgroundColor: '#1A1A1A',
+    width: 48,
+    height: 48,
+    borderRadius: 8,
+    backgroundColor: '#141414',
     alignItems: 'center',
     justifyContent: 'center',
     overflow: 'hidden',
-    borderWidth: 0.75,
-    borderColor: NUVIO_TOKENS.borderSubtle,
     position: 'relative',
   },
   listLogoWrapFocused: {

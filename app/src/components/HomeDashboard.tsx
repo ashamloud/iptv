@@ -112,7 +112,7 @@ export const HomeDashboard = memo(function HomeDashboard({
               <BokkPressable
                 hasTVPreferredFocus={isTvMode}
                 onPress={() => onPlayChannel(primaryChannel)}
-                style={[styles.quickWatchBtn, { backgroundColor: theme.accent, borderColor: theme.accent }]}
+                style={[styles.quickWatchBtn, { backgroundColor: theme.accent }]}
                 accessibilityLabel="Regarder le direct maintenant"
               >
                 <Ionicons name="play" size={16} color={theme.onAccent} />
@@ -126,7 +126,7 @@ export const HomeDashboard = memo(function HomeDashboard({
                 onPress={onToggleMatchTicker}
                 style={[
                   styles.matchTogglePill,
-                  { backgroundColor: theme.surface, borderColor: NUVIO_TOKENS.borderDefault },
+                  { backgroundColor: NUVIO_TOKENS.surfaceControl },
                 ]}
               >
                 <Ionicons name={showMatchTicker ? 'eye-off-outline' : 'football-outline'} size={14} color={NUVIO_TOKENS.warning} />
@@ -161,17 +161,16 @@ export const HomeDashboard = memo(function HomeDashboard({
                 onPress={item.onPress}
                 style={({ pressed }) => [
                   styles.quickCard,
-                  { backgroundColor: theme.surfaceCard, borderColor: NUVIO_TOKENS.borderDefault },
-                  isFoc && { borderColor: theme.focusRing, borderWidth: 2, backgroundColor: theme.focusBackground, transform: [{ scale: 1.03 }] },
+                  { backgroundColor: '#1E1E1E' },
+                  isFoc && { backgroundColor: '#F1F1F1', transform: [{ scale: 1.03 }] },
                   pressed && { opacity: 0.85 },
                 ]}
               >
-                <NuvioCardDepth radius={NUVIO_TOKENS.radius.button} />
-                <View style={[styles.quickIconBox, { backgroundColor: hexToRgba(item.color, 0.16) }]}>
-                  <Ionicons name={item.icon} size={20} color={item.color} />
+                <View style={[styles.quickIconBox, { backgroundColor: isFoc ? '#E0E0E0' : '#2A2A2A' }]}>
+                  <Ionicons name={item.icon} size={20} color={isFoc ? '#0F0F0F' : item.color} />
                 </View>
-                <Text style={styles.quickTitle} numberOfLines={1}>{item.title}</Text>
-                <Text style={styles.quickSub} numberOfLines={1}>{item.sub}</Text>
+                <Text style={[styles.quickTitle, isFoc && { color: '#0F0F0F' }]} numberOfLines={1}>{item.title}</Text>
+                <Text style={[styles.quickSub, isFoc && { color: '#444444' }]} numberOfLines={1}>{item.sub}</Text>
               </Pressable>
             );
           })}
@@ -195,18 +194,17 @@ export const HomeDashboard = memo(function HomeDashboard({
                   onPress={() => onPlayChannel(ch)}
                   style={({ pressed }) => [
                     styles.channelRailCard,
-                    { backgroundColor: theme.surfaceCard, borderColor: NUVIO_TOKENS.borderDefault },
-                    isFoc && { borderColor: theme.focusRing, borderWidth: 2, backgroundColor: theme.focusBackground, transform: [{ scale: 1.03 }] },
+                    { backgroundColor: '#1E1E1E' },
+                    isFoc && { backgroundColor: '#F1F1F1', transform: [{ scale: 1.03 }] },
                     pressed && { opacity: 0.85 },
                   ]}
                 >
-                  <NuvioCardDepth radius={NUVIO_TOKENS.radius.poster} />
                   {ch.logo ? (
                     <Image source={{ uri: ch.logo }} style={styles.channelRailLogo} contentFit="contain" />
                   ) : (
-                    <Ionicons name="tv-outline" size={26} color={NUVIO_TOKENS.textMuted} />
+                    <Ionicons name="tv-outline" size={26} color={isFoc ? '#0F0F0F' : NUVIO_TOKENS.textMuted} />
                   )}
-                  <Text style={styles.channelRailName} numberOfLines={1}>{ch.name}</Text>
+                  <Text style={[styles.channelRailName, isFoc && { color: '#0F0F0F' }]} numberOfLines={1}>{ch.name}</Text>
                 </Pressable>
               );
             })}
@@ -234,19 +232,18 @@ export const HomeDashboard = memo(function HomeDashboard({
                 onPress={() => onPlayChannel(ch)}
                 style={({ pressed }) => [
                   styles.channelRailCard,
-                  { backgroundColor: theme.surfaceCard, borderColor: NUVIO_TOKENS.borderDefault },
-                  isFoc && { borderColor: theme.focusRing, borderWidth: 2, backgroundColor: theme.focusBackground },
+                  { backgroundColor: '#1E1E1E' },
+                  isFoc && { backgroundColor: '#F1F1F1', transform: [{ scale: 1.03 }] },
                   pressed && { opacity: 0.85 },
                 ]}
               >
-                <NuvioCardDepth radius={NUVIO_TOKENS.radius.poster} />
                 {ch.logo ? (
                   <Image source={{ uri: ch.logo }} style={styles.channelRailLogo} contentFit="contain" />
                 ) : (
-                  <Ionicons name="tv-outline" size={26} color={NUVIO_TOKENS.textMuted} />
+                  <Ionicons name="tv-outline" size={26} color={isFoc ? '#0F0F0F' : NUVIO_TOKENS.textMuted} />
                 )}
-                <Text style={styles.channelRailName} numberOfLines={1}>{ch.name}</Text>
-                <Text style={styles.channelRailCat} numberOfLines={1}>{ch.group || ch.category}</Text>
+                <Text style={[styles.channelRailName, isFoc && { color: '#0F0F0F' }]} numberOfLines={1}>{ch.name}</Text>
+                <Text style={[styles.channelRailCat, isFoc && { color: '#444444' }]} numberOfLines={1}>{ch.group || ch.category}</Text>
               </Pressable>
             );
           })}
@@ -281,11 +278,10 @@ export const HomeDashboard = memo(function HomeDashboard({
                   <View
                     style={[
                       styles.vodPosterCard,
-                      { borderColor: isFoc ? theme.focusRing : NUVIO_TOKENS.borderDefault, borderWidth: isFoc ? 2 : 0.75 },
+                      isFoc && { borderColor: '#F1F1F1', borderWidth: 2 },
                     ]}
                   >
                     <Image source={{ uri: vod.poster }} style={styles.vodPosterImg} contentFit="cover" />
-                    <NuvioCardDepth radius={NUVIO_TOKENS.radius.poster} />
                   </View>
                   <Text style={styles.vodPosterTitle} numberOfLines={1}>{vod.title}</Text>
                 </Pressable>
@@ -336,24 +332,22 @@ const styles = StyleSheet.create({
   quickWatchBtn: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 6,
-    paddingHorizontal: 16,
-    paddingVertical: 9,
-    borderRadius: NUVIO_TOKENS.radius.pill,
-    borderWidth: 1,
+    gap: 7,
+    paddingHorizontal: 18,
+    paddingVertical: 11,
+    borderRadius: NUVIO_TOKENS.radius.button,
   },
   quickWatchText: {
-    fontSize: 13,
+    fontSize: 13.5,
     fontWeight: '700',
   },
   matchTogglePill: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 6,
-    paddingHorizontal: 12,
-    paddingVertical: 8,
-    borderRadius: NUVIO_TOKENS.radius.pill,
-    borderWidth: 0.75,
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+    borderRadius: NUVIO_TOKENS.radius.button,
   },
   matchToggleText: {
     fontSize: 12,
@@ -402,15 +396,14 @@ const styles = StyleSheet.create({
     gap: 10,
   },
   quickCard: {
-    width: 132,
-    padding: 14,
-    borderRadius: NUVIO_TOKENS.radius.button,
-    borderWidth: 0.75,
+    width: 144,
+    padding: 15,
+    borderRadius: NUVIO_TOKENS.radius.card,
     overflow: 'hidden',
   },
   quickIconBox: {
-    width: 36,
-    height: 36,
+    width: 38,
+    height: 38,
     borderRadius: 10,
     alignItems: 'center',
     justifyContent: 'center',
@@ -418,7 +411,7 @@ const styles = StyleSheet.create({
   },
   quickTitle: {
     fontSize: 14,
-    fontWeight: '600',
+    fontWeight: '700',
     color: NUVIO_TOKENS.textPrimary,
   },
   quickSub: {
@@ -431,11 +424,10 @@ const styles = StyleSheet.create({
     gap: 12,
   },
   channelRailCard: {
-    width: 138,
-    height: 118,
-    padding: 12,
-    borderRadius: NUVIO_TOKENS.radius.poster,
-    borderWidth: 0.75,
+    width: 152,
+    height: 124,
+    padding: 14,
+    borderRadius: NUVIO_TOKENS.radius.card,
     alignItems: 'center',
     justifyContent: 'center',
     overflow: 'hidden',

@@ -218,7 +218,8 @@ export function NativePlayer({
   const [internalFullscreen, setInternalFullscreen] = useState<boolean>(false);
   const isPlayerFullscreen = isFullscreen !== undefined ? isFullscreen : internalFullscreen;
   const { width: winWidth } = useWindowDimensions();
-  const dynamicDockHeight = Math.min(Math.round(winWidth * (9 / 16)), 250);
+  const isReducedTvBar = !isPlayerFullscreen && (Platform.isTV || winWidth >= 850);
+  const dynamicDockHeight = isReducedTvBar ? 104 : Math.min(Math.round(winWidth * (9 / 16)), 200);
   const isWideControls = isPlayerFullscreen || winWidth >= 560;
   const { theme } = useNuvioTheme();
 
@@ -918,29 +919,103 @@ export function NativePlayer({
       style={[
         styles.container,
         !isPlayerFullscreen && { height: dynamicDockHeight },
+        isReducedTvBar && styles.reducedTvContainer,
         isPlayerFullscreen && styles.containerFullscreen,
       ]}
     >
-      {/* ── Surface Vidéo Plein Écran (Cliquable avec télécommande OK pour afficher contrôles) ── */}
-      <Pressable
-        onPress={toggleControls}
-        focusable={!showControls}
-        hasTVPreferredFocus={Platform.isTV && !showControls}
-        style={StyleSheet.absoluteFill}
-      >
-        <VideoView
-          ref={videoViewRef}
-          player={player}
-          style={styles.video}
-          nativeControls={false}
-          allowsPictureInPicture
-          contentFit="contain"
-          surfaceType={Platform.isTV ? 'textureView' : 'surfaceView'}
-        />
-      </Pressable>
+      {/* ── Surface Vidéo (Mini-aperçu en mode TV réduit pour libérer la liste des chaînes) ── */}
+      {isReducedTvBar ? (
+        <View style={styles.reducedTvRow}>
+          <Pressable
+            onPress={handleToggleFullscreen}
+            focusable={true}
+            hasTVPreferredFocus={false}
+            style={({ pressed }) => [styles.reducedTvPreviewWrap, pressed && { opacity: 0.88 }]}
+            accessibilityLabel="Agrandir le lecteur en plein écran"
+          >
+            <VideoView
+              ref={videoViewRef}
+              player={player}
+              style={styles.video}
+              nativeControls={false}
+              allowsPictureInPicture
+              contentFit="contain"
+              surfaceType={Platform.isTV ? 'textureView' : 'surfaceView'}
+            />
+          </Pressable>
+          <View style={styles.reducedTvInfoCol}>
+            <View style={styles.reducedTvBadgeRow}>
+              <View style={[styles.badgeLive, { backgroundColor: NUVIO_TOKENS.brandRed, borderWidth: 0 }]}>
+                <View style={[styles.liveGreenDot, { backgroundColor: '#FFFFFF' }]} />
+                <Text style={[styles.badgeLiveText, { color: '#FFFFFF' }]}>
+                  {isVodItem ? 'VOD' : 'EN DIRECT'}
+                </Text>
+              </View>
+              <Text style={styles.reducedTvMetaText} numberOfLines={1}>
+                {(activeCandidate.group || activeCandidate.category || 'TV').toUpperCase()}
+              </Text>
+            </View>
+            <Text style={styles.reducedTvTitle} numberOfLines={1}>
+              {activeCandidate.name}
+            </Text>
+            {!!statusMessage && !hasError && (
+              <Text style={styles.reducedTvStatus} numberOfLines={1}>
+                {statusMessage}
+              </Text>
+            )}
+          </View>
+          <View style={styles.reducedTvActions}>
+            {onPrevChannel && (
+              <PlayerButton style={styles.reducedActionBtn} onPress={onPrevChannel} accessibilityLabel="Chaîne précédente">
+                <Ionicons name="play-skip-back" size={17} color={NUVIO_TOKENS.textPrimary} />
+              </PlayerButton>
+            )}
+            <PlayerButton style={styles.reducedActionBtn} onPress={handleTogglePlayPause} accessibilityLabel={isPlaying ? 'Pause' : 'Lecture'}>
+              <Ionicons name={isPlaying ? 'pause' : 'play'} size={17} color={NUVIO_TOKENS.textPrimary} />
+            </PlayerButton>
+            {onNextChannel && (
+              <PlayerButton style={styles.reducedActionBtn} onPress={onNextChannel} accessibilityLabel="Chaîne suivante">
+                <Ionicons name="play-skip-forward" size={17} color={NUVIO_TOKENS.textPrimary} />
+              </PlayerButton>
+            )}
+            <PlayerButton
+              style={[styles.reducedPrimaryBtn, { backgroundColor: '#F1F1F1' }]}
+              onPress={handleToggleFullscreen}
+              accessibilityLabel="Plein écran"
+            >
+              <Ionicons name="expand-outline" size={17} color="#0F0F0F" />
+              <Text style={styles.reducedPrimaryBtnText}>Plein écran</Text>
+            </PlayerButton>
+            <PlayerButton
+              style={[styles.reducedActionBtn, { backgroundColor: '#2A1E1E' }]}
+              onPress={onClose}
+              accessibilityLabel="Fermer le lecteur"
+            >
+              <Ionicons name="close" size={18} color="#F1F1F1" />
+            </PlayerButton>
+          </View>
+        </View>
+      ) : (
+        <Pressable
+          onPress={toggleControls}
+          focusable={isPlayerFullscreen && !showControls}
+          hasTVPreferredFocus={Platform.isTV && isPlayerFullscreen && !showControls}
+          style={StyleSheet.absoluteFill}
+        >
+          <VideoView
+            ref={videoViewRef}
+            player={player}
+            style={styles.video}
+            nativeControls={false}
+            allowsPictureInPicture
+            contentFit="contain"
+            surfaceType={Platform.isTV ? 'textureView' : 'surfaceView'}
+          />
+        </Pressable>
+      )}
 
       {/* ── Spinner BOKK TV de chargement ── */}
-      {isBuffering && !hasError && !concurrencyError && (
+      {isBuffering && !hasError && !concurrencyError && !isReducedTvBar && (
         <View style={[styles.bufferingOverlay, { backgroundColor: NUVIO_TOKENS.scrimLight }]} pointerEvents="none">
           <View style={styles.spinnerWrap}>
             <ActivityIndicator size="large" color={theme.accent} />
@@ -952,9 +1027,9 @@ export function NativePlayer({
       )}
 
       {/* ═══════════════════════════════════════════════════════════════ */}
-      {/* ── OVERLAY DES CONTRÔLES NUVIO TV (AÉRÉ & SANS CHEVAUCHEMENT) ── */}
+      {/* ── OVERLAY DES CONTRÔLES PLEIN ÉCRAN / MOBILE ── */}
       {/* ═══════════════════════════════════════════════════════════════ */}
-      {showControls && !hasError && !concurrencyError && (
+      {!isReducedTvBar && showControls && !hasError && !concurrencyError && (
         <View style={StyleSheet.absoluteFill} pointerEvents="box-none">
           {/* ── 1. BARRE SUPÉRIEURE NUVIO (Retour + Titre + 2-3 Actions) ── */}
           <LinearGradient
@@ -1212,12 +1287,11 @@ export function NativePlayer({
                 )}
 
                 <PlayerButton
-                  hasTVPreferredFocus={true}
+                  hasTVPreferredFocus={isPlayerFullscreen}
                   style={[
                     styles.fullscreenBtn,
                     isPlayerFullscreen && {
-                      backgroundColor: theme.accentSoft,
-                      borderColor: theme.accent,
+                      backgroundColor: '#303030',
                     },
                   ]}
                   focusedStyle={{
@@ -1620,10 +1694,8 @@ const styles = StyleSheet.create({
   backCircleBtn: {
     width: 38,
     height: 38,
-    borderRadius: 19,
+    borderRadius: 10,
     backgroundColor: NUVIO_TOKENS.playerControlsBackground,
-    borderWidth: 0.75,
-    borderColor: 'rgba(255, 255, 255, 0.16)',
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -1637,15 +1709,13 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: 5,
     backgroundColor: NUVIO_TOKENS.playerControlsBackground,
-    borderWidth: 0.75,
-    borderColor: 'rgba(255, 255, 255, 0.16)',
-    paddingHorizontal: 10,
-    paddingVertical: 5,
-    borderRadius: NUVIO_TOKENS.radius.pill,
+    paddingHorizontal: 11,
+    paddingVertical: 7,
+    borderRadius: 10,
   },
   streamModeText: {
     color: NUVIO_TOKENS.textPrimary,
-    fontSize: 10.5,
+    fontSize: 11,
     fontWeight: '600',
   },
   reportBtn: {
@@ -1653,19 +1723,16 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: 4,
     backgroundColor: NUVIO_TOKENS.playerControlsBackground,
-    borderWidth: 0.75,
-    borderColor: 'rgba(255, 255, 255, 0.16)',
-    paddingHorizontal: 10,
-    paddingVertical: 5,
-    borderRadius: NUVIO_TOKENS.radius.pill,
+    paddingHorizontal: 11,
+    paddingVertical: 7,
+    borderRadius: 10,
   },
   reportBtnDone: {
-    borderColor: 'rgba(102, 187, 106, 0.4)',
-    backgroundColor: 'rgba(102, 187, 106, 0.16)',
+    backgroundColor: 'rgba(52, 168, 83, 0.22)',
   },
   reportText: {
     color: NUVIO_TOKENS.textSecondary,
-    fontSize: 10.5,
+    fontSize: 11,
     fontWeight: '600',
   },
   reportTextDone: {
@@ -1674,10 +1741,8 @@ const styles = StyleSheet.create({
   closeBtn: {
     width: 36,
     height: 36,
-    borderRadius: 18,
+    borderRadius: 10,
     backgroundColor: NUVIO_TOKENS.playerControlsBackground,
-    borderWidth: 0.75,
-    borderColor: 'rgba(255, 255, 255, 0.16)',
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -1829,7 +1894,7 @@ const styles = StyleSheet.create({
   mainPlayPauseBtn: {
     width: 44,
     height: 44,
-    borderRadius: 22,
+    borderRadius: 10,
     alignItems: 'center',
     justifyContent: 'center',
     elevation: 0,
@@ -1837,10 +1902,8 @@ const styles = StyleSheet.create({
   circleCtrlBtn: {
     width: 38,
     height: 38,
-    borderRadius: 19,
+    borderRadius: 10,
     backgroundColor: NUVIO_TOKENS.playerControlsBackground,
-    borderWidth: 0.75,
-    borderColor: 'rgba(255, 255, 255, 0.16)',
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -1849,8 +1912,8 @@ const styles = StyleSheet.create({
     backgroundColor: NUVIO_TOKENS.pressed,
   },
   ctrlFocused: {
-    borderWidth: 2,
-    transform: [{ scale: 1.08 }],
+    backgroundColor: '#383838',
+    transform: [{ scale: 1.06 }],
   },
   dockLiveCenterWrap: {
     flex: 1,
@@ -1897,12 +1960,81 @@ const styles = StyleSheet.create({
   fullscreenBtn: {
     width: 40,
     height: 40,
-    borderRadius: 20,
+    borderRadius: 10,
     backgroundColor: NUVIO_TOKENS.playerControlsBackground,
-    borderWidth: 1,
-    borderColor: 'rgba(255, 255, 255, 0.25)',
     alignItems: 'center',
     justifyContent: 'center',
+  },
+  reducedTvContainer: {
+    backgroundColor: '#161616',
+    borderBottomWidth: 1,
+    borderBottomColor: 'rgba(255, 255, 255, 0.08)',
+    paddingHorizontal: 16,
+    paddingVertical: 6,
+    justifyContent: 'center',
+  },
+  reducedTvRow: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 14,
+  },
+  reducedTvPreviewWrap: {
+    width: 164,
+    height: 92,
+    borderRadius: 8,
+    overflow: 'hidden',
+    backgroundColor: '#000000',
+  },
+  reducedTvInfoCol: {
+    flex: 1,
+    minWidth: 0,
+    gap: 4,
+  },
+  reducedTvBadgeRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  reducedTvMetaText: {
+    color: NUVIO_TOKENS.textSecondary,
+    fontSize: 11,
+    fontWeight: '600',
+  },
+  reducedTvTitle: {
+    color: NUVIO_TOKENS.textPrimary,
+    fontSize: 16,
+    fontWeight: '700',
+  },
+  reducedTvStatus: {
+    color: NUVIO_TOKENS.textMuted,
+    fontSize: 11.5,
+  },
+  reducedTvActions: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  reducedActionBtn: {
+    width: 40,
+    height: 40,
+    borderRadius: 10,
+    backgroundColor: '#2A2A2A',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  reducedPrimaryBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    height: 40,
+    paddingHorizontal: 14,
+    borderRadius: 10,
+  },
+  reducedPrimaryBtnText: {
+    color: '#0F0F0F',
+    fontSize: 13,
+    fontWeight: '700',
   },
 
   // ── Modales d'erreur & Concurrence Nuvio (dialog 28dp) ──

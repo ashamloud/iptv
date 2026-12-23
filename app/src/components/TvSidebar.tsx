@@ -1,7 +1,8 @@
 // ═══════════════════════════════════════════════════════════════
-// BOKK TV — Barre Latérale Smart TV & Grand Écran (Expérience 10ft)
-// Navigation à la télécommande : libellés parfaitement lisibles à 3m,
-// contraste clair, indicateur d'état actif + focus sans surcharge.
+// BOKK TV — Barre Latérale Smart TV & Grand Écran (Style YouTube TV)
+// Navigation à la télécommande : liste scrollable sans aucun chevauchement
+// haut/bas quelle que soit la hauteur TV, boutons rectangles arrondis
+// avec état focus blanc très lisible à 3 mètres.
 // ═══════════════════════════════════════════════════════════════
 
 import React, { useState, memo } from 'react';
@@ -10,6 +11,7 @@ import {
   View,
   Text,
   Pressable,
+  ScrollView,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { Subscriber } from '../services/firebase';
@@ -44,8 +46,13 @@ function SidebarItem({
   statusColor,
   subtitle,
 }: SidebarItemProps) {
-  const { theme } = useNuvioTheme();
   const [isFocused, setIsFocused] = useState(false);
+
+  const iconColor = isFocused
+    ? '#0F0F0F'
+    : isActive
+    ? '#F1F1F1'
+    : statusColor || NUVIO_TOKENS.textSecondary;
 
   return (
     <Pressable
@@ -57,41 +64,18 @@ function SidebarItem({
       onPress={onPress}
       style={({ pressed }) => [
         styles.navItem,
-        isActive && {
-          backgroundColor: theme.accentSoft,
-          borderColor: theme.accentBorder,
-        },
-        isFocused && {
-          backgroundColor: theme.focusBackground,
-          borderColor: theme.focusRing,
-          borderWidth: 2,
-          transform: [{ scale: 1.03 }],
-          zIndex: 10,
-        },
+        isActive && styles.navItemActive,
+        isFocused && styles.navItemFocused,
         pressed && styles.navItemPressed,
       ]}
     >
-      {/* Barre de position active discrète */}
-      {(isActive || isFocused) && (
-        <View
-          style={[
-            styles.activeRailPill,
-            { backgroundColor: isFocused ? theme.focusRing : theme.accent },
-          ]}
-        />
-      )}
+      {isActive && !isFocused && <View style={styles.activeRailBar} />}
 
       <View style={styles.iconWrap}>
         <Ionicons
           name={isActive || isFocused ? iconActive : icon}
-          size={20}
-          color={
-            isFocused
-              ? NUVIO_TOKENS.textPrimary
-              : isActive
-              ? theme.accent
-              : statusColor || NUVIO_TOKENS.textMuted
-          }
+          size={19}
+          color={iconColor}
         />
       </View>
 
@@ -99,15 +83,21 @@ function SidebarItem({
         <Text
           style={[
             styles.navLabel,
-            isActive && { color: NUVIO_TOKENS.textPrimary, fontWeight: '700' },
-            isFocused && { color: NUVIO_TOKENS.textPrimary, fontWeight: '700' },
+            isActive && styles.navLabelActive,
+            isFocused && styles.navLabelFocused,
           ]}
           numberOfLines={1}
         >
           {label}
         </Text>
         {!!subtitle && (
-          <Text style={[styles.navSub, statusColor ? { color: statusColor } : null]} numberOfLines={1}>
+          <Text
+            style={[
+              styles.navSub,
+              isFocused ? { color: '#333333' } : statusColor ? { color: statusColor } : null,
+            ]}
+            numberOfLines={1}
+          >
             {subtitle}
           </Text>
         )}
@@ -133,23 +123,32 @@ export const TvSidebar = memo(function TvSidebar({
     <View
       style={[
         styles.container,
-        { backgroundColor: theme.surface, borderRightColor: NUVIO_TOKENS.borderDefault },
+        {
+          backgroundColor: theme.amoledMode ? '#000000' : '#141414',
+          borderRightColor: NUVIO_TOKENS.borderSubtle,
+        },
       ]}
     >
       {/* ── IDENTITÉ BOKK TV ── */}
       <View style={styles.brandSection}>
-        <View style={[styles.logoBadge, { backgroundColor: theme.accent }]}>
-          <Text style={[styles.logoTextBold, { color: theme.onAccent }]}>BOKK</Text>
-          <Text style={[styles.logoTextSub, { color: theme.onAccent }]}>TV</Text>
+        <View style={styles.brandRow}>
+          <View style={styles.brandRedBox}>
+            <Text style={styles.logoTextBold}>BOKK</Text>
+          </View>
+          <Text style={styles.logoTextSub}>TV</Text>
         </View>
         <View style={styles.liveDotWrap}>
           <View style={styles.liveDot} />
-          <Text style={styles.liveText}>TV DIRECT</Text>
+          <Text style={styles.liveText}>DIRECT</Text>
         </View>
       </View>
 
-      {/* ── NAVIGATION PRINCIPALE TV (ORDRE COHÉRENT) ── */}
-      <View style={styles.navGroup}>
+      {/* ── NAVIGATION PRINCIPALE SCROLLABLE (AUCUNE SUPERPOSITION SUR PETITE TV) ── */}
+      <ScrollView
+        style={styles.navScroll}
+        contentContainerStyle={styles.navGroupContent}
+        showsVerticalScrollIndicator={false}
+      >
         <SidebarItem
           icon="home-outline"
           iconActive="home"
@@ -192,9 +191,9 @@ export const TvSidebar = memo(function TvSidebar({
           isActive={activeTab === 'search'}
           onPress={() => onSelectTab('search')}
         />
-      </View>
+      </ScrollView>
 
-      {/* ── FOOTER : MON COMPTE / STATUT ── */}
+      {/* ── FOOTER ANCRÉ EN BAS SANS COLLISION ── */}
       <View style={[styles.footerSection, { borderTopColor: NUVIO_TOKENS.borderSubtle }]}>
         <SidebarItem
           icon={isRegistered ? 'ribbon-outline' : 'person-circle-outline'}
@@ -212,12 +211,12 @@ export const TvSidebar = memo(function TvSidebar({
 
 const styles = StyleSheet.create({
   container: {
-    width: 194,
-    borderRightWidth: 0.75,
+    width: 202,
+    borderRightWidth: 1,
     flexDirection: 'column',
-    justifyContent: 'space-between',
-    paddingVertical: 18,
-    paddingHorizontal: 12,
+    paddingTop: 14,
+    paddingBottom: 12,
+    paddingHorizontal: 10,
     zIndex: 50,
   },
   brandSection: {
@@ -225,75 +224,94 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'space-between',
     paddingHorizontal: 6,
-    marginBottom: 18,
+    paddingBottom: 12,
+    flexShrink: 0,
   },
-  logoBadge: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    paddingHorizontal: 10,
-    paddingVertical: 5,
-    borderRadius: NUVIO_TOKENS.radius.pill,
-  },
-  logoTextBold: {
-    fontSize: 13.5,
-    fontWeight: '700',
-    letterSpacing: -0.4,
-  },
-  logoTextSub: {
-    fontSize: 12,
-    fontWeight: '600',
-    marginLeft: 2,
-    opacity: 0.85,
-  },
-  liveDotWrap: {
+  brandRow: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 5,
   },
+  brandRedBox: {
+    backgroundColor: NUVIO_TOKENS.brandRed,
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+    borderRadius: 6,
+  },
+  logoTextBold: {
+    color: '#FFFFFF',
+    fontSize: 13.5,
+    fontWeight: '800',
+    letterSpacing: -0.3,
+  },
+  logoTextSub: {
+    color: NUVIO_TOKENS.textPrimary,
+    fontSize: 15,
+    fontWeight: '800',
+    letterSpacing: -0.3,
+  },
+  liveDotWrap: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    backgroundColor: '#222222',
+    paddingHorizontal: 7,
+    paddingVertical: 3,
+    borderRadius: 6,
+  },
   liveDot: {
-    width: 6,
-    height: 6,
-    borderRadius: 3,
-    backgroundColor: NUVIO_TOKENS.success,
+    width: 5,
+    height: 5,
+    borderRadius: 2.5,
+    backgroundColor: NUVIO_TOKENS.brandRed,
   },
   liveText: {
-    color: NUVIO_TOKENS.success,
-    fontSize: 9.5,
+    color: NUVIO_TOKENS.textSecondary,
+    fontSize: 9,
     fontWeight: '700',
-    letterSpacing: 0.6,
+    letterSpacing: 0.5,
   },
-  navGroup: {
+  navScroll: {
     flex: 1,
-    justifyContent: 'center',
-    gap: 6,
+    minHeight: 0,
+  },
+  navGroupContent: {
+    gap: 4,
+    paddingVertical: 4,
   },
   navItem: {
     width: '100%',
-    minHeight: 46,
-    borderRadius: NUVIO_TOKENS.radius.button,
+    minHeight: 42,
+    borderRadius: NUVIO_TOKENS.radius.navItem,
     flexDirection: 'row',
     alignItems: 'center',
-    paddingHorizontal: 12,
-    paddingVertical: 9,
-    borderWidth: 1,
-    borderColor: 'transparent',
+    paddingHorizontal: 11,
+    paddingVertical: 8,
     position: 'relative',
-    gap: 11,
+    gap: 10,
+  },
+  navItemActive: {
+    backgroundColor: '#262626',
+  },
+  navItemFocused: {
+    backgroundColor: '#F1F1F1',
+    transform: [{ scale: 1.02 }],
+    zIndex: 10,
   },
   navItemPressed: {
     opacity: 0.85,
-    transform: [{ scale: 0.98 }],
   },
-  activeRailPill: {
+  activeRailBar: {
     position: 'absolute',
     left: 2,
-    top: 10,
-    bottom: 10,
-    width: 3.5,
+    top: 9,
+    bottom: 9,
+    width: 3,
     borderRadius: 2,
+    backgroundColor: NUVIO_TOKENS.brandRed,
   },
   iconWrap: {
-    width: 24,
+    width: 22,
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -306,6 +324,14 @@ const styles = StyleSheet.create({
     fontSize: 13.5,
     fontWeight: '600',
   },
+  navLabelActive: {
+    color: NUVIO_TOKENS.textPrimary,
+    fontWeight: '700',
+  },
+  navLabelFocused: {
+    color: '#0F0F0F',
+    fontWeight: '700',
+  },
   navSub: {
     color: NUVIO_TOKENS.textMuted,
     fontSize: 10.5,
@@ -313,8 +339,9 @@ const styles = StyleSheet.create({
     marginTop: 1,
   },
   footerSection: {
-    borderTopWidth: 0.75,
-    paddingTop: 12,
-    marginTop: 8,
+    borderTopWidth: 1,
+    paddingTop: 10,
+    marginTop: 6,
+    flexShrink: 0,
   },
 });

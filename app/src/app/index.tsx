@@ -1229,17 +1229,6 @@ export default function NativeBokkApp() {
       <StatusBar style="light" hidden={isPlayerFullscreen} />
 
       <View style={[isTvMode ? styles.tvRootRow : styles.mobileRootCol, { backgroundColor: theme.background }]}>
-        {/* ── Dégradé diagonal global discret Nuvio (hors AMOLED pur & hors plein écran) ── */}
-        {!theme.amoledMode && !isPlayerFullscreen && (
-          <LinearGradient
-            colors={[...NUVIO_TOKENS.diagonalGradient]}
-            start={{ x: 0, y: 0 }}
-            end={{ x: 1, y: 1 }}
-            style={styles.globalNuvioWash}
-            pointerEvents="none"
-          />
-        )}
-
         {/* ── SIDEBAR VERTICALE SMART TV (Uniquement sur Smart TV & Écran large, hors plein écran) ── */}
         {isTvMode && !isPlayerFullscreen && (
           <TvSidebar
@@ -1438,8 +1427,8 @@ export default function NativeBokkApp() {
                 />
               </PlayerErrorBoundary>
 
-              {/* ── BANDEAU DE ZAPPING RAPIDE ── */}
-              {relatedZappingChannels.length > 0 && (
+              {/* ── BANDEAU DE ZAPPING RAPIDE (Mobile uniquement — sur TV la grille reste 100% libre en dessous) ── */}
+              {!isTvMode && relatedZappingChannels.length > 0 && (
                 <View
                   style={[
                     styles.zappingStrip,
@@ -1504,177 +1493,213 @@ export default function NativeBokkApp() {
               isTvMode={isTvMode}
             />
           ) : (
-            <>
-              {/* ── EN-TÊTE CONTEXTUEL DÉDIÉ PAR PAGE (TV & MOBILE) ── */}
-              {activeNavTab === 'sport' && !searchQuery ? (
+            (() => {
+              const listHeader = (
                 <View>
-                  <BokkScreenHeader
-                    eyebrow="SPORTS EN DIRECT"
-                    title="Matchs & Chaînes Sport"
-                    subtitle={`${filteredChannels.length} chaînes sportives disponibles`}
-                    isTvMode={isTvMode}
-                    rightElement={
-                      matches.length > 0 ? (
-                        <BokkPressable
-                          onPress={toggleMatchTicker}
-                          style={[styles.tickerToggleBtn, { backgroundColor: theme.surface, borderColor: NUVIO_TOKENS.borderDefault }]}
+                  {/* ── EN-TÊTE CONTEXTUEL QUI DÉFILE NATURELLEMENT AVEC LA PAGE ── */}
+                  {activeNavTab === 'sport' && !searchQuery ? (
+                    <View>
+                      <BokkScreenHeader
+                        eyebrow="SPORTS EN DIRECT"
+                        title="Matchs & Chaînes Sport"
+                        subtitle={`${filteredChannels.length} chaînes sportives disponibles`}
+                        isTvMode={isTvMode}
+                        rightElement={
+                          matches.length > 0 ? (
+                            <BokkPressable
+                              onPress={toggleMatchTicker}
+                              style={[styles.tickerToggleBtn, { backgroundColor: NUVIO_TOKENS.surfaceControl }]}
+                            >
+                              <Ionicons name={showMatchTicker ? 'eye-off-outline' : 'football-outline'} size={13} color={NUVIO_TOKENS.warning} />
+                              <Text style={styles.tickerToggleText}>
+                                {showMatchTicker ? 'Masquer matchs' : `Afficher (${matches.length})`}
+                              </Text>
+                            </BokkPressable>
+                          ) : undefined
+                        }
+                      />
+                      {matches.length > 0 && showMatchTicker && (
+                        <MatchHeaderTicker matches={matches} onSelectMatch={handleSelectMatch} />
+                      )}
+                    </View>
+                  ) : activeNavTab === 'favoris' && !searchQuery ? (
+                    <BokkScreenHeader
+                      eyebrow="MA SÉLECTION"
+                      title="Chaînes Favorites"
+                      subtitle={
+                        filteredChannels.length > 0
+                          ? `${filteredChannels.length} chaîne${filteredChannels.length > 1 ? 's' : ''} enregistrée${filteredChannels.length > 1 ? 's' : ''}`
+                          : 'Ajoutez vos chaînes préférées avec l’étoile ★'
+                      }
+                      isTvMode={isTvMode}
+                    />
+                  ) : activeNavTab === 'search' || searchQuery ? (
+                    <View>
+                      <BokkScreenHeader
+                        eyebrow="RECHERCHE GLOBALE"
+                        title={searchQuery ? `Résultats pour « ${searchQuery} »` : 'Rechercher sur BOKK TV'}
+                        subtitle={`${filteredChannels.length} chaîne(s) • ${matchingVodItems.length} film(s) / série(s)`}
+                        isTvMode={isTvMode}
+                      />
+                      {matchingVodItems.length > 0 && (
+                        <View style={styles.searchVodStripWrap}>
+                          <Text style={styles.searchVodStripLabel}>FILMS & SÉRIES TROUVÉS</Text>
+                          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.searchVodStripScroll}>
+                            {matchingVodItems.map((vod) => (
+                              <BokkPressable
+                                key={vod.id}
+                                onPress={() => handlePlayVod(vod)}
+                                style={[styles.searchVodChipCard, { backgroundColor: '#1E1E1E' }]}
+                              >
+                                <Image source={{ uri: vod.poster }} style={styles.searchVodPoster} contentFit="cover" />
+                                <View style={styles.searchVodMeta}>
+                                  <Text style={styles.searchVodTitle} numberOfLines={1}>{vod.title}</Text>
+                                  <Text style={styles.searchVodCat} numberOfLines={1}>{vod.categoryLabel}</Text>
+                                </View>
+                              </BokkPressable>
+                            ))}
+                          </ScrollView>
+                        </View>
+                      )}
+                    </View>
+                  ) : (
+                    <>
+                      {isTvMode && (
+                        <BokkScreenHeader
+                          eyebrow="DIRECT TV"
+                          title="Chaînes de Télévision"
+                          subtitle={`${filteredChannels.length} chaînes prêtes à regarder`}
+                          isTvMode={true}
+                          rightElement={
+                            <BokkPressable
+                              onPress={() => setViewMode((m) => (m === 'grid' ? 'list' : 'grid'))}
+                              style={[styles.tickerToggleBtn, { backgroundColor: NUVIO_TOKENS.surfaceControl }]}
+                            >
+                              <Ionicons name={viewMode === 'grid' ? 'list' : 'grid'} size={15} color={NUVIO_TOKENS.textPrimary} />
+                              <Text style={[styles.tickerToggleText, { color: NUVIO_TOKENS.textPrimary }]}>
+                                {viewMode === 'grid' ? 'Vue Liste' : 'Vue Grille'}
+                              </Text>
+                            </BokkPressable>
+                          }
+                        />
+                      )}
+                      {/* ── BARRE DE CATÉGORIES DIRECT TV ── */}
+                      <View style={[styles.categoryBarWrap, { borderBottomColor: NUVIO_TOKENS.borderSubtle }]}>
+                        <ScrollView
+                          horizontal
+                          showsHorizontalScrollIndicator={false}
+                          contentContainerStyle={styles.categoryScroll}
                         >
-                          <Ionicons name={showMatchTicker ? 'eye-off-outline' : 'football-outline'} size={13} color={NUVIO_TOKENS.warning} />
-                          <Text style={styles.tickerToggleText}>
-                            {showMatchTicker ? 'Masquer matchs' : `Afficher (${matches.length})`}
-                          </Text>
-                        </BokkPressable>
-                      ) : undefined
-                    }
-                  />
-                  {matches.length > 0 && showMatchTicker && (
-                    <MatchHeaderTicker matches={matches} onSelectMatch={handleSelectMatch} />
+                          {CATEGORIES.map((cat) => {
+                            const isSelected = selectedCategory === cat.key;
+                            return (
+                              <CategoryPillItem
+                                key={cat.key}
+                                cat={cat}
+                                isSelected={isSelected}
+                                onSelect={() => {
+                                  setSelectedCategory(cat.key);
+                                  if (activeNavTab !== 'tv' && activeNavTab !== 'home') {
+                                    setActiveNavTab('tv');
+                                  }
+                                }}
+                              />
+                            );
+                          })}
+                        </ScrollView>
+                      </View>
+                    </>
                   )}
-                </View>
-              ) : activeNavTab === 'favoris' && !searchQuery ? (
-                <BokkScreenHeader
-                  eyebrow="MA SÉLECTION"
-                  title="Chaînes Favorites"
-                  subtitle={
-                    filteredChannels.length > 0
-                      ? `${filteredChannels.length} chaîne${filteredChannels.length > 1 ? 's' : ''} enregistrée${filteredChannels.length > 1 ? 's' : ''}`
-                      : 'Ajoutez vos chaînes préférées avec l’étoile ★'
-                  }
-                  isTvMode={isTvMode}
-                />
-              ) : activeNavTab === 'search' || searchQuery ? (
-                <View>
-                  <BokkScreenHeader
-                    eyebrow="RECHERCHE GLOBALE"
-                    title={searchQuery ? `Résultats pour « ${searchQuery} »` : 'Rechercher sur BOKK TV'}
-                    subtitle={`${filteredChannels.length} chaîne(s) • ${matchingVodItems.length} film(s) / série(s)`}
-                    isTvMode={isTvMode}
-                  />
-                  {matchingVodItems.length > 0 && (
-                    <View style={styles.searchVodStripWrap}>
-                      <Text style={styles.searchVodStripLabel}>FILMS & SÉRIES TROUVÉS</Text>
-                      <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.searchVodStripScroll}>
-                        {matchingVodItems.map((vod) => (
-                          <BokkPressable
-                            key={vod.id}
-                            onPress={() => handlePlayVod(vod)}
-                            style={[styles.searchVodChipCard, { backgroundColor: theme.surfaceCard, borderColor: NUVIO_TOKENS.borderDefault }]}
-                          >
-                            <Image source={{ uri: vod.poster }} style={styles.searchVodPoster} contentFit="cover" />
-                            <View style={styles.searchVodMeta}>
-                              <Text style={styles.searchVodTitle} numberOfLines={1}>{vod.title}</Text>
-                              <Text style={styles.searchVodCat} numberOfLines={1}>{vod.categoryLabel}</Text>
-                            </View>
-                          </BokkPressable>
+
+                  {/* ── SOUS-TITRE / COMPTEUR DE CHAÎNES ── */}
+                  <View style={styles.metaRow}>
+                    <Text style={styles.metaText}>
+                      {filteredChannels.length} {filteredChannels.length > 1 ? 'chaînes disponibles' : 'chaîne disponible'}
+                      {selectedCategory !== 'tous' && activeNavTab === 'tv' ? ` • ${selectedCategory.toUpperCase()}` : ''}
+                    </Text>
+                    <Text style={styles.metaModeHint}>
+                      Mode : {viewMode === 'grid' ? 'Grille' : 'Liste'}
+                    </Text>
+                  </View>
+
+                  {isInitLoaded && showRecentWatched && (
+                    <View style={styles.recentSection}>
+                      <Text style={styles.recentTitle}>VUES RÉCEMMENT</Text>
+                      <ScrollView
+                        horizontal
+                        showsHorizontalScrollIndicator={false}
+                        contentContainerStyle={styles.recentScroll}
+                      >
+                        {recentWatchedChannels.map((ch) => (
+                          <RecentWatchedItem
+                            key={`recent-${ch.id}`}
+                            channel={ch}
+                            onPress={() => handleSelectChannel(ch)}
+                          />
                         ))}
                       </ScrollView>
                     </View>
                   )}
                 </View>
-              ) : (
-                <>
-                  {isTvMode && (
-                    <BokkScreenHeader
-                      eyebrow="DIRECT TV"
-                      title="Chaînes de Télévision"
-                      subtitle={`${filteredChannels.length} chaînes prêtes à regarder`}
-                      isTvMode={true}
-                      rightElement={
-                        <BokkPressable
-                          onPress={() => setViewMode((m) => (m === 'grid' ? 'list' : 'grid'))}
-                          style={[styles.tickerToggleBtn, { backgroundColor: theme.surface, borderColor: NUVIO_TOKENS.borderDefault }]}
-                        >
-                          <Ionicons name={viewMode === 'grid' ? 'list' : 'grid'} size={15} color={NUVIO_TOKENS.textPrimary} />
-                          <Text style={[styles.tickerToggleText, { color: NUVIO_TOKENS.textPrimary }]}>
-                            {viewMode === 'grid' ? 'Vue Liste' : 'Vue Grille'}
-                          </Text>
-                        </BokkPressable>
-                      }
+              );
+
+              if (!isInitLoaded) {
+                return (
+                  <ScrollView style={{ flex: 1 }} showsVerticalScrollIndicator={false}>
+                    {listHeader}
+                    <BokkStateCard
+                      tone="loading"
+                      title="Préparation du catalogue"
+                      description="Synchronisation des chaînes en direct et de vos favoris..."
                     />
-                  )}
-                  {/* ── BARRE DE CATÉGORIES DIRECT TV ── */}
-                  <View style={[styles.categoryBarWrap, { borderBottomColor: NUVIO_TOKENS.borderSubtle }]}>
-                    <ScrollView
-                      horizontal
-                      showsHorizontalScrollIndicator={false}
-                      contentContainerStyle={styles.categoryScroll}
-                    >
-                      {CATEGORIES.map((cat) => {
-                        const isSelected = selectedCategory === cat.key;
-                        return (
-                          <CategoryPillItem
-                            key={cat.key}
-                            cat={cat}
-                            isSelected={isSelected}
-                            onSelect={() => {
-                              setSelectedCategory(cat.key);
-                              if (activeNavTab !== 'tv' && activeNavTab !== 'home') {
-                                setActiveNavTab('tv');
-                              }
-                            }}
-                          />
-                        );
-                      })}
-                    </ScrollView>
-                  </View>
-                </>
-              )}
+                  </ScrollView>
+                );
+              }
 
-              {/* ── SOUS-TITRE / COMPTEUR DE CHAÎNES ── */}
-              <View style={styles.metaRow}>
-                <Text style={styles.metaText}>
-                  {filteredChannels.length} {filteredChannels.length > 1 ? 'chaînes disponibles' : 'chaîne disponible'}
-                  {selectedCategory !== 'tous' && activeNavTab === 'tv' ? ` • ${selectedCategory.toUpperCase()}` : ''}
-                </Text>
-                <Text style={styles.metaModeHint}>
-                  Mode : {viewMode === 'grid' ? 'Grille' : 'Liste'}
-                </Text>
-              </View>
+              if (filteredChannels.length === 0) {
+                return (
+                  <ScrollView style={{ flex: 1 }} showsVerticalScrollIndicator={false}>
+                    {listHeader}
+                    <BokkStateCard
+                      icon={selectedCategory === 'favoris' ? 'star-outline' : 'tv-outline'}
+                      title={
+                        selectedCategory === 'favoris'
+                          ? 'Aucun favori pour le moment'
+                          : 'Aucune chaîne trouvée'
+                      }
+                      description={
+                        searchQuery
+                          ? `Aucun résultat trouvé pour « ${searchQuery} ». Essayez un autre mot ou réinitialisez la recherche.`
+                          : selectedCategory === 'favoris'
+                          ? 'Ajoutez vos chaînes préférées en touchant l’étoile sur n’importe quelle chaîne TV.'
+                          : 'Aucune chaîne disponible dans cette catégorie actuellement.'
+                      }
+                      actionLabel={
+                        searchQuery
+                          ? 'Effacer la recherche'
+                          : selectedCategory === 'favoris'
+                          ? 'Découvrir le Direct TV'
+                          : 'Toutes les chaînes'
+                      }
+                      onActionPress={() => {
+                        if (searchQuery) {
+                          setSearchInputText('');
+                          setSearchQuery('');
+                        } else if (selectedCategory === 'favoris') {
+                          handleNavTabPress('tv');
+                        } else {
+                          setSelectedCategory('tous');
+                        }
+                      }}
+                      secondaryLabel="Retour à l'Accueil"
+                      onSecondaryPress={() => handleNavTabPress('home')}
+                      hasTVPreferredFocus={isTvMode}
+                    />
+                  </ScrollView>
+                );
+              }
 
-              {/* ── GRILLE / LISTE DES CHAÎNES OU ÉTATS VIDES CLAIRS ── */}
-              {!isInitLoaded ? (
-                <BokkStateCard
-                  tone="loading"
-                  title="Préparation du catalogue"
-                  description="Synchronisation des chaînes en direct et de vos favoris..."
-                />
-              ) : filteredChannels.length === 0 ? (
-                <BokkStateCard
-                  icon={selectedCategory === 'favoris' ? 'star-outline' : 'tv-outline'}
-                  title={
-                    selectedCategory === 'favoris'
-                      ? 'Aucun favori pour le moment'
-                      : 'Aucune chaîne trouvée'
-                  }
-                  description={
-                    searchQuery
-                      ? `Aucun résultat trouvé pour « ${searchQuery} ». Essayez un autre mot ou réinitialisez la recherche.`
-                      : selectedCategory === 'favoris'
-                      ? 'Ajoutez vos chaînes préférées en touchant l’étoile sur n’importe quelle chaîne TV.'
-                      : 'Aucune chaîne disponible dans cette catégorie actuellement.'
-                  }
-                  actionLabel={
-                    searchQuery
-                      ? 'Effacer la recherche'
-                      : selectedCategory === 'favoris'
-                      ? 'Découvrir le Direct TV'
-                      : 'Toutes les chaînes'
-                  }
-                  onActionPress={() => {
-                    if (searchQuery) {
-                      setSearchInputText('');
-                      setSearchQuery('');
-                    } else if (selectedCategory === 'favoris') {
-                      handleNavTabPress('tv');
-                    } else {
-                      setSelectedCategory('tous');
-                    }
-                  }}
-                  secondaryLabel="Retour à l'Accueil"
-                  onSecondaryPress={() => handleNavTabPress('home')}
-                  hasTVPreferredFocus={isTvMode}
-                />
-              ) : (
+              return (
                 <FlatList
                   ref={flatListRef}
                   key={`${viewMode}-${numColumns}`}
@@ -1682,27 +1707,8 @@ export default function NativeBokkApp() {
                   renderItem={renderChannelItem}
                   keyExtractor={keyExtractor}
                   numColumns={numColumns}
-                  ListHeaderComponent={
-                    isInitLoaded && showRecentWatched ? (
-                      <View style={styles.recentSection}>
-                        <Text style={styles.recentTitle}>VUES RÉCEMMENT</Text>
-                        <ScrollView
-                          horizontal
-                          showsHorizontalScrollIndicator={false}
-                          contentContainerStyle={styles.recentScroll}
-                        >
-                          {recentWatchedChannels.map((ch) => (
-                            <RecentWatchedItem
-                              key={`recent-${ch.id}`}
-                              channel={ch}
-                              onPress={() => handleSelectChannel(ch)}
-                            />
-                          ))}
-                        </ScrollView>
-                      </View>
-                    ) : undefined
-                  }
-                  contentContainerStyle={[styles.gridContent, { paddingBottom: isTvMode ? 30 : 104 }]}
+                  ListHeaderComponent={listHeader}
+                  contentContainerStyle={[styles.gridContent, { paddingBottom: isTvMode ? 76 : 112 }]}
                   initialNumToRender={isTvMode ? 25 : 18}
                   maxToRenderPerBatch={isTvMode ? 30 : 24}
                   windowSize={isTvMode ? 10 : 7}
@@ -1727,8 +1733,8 @@ export default function NativeBokkApp() {
                     )
                   }
                 />
-              )}
-            </>
+              );
+            })()
           )}
           </Animated.View>
         </View>
@@ -1954,28 +1960,23 @@ const styles = StyleSheet.create({
   headerIconBtn: {
     width: 38,
     height: 38,
-    borderRadius: 19,
-    borderWidth: 0.75,
+    borderRadius: 10,
     alignItems: 'center',
     justifyContent: 'center',
   },
   accountBtn: {
     flexDirection: 'row',
     alignItems: 'center',
-    paddingHorizontal: 12,
-    paddingVertical: 7,
-    borderRadius: NUVIO_TOKENS.radius.pill,
+    paddingHorizontal: 13,
+    paddingVertical: 8,
+    borderRadius: 10,
     gap: 5,
   },
   accountBtnFree: {
-    backgroundColor: 'rgba(255, 200, 87, 0.12)',
-    borderWidth: 0.75,
-    borderColor: 'rgba(255, 200, 87, 0.35)',
+    backgroundColor: '#2A251B',
   },
   accountBtnVip: {
-    backgroundColor: 'rgba(102, 187, 106, 0.14)',
-    borderWidth: 0.75,
-    borderColor: 'rgba(102, 187, 106, 0.4)',
+    backgroundColor: '#1B2A1E',
   },
   accountBtnText: {
     fontSize: 12,
@@ -2066,10 +2067,9 @@ const styles = StyleSheet.create({
   categoryPill: {
     flexDirection: 'row',
     alignItems: 'center',
-    paddingHorizontal: 13,
-    paddingVertical: 7,
-    borderRadius: NUVIO_TOKENS.radius.pill,
-    borderWidth: 0.75,
+    paddingHorizontal: 14,
+    paddingVertical: 8,
+    borderRadius: 10,
   },
   categoryPillPressed: {
     transform: [{ scale: 0.96 }],
@@ -2242,14 +2242,13 @@ const styles = StyleSheet.create({
     flexDirection: 'row' as const,
     alignItems: 'center' as const,
     alignSelf: 'flex-end' as const,
-    paddingHorizontal: 11,
-    paddingVertical: 5,
+    paddingHorizontal: 14,
+    paddingVertical: 8,
     marginTop: 2,
     marginRight: NUVIO_TOKENS.spacing.screenHorizontal,
     marginBottom: 4,
-    borderRadius: NUVIO_TOKENS.radius.pill,
-    borderWidth: 0.75,
-    gap: 5,
+    borderRadius: 10,
+    gap: 6,
   },
   tickerToggleText: {
     color: NUVIO_TOKENS.textMuted,

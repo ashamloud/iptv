@@ -5201,15 +5201,8 @@ function init() {
         setupFirebaseReporting();
         setupSubscriberAccount();
 
-        // ── Invitation à l'arrivée (non-bloquante) ──
-        if (!isUserRegisteredAndActive() && !sessionStorage.getItem('bokk_welcome_shown')) {
-            sessionStorage.setItem('bokk_welcome_shown', '1');
-            setTimeout(() => {
-                if (!isStreamPreviewLocked && (!videoEl || videoEl.paused)) {
-                    openAccountModalInWelcomeMode();
-                }
-            }, 1800);
-        }
+        // ── Pas de modale auto-ouverte à l'arrivée (utilisateur clique sur Mon ID s'il le souhaite) ──
+        // L'accès reste libre sans pop-up intrusive au chargement.
 
         // ── Horloge Nav (mise à jour toutes les 10s) ──
         updateNavClock();

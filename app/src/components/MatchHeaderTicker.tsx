@@ -152,8 +152,8 @@ export const MatchHeaderTicker = memo(function MatchHeaderTicker({
 const styles = StyleSheet.create({
   container: {
     paddingVertical: 10,
-    backgroundColor: '#0D0D0D',
-    borderBottomWidth: 0.75,
+    backgroundColor: '#0F0F0F',
+    borderBottomWidth: 1,
     borderBottomColor: NUVIO_TOKENS.borderSubtle,
   },
   sectionHeader: {
@@ -177,24 +177,22 @@ const styles = StyleSheet.create({
   liveIndicator: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 4,
-    backgroundColor: 'rgba(227, 106, 138, 0.14)',
-    paddingHorizontal: 7,
-    paddingVertical: 2,
-    borderRadius: NUVIO_TOKENS.radius.pill,
-    borderWidth: 0.75,
-    borderColor: 'rgba(227, 106, 138, 0.35)',
+    gap: 5,
+    backgroundColor: NUVIO_TOKENS.brandRed,
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: 6,
   },
   liveDot: {
-    width: 6,
-    height: 6,
-    borderRadius: 3,
-    backgroundColor: NUVIO_TOKENS.danger,
+    width: 5,
+    height: 5,
+    borderRadius: 2.5,
+    backgroundColor: '#FFFFFF',
   },
   liveText: {
-    color: NUVIO_TOKENS.onError,
+    color: '#FFFFFF',
     fontSize: 9.5,
-    fontWeight: '600',
+    fontWeight: '700',
   },
   scrollHint: {
     color: NUVIO_TOKENS.textMuted,
@@ -205,20 +203,18 @@ const styles = StyleSheet.create({
     gap: 12,
   },
   matchCard: {
-    width: 204,
-    borderRadius: NUVIO_TOKENS.radius.button,
-    padding: 12,
+    width: 210,
+    borderRadius: NUVIO_TOKENS.radius.card,
+    padding: 13,
     overflow: 'hidden',
-    borderWidth: 0.75,
-    borderColor: NUVIO_TOKENS.borderDefault,
-    backgroundColor: '#222222',
+    backgroundColor: '#1E1E1E',
     position: 'relative',
   },
   matchCardLive: {
-    borderColor: 'rgba(227, 106, 138, 0.55)',
+    backgroundColor: '#251D1D',
   },
   cardFocused: {
-    borderWidth: 2,
+    backgroundColor: '#303030',
     transform: [{ scale: 1.03 }],
   },
   cardPressed: {
