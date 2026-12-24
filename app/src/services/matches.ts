@@ -78,9 +78,7 @@ export const MatchesService = {
     // 1. Source principale : Backend BOKK TV (/api/matches) avec vérification multi-sources + cache Firestore
     try {
       const url = `https://bokktv.vercel.app/api/matches${forceRefresh ? '?refresh=1' : ''}`;
-      const localRes = await fetch(url, {
-        headers: { 'Cache-Control': 'no-cache' },
-      });
+      const localRes = await fetch(url);
       if (localRes.ok) {
         const data = await localRes.json();
         const list: MatchItem[] = Array.isArray(data)
@@ -117,8 +115,8 @@ export const MatchesService = {
       const now = new Date();
       const tomorrow = new Date(nowTs + 24 * 3600 * 1000);
 
-      await Promise.allSettled(
-        leagues.map(async (league) => {
+      await Promise.allSettled([
+        ...leagues.map(async (league) => {
           try {
             const url = `https://site.api.espn.com/apis/site/v2/sports/soccer/${league.slug}/scoreboard`;
             const res = await fetch(url);
@@ -208,8 +206,73 @@ export const MatchesService = {
               });
             });
           } catch {}
-        })
-      );
+        }),
+        (async () => {
+          try {
+            const today = now.toISOString().slice(0, 10).replace(/-/g, '');
+            const lsRes = await fetch(`https://prod-cdn-public-api.livescore.com/v1/api/app/date/soccer/${today}/1`);
+            if (!lsRes.ok) return;
+            const lsData = await lsRes.json();
+            for (const st of lsData.Stages || []) {
+              const compName = st.Snm || st.Cnm || 'Football';
+              for (const ev of st.Events || []) {
+                const eps = String(ev.Eps || '').trim();
+                if (['FT', 'AET', 'AP', 'Canc.', 'Postp.', 'Awrd', 'WO'].includes(eps)) continue;
+                const t1 = ev.T1?.[0];
+                const t2 = ev.T2?.[0];
+                if (!t1?.Nm || !t2?.Nm) continue;
+                const isLive = Boolean(eps && eps !== 'NS' && eps !== 'TBA');
+                if (!isLive) continue; // Prioriser ici tous les matchs EN DIRECT aujourd'hui
+
+                const esdStr = String(ev.Esd || '');
+                let evTs = nowTs;
+                if (/^\d{14}$/.test(esdStr)) {
+                  const p = Date.parse(`${esdStr.slice(0, 4)}-${esdStr.slice(4, 6)}-${esdStr.slice(6, 8)}T${esdStr.slice(8, 10)}:${esdStr.slice(10, 12)}:${esdStr.slice(12, 14)}Z`);
+                  if (!isNaN(p)) evTs = p;
+                }
+                const evDate = new Date(evTs);
+                const lsBroadcasters: BroadcasterAnnouncement[] = [];
+                if (ev.Media && typeof ev.Media === 'object') {
+                  for (const arr of Object.values(ev.Media)) {
+                    if (!Array.isArray(arr)) continue;
+                    for (const m of arr as any[]) {
+                      if (m?.eventId && m.type !== 'BETTING') {
+                        lsBroadcasters.push({
+                          channelName: String(m.eventId).trim(),
+                          territory: Array.isArray(m.allowedCountries) && m.allowedCountries[0] ? String(m.allowedCountries[0]).toUpperCase() : 'INTL',
+                          sources: ['LiveScore'],
+                          isExplicitFeed: true,
+                        });
+                      }
+                    }
+                  }
+                }
+                const already = matches.some((m) => m.title.toLowerCase().includes(t1.Nm.toLowerCase()) && m.title.toLowerCase().includes(t2.Nm.toLowerCase()));
+                if (already) continue;
+                matches.push({
+                  id: `ls-${ev.Eid}`,
+                  title: `${t1.Nm} vs ${t2.Nm}`,
+                  competition: compName,
+                  competitionBadge: String(compName).toUpperCase().slice(0, 14),
+                  teamA: { name: t1.Nm, logo: t1.Img ? `https://lsm-static-prod.livescore.com/medium/${t1.Img}` : DEFAULT_TV_LOGO },
+                  teamB: { name: t2.Nm, logo: t2.Img ? `https://lsm-static-prod.livescore.com/medium/${t2.Img}` : DEFAULT_TV_LOGO },
+                  score: ev.Tr1 !== undefined && ev.Tr2 !== undefined ? `${ev.Tr1} - ${ev.Tr2}` : 'VS',
+                  time: evDate.toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' }),
+                  date: "Aujourd'hui",
+                  isLive: true,
+                  liveMinute: eps,
+                  broadcasters: lsBroadcasters,
+                  confidence: lsBroadcasters.length > 0 ? 'probable' : 'unverified',
+                  sources: ['LiveScore'],
+                  checkedAt: new Date().toISOString(),
+                  matchStatusReason: lsBroadcasters.length > 0 ? 'broadcaster_not_in_playlist' : 'no_broadcaster_data',
+                  rawDate: evTs,
+                });
+              }
+            }
+          } catch {}
+        })(),
+      ]);
 
       matches.sort((a, b) => {
         if (a.isLive && !b.isLive) return -1;

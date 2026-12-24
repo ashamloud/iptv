@@ -29,7 +29,7 @@ function getEnv(name, fallback = '') {
 function setCors(res) {
   res.setHeader('Access-Control-Allow-Origin', '*');
   res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
-  res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization, X-Admin-Secret');
+  res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization, X-Admin-Secret, Cache-Control, Pragma');
   res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
 }
 

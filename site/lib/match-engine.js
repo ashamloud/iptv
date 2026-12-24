@@ -243,6 +243,9 @@ function parseBroadcasterSignature(rawName) {
   if (regionTag === 'cz' && /\bcanal\s*\+?/.test(clean)) {
     return { family: 'canal_cz', num, isGeneric: num === null, region: 'cz', raw: clean };
   }
+  if (/\bcanal\s*\+\s*(cinema|ciné|kids|docs|moto\s*gp|f1|cocina|casa|series|famille|comédie|action|pop|club)\b/i.test(clean)) {
+    return { family: 'canal_thematic_non_football', num, isGeneric: false, region: regionTag || 'fr', raw: clean };
+  }
   if (/\bcanal\s*\+\s*foot\b|\bcanal\s*plus\s*foot\b/.test(clean)) {
     return { family: 'canal_foot', num: null, isGeneric: false, region: regionTag || 'fr', raw: clean };
   }
@@ -342,6 +345,12 @@ function scoreBroadcasterAgainstChannel(broadcasterName, channelName) {
 
   // Exact same broadcaster family
   if (b.family === c.family) {
+    if (b.family === 'canal_group' && c.family === 'canal_group') {
+      // Ne matcher Canal+ générique qu'avec la chaîne Canal+ principale (FR/Live), jamais des déclinaisons thématiques
+      return /\bcanal\s*\+\s*(fr|uhd|4k|8k|hd|fhd)?\s*$/.test(c.raw)
+        ? { score: 0.78, matchType: 'canal_main_channel' }
+        : { score: 0, matchType: 'canal_group_ambiguous' };
+    }
     if (b.num !== null && c.num !== null) {
       return b.num === c.num
         ? { score: 1.0, matchType: 'exact_subchannel' }
@@ -422,6 +431,8 @@ function buildActiveChannelGroups(baseChannels, m3uChannels = [], disabledDocs =
 
   for (const ch of allRaw) {
     if (!ch || !ch.name || !ch.url) continue;
+    const rawTrimmed = String(ch.name).trim();
+    if (/^[#=\-*•_|]{2,}/.test(rawTrimmed) || /#{3,}/.test(rawTrimmed)) continue;
     const idStr = String(ch.id || '');
     const nameLow = String(ch.name).toLowerCase().trim();
     const urlStr = String(ch.url).trim();
@@ -664,6 +675,133 @@ async function fetchEspnEvents() {
   return { events: eventsOut, log: providerLog };
 }
 
+async function fetchLiveScoreSchedule() {
+  const log = { source: 'LiveScore API (Temps Réel)', status: 'ok', count: 0, liveCount: 0, territory: 'INTL' };
+  const eventsOut = [];
+  const rowsOut = [];
+  try {
+    const today = new Date().toISOString().slice(0, 10).replace(/-/g, '');
+    const res = await fetchWithTimeout(
+      `https://prod-cdn-public-api.livescore.com/v1/api/app/date/soccer/${today}/1`,
+      {},
+      6500
+    );
+    if (!res.ok) {
+      log.status = `http_${res.status}`;
+      return { events: eventsOut, rows: rowsOut, log };
+    }
+    const data = await res.json();
+    const nowTs = Date.now();
+
+    for (const st of data.Stages || []) {
+      const compName = st.Snm || st.Cnm || 'Football';
+      const compCountry = st.Cnm || '';
+      const compLabel = compCountry && !compName.toLowerCase().includes(compCountry.toLowerCase())
+        ? `${compName} (${compCountry})`
+        : compName;
+
+      for (const ev of st.Events || []) {
+        const eps = String(ev.Eps || '').trim();
+        if (eps === 'FT' || eps === 'AET' || eps === 'AP' || eps === 'Canc.' || eps === 'Postp.' || eps === 'Awrd' || eps === 'WO') {
+          continue;
+        }
+        const t1Obj = ev.T1?.[0];
+        const t2Obj = ev.T2?.[0];
+        if (!t1Obj?.Nm || !t2Obj?.Nm) continue;
+
+        const isLive = Boolean(eps && eps !== 'NS' && eps !== 'TBA');
+        const esdStr = String(ev.Esd || '');
+        let evTs = nowTs;
+        if (/^\d{14}$/.test(esdStr)) {
+          const iso = `${esdStr.slice(0, 4)}-${esdStr.slice(4, 6)}-${esdStr.slice(6, 8)}T${esdStr.slice(8, 10)}:${esdStr.slice(10, 12)}:${esdStr.slice(12, 14)}Z`;
+          const parsed = Date.parse(iso);
+          if (!isNaN(parsed)) evTs = parsed;
+        }
+        if (!isLive && evTs < nowTs - 1800000) {
+          continue;
+        }
+
+        // Extraire les chaînes TV réelles publiées dans ev.Media (ex: FOX, DAZN, beIN, etc.)
+        const lsBroadcasters = [];
+        if (ev.Media && typeof ev.Media === 'object') {
+          for (const entries of Object.values(ev.Media)) {
+            if (!Array.isArray(entries)) continue;
+            for (const m of entries) {
+              if (m?.eventId && m.type !== 'BETTING') {
+                const region = Array.isArray(m.allowedCountries) && m.allowedCountries.length > 0
+                  ? m.allowedCountries[0]
+                  : 'INTL';
+                lsBroadcasters.push({
+                  channelName: String(m.eventId).trim(),
+                  territory: String(region).toUpperCase(),
+                  source: 'LiveScore',
+                  isExplicitFeed: true,
+                });
+              }
+            }
+          }
+        }
+
+        if (lsBroadcasters.length > 0) {
+          rowsOut.push({
+            teamA: t1Obj.Nm,
+            teamB: t2Obj.Nm,
+            rawDate: evTs,
+            channels: lsBroadcasters,
+          });
+        }
+
+        // Prioriser les matchs EN DIRECT + grands championnats / matchs avec diffuseurs TV annoncés
+        const compCheck = `${compName} ${compCountry}`.toLowerCase();
+        const isMajorComp =
+          (/\b(champions league|europa league|conference league|caf|afcon)\b/i.test(compCheck) ||
+            (/\bpremier league\b/i.test(compName) && /england/i.test(compCountry)) ||
+            (/\blaliga\b/i.test(compName) && /spain/i.test(compCountry)) ||
+            (/\bligue 1\b/i.test(compName) && /france/i.test(compCountry)) ||
+            (/\bserie a\b/i.test(compName) && /italy/i.test(compCountry)) ||
+            (/\bbundesliga\b/i.test(compName) && /germany/i.test(compCountry)) ||
+            /\b(botola pro|saudi pro)\b/i.test(compCheck));
+        if (!isLive && !isMajorComp && lsBroadcasters.length === 0) continue;
+
+        const logo1 = t1Obj.Img
+          ? `https://lsm-static-prod.livescore.com/medium/${t1Obj.Img}`
+          : DEFAULT_TV_LOGO;
+        const logo2 = t2Obj.Img
+          ? `https://lsm-static-prod.livescore.com/medium/${t2Obj.Img}`
+          : DEFAULT_TV_LOGO;
+
+        const scoreText = isLive && ev.Tr1 !== undefined && ev.Tr2 !== undefined
+          ? `${ev.Tr1} - ${ev.Tr2}`
+          : 'VS';
+
+        if (isLive) log.liveCount++;
+
+        eventsOut.push({
+          id: `ls-${ev.Eid}`,
+          title: `${t1Obj.Nm} vs ${t2Obj.Nm}`,
+          competition: compLabel,
+          competitionBadge: String(compName).toUpperCase().slice(0, 18),
+          category: 'football',
+          teamA: { name: t1Obj.Nm, fullName: t1Obj.Nm, logo: logo1 },
+          teamB: { name: t2Obj.Nm, fullName: t2Obj.Nm, logo: logo2 },
+          poster: LEAGUE_POSTERS[compName] || DEFAULT_POSTER,
+          score: scoreText,
+          isLive,
+          liveMinute: isLive ? eps : null,
+          stage: compLabel,
+          rawDate: evTs,
+          broadcastersRaw: lsBroadcasters,
+          sourceTag: 'LiveScore',
+        });
+      }
+    }
+    log.count = eventsOut.length;
+  } catch (e) {
+    log.status = `error:${e.message}`;
+  }
+  return { events: eventsOut, rows: rowsOut, log };
+}
+
 async function fetchFootaoSchedule() {
   const log = { source: 'Footao.tv', status: 'ok', count: 0, territory: 'FR' };
   const rows = [];
@@ -857,18 +995,43 @@ async function buildIntelligentMatchesSnapshot({
   const baseCatalog = Array.isArray(baseChannelsOverride) ? baseChannelsOverride : loadBaseCatalog();
   const activeChannelGroups = buildActiveChannelGroups(baseCatalog, m3uChannels, disabledDocs, deletedDocs);
 
-  const [espnRes, footaoRes, fmRes, losRes] = await Promise.all([
+  const [espnRes, lsRes, footaoRes, fmRes, losRes] = await Promise.all([
     fetchEspnEvents(),
+    fetchLiveScoreSchedule(),
     fetchFootaoSchedule(),
     fetchFootMercatoSchedule(),
     fetchLiveOnSatSchedule(),
   ]);
 
-  const scheduleRows = [...footaoRes.rows, ...fmRes.rows, ...losRes.rows];
+  const scheduleRows = [...lsRes.rows, ...footaoRes.rows, ...fmRes.rows, ...losRes.rows];
+  // Fusionner ESPN + LiveScore sans doublonner une même rencontre (ex: LiveScore en direct complète ESPN)
+  const mergedBaseEvents = [...espnRes.events];
+  for (const lsEv of lsRes.events) {
+    const dup = mergedBaseEvents.find((e) =>
+      matchFixturesPair(
+        e.teamA.fullName || e.teamA.name,
+        e.teamB.fullName || e.teamB.name,
+        e.rawDate,
+        lsEv.teamA.name,
+        lsEv.teamB.name,
+        lsEv.rawDate
+      )
+    );
+    if (dup) {
+      if (lsEv.isLive && !dup.isLive) {
+        dup.isLive = true;
+        dup.score = lsEv.score;
+        dup.liveMinute = lsEv.liveMinute;
+      }
+      dup.broadcastersRaw = mergeBroadcasterEntries(dup.broadcastersRaw || [], lsEv.broadcastersRaw || []);
+    } else {
+      mergedBaseEvents.push(lsEv);
+    }
+  }
   const now = new Date();
   const tomorrow = new Date(Date.now() + 24 * 3600 * 1000);
 
-  const enriched = espnRes.events.map((ev) => {
+  const enriched = mergedBaseEvents.map((ev) => {
     const teamAFull = ev.teamA.fullName || ev.teamA.name;
     const teamBFull = ev.teamB.fullName || ev.teamB.name;
     let combinedBroadcasters = mergeBroadcasterEntries([], ev.broadcastersRaw || []);
@@ -898,7 +1061,7 @@ async function buildIntelligentMatchesSnapshot({
 
     const timeStr = evDate.toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' });
     const allSources = Array.from(
-      new Set(['ESPN', ...combinedBroadcasters.flatMap((b) => b.sources || [])])
+      new Set([ev.sourceTag || 'ESPN', ...combinedBroadcasters.flatMap((b) => b.sources || [])])
     );
 
     return {
@@ -939,6 +1102,9 @@ async function buildIntelligentMatchesSnapshot({
   enriched.sort((a, b) => {
     if (a.isLive && !b.isLive) return -1;
     if (!a.isLive && b.isLive) return 1;
+    const aHas = a.hasPlaylistMatch ? 1 : 0;
+    const bHas = b.hasPlaylistMatch ? 1 : 0;
+    if (aHas !== bHas) return bHas - aHas;
     return (a.rawDate || 0) - (b.rawDate || 0);
   });
 
@@ -949,6 +1115,7 @@ async function buildIntelligentMatchesSnapshot({
       activeChannelCount: activeChannelGroups.length,
       providerLogs: [
         espnRes.log,
+        lsRes.log,
         footaoRes.log,
         fmRes.log,
         losRes.log,

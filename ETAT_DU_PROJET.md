@@ -1,7 +1,7 @@
 # 📺 BOKK TV — JOURNAL DE BORD & ÉTAT D'AVANCEMENT DU PROJET
 
 > **Document de référence pour le développement et la reprise de session.**  
-> *Dernière mise à jour : 23 Décembre 2026 — Système Intelligent de Détection des Matchs & Association Diffuseurs Multi-Sources (Backend + App + Web + Admin)*
+> *Dernière mise à jour : 24 Décembre 2026 — Page Dédiée TV « Matchs en Direct », Source Temps Réel LiveScore & Correctif CORS `/api/matches`*
 
 ---
 
@@ -39,6 +39,19 @@
 ---
 
 ## ✅ 3. Ce qui a été Réalisé (Historique des Commits)
+
+### 000. Correctif Visibilité Matchs en Direct & Page Dédiée TV (24 Déc 2026) ✅
+
+- **Cause du bug « 0 match visible dans les applis » identifiée et corrigée** :
+  - `MatchesService.getLiveAndUpcomingMatches()` (`app/src/services/matches.ts`) envoyait `headers: { 'Cache-Control': 'no-cache' }` sur `https://bokktv.vercel.app/api/matches`, déclenchant un preflight CORS rejeté car `site/api/matches.js` ne listait pas `Cache-Control` dans `Access-Control-Allow-Headers` ; puis le fallback direct ESPN/LiveScore échouait côté navigateur faute d'en-têtes CORS externes.
+  - Suppression de l'en-tête bloquant côté client + autorisation explicite `Cache-Control, Pragma` côté serveur (`site/api/matches.js`) + chargement non bloquant dans `app/src/app/index.tsx` (indépendant de `FirebaseService.getCatalogSync()`).
+- **Couverture temps réel renforcée (`site/lib/match-engine.js`, `app/src/services/matches.ts`)** :
+  - Intégration de la source gratuite temps réel **LiveScore API** (`prod-cdn-public-api.livescore.com`) en complément d'**ESPN** pour détecter les matchs **en direct à l'instant T** même lors des trêves de championnats européens, avec filtrage des championnats mineurs non live, priorité stricte `(En Direct -> Matchés playlist -> Chronologique)` et exclusion des séparateurs M3U (`###` / `#####`) et chaînes thématiques hors football (`CANAL+ MOTO GP`, etc.).
+- **Page dédiée « Matchs Direct » sur Smart TV (`app/src/components/TvMatchesPage.tsx`, `TvSidebar.tsx`, `HomeDashboard.tsx`) & Web TV (`/tv/`) (`site/tv/tv-app.js`, `tv-style.css`)** :
+  - Nouvel onglet **Matchs Direct** dans la sidebar TV (app native) avec filtres (`Tous les matchs`, `En Direct`, `Aujourd'hui`, `À venir`), grille D-Pad et ouverture de `MatchChannelsModal` au clic.
+  - Nouvel onglet **Matchs en Direct** dans `site/tv/` pour afficher les matchs et lancer directement les chaînes confirmées de la playlist.
+  - Conservation complète de l'affichage matchs sur Mobile et Site Web (`HomeDashboard`, `MatchHeaderTicker`, `site/app.js`).
+- **Tests vérifiés** : `npx tsc --noEmit` (0 erreur), `node --check` sur tous les scripts JS, `match-engine` sur données réelles (19 matchs, 7 chocs Premier League avec diffuseurs exacts en tête) et captures Chrome Headless confirmant le chargement des 12 matchs, la page `Matchs Direct` et la modale `MatchChannelsModal` sur `Aston Villa vs Leeds`.
 
 ### 00. Système Intelligent de Détection des Matchs & Association aux Chaînes (23 Déc 2026) ✅
 

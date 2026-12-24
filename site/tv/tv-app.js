@@ -96,6 +96,7 @@
     // ── Catégories TV ──
     const CATEGORIES = [
         { key: 'senegal', label: 'Sénégal' },
+        { key: 'matches', label: 'Matchs en Direct' },
         { key: 'afrique', label: 'Afrique' },
         { key: 'francophone', label: 'France & TNT' },
         { key: 'sport', label: 'Sport Direct' },
@@ -125,6 +126,8 @@
     let searchQuery = '';
     let currentChannelIndex = -1;
     let filteredChannels = [];
+    let tvMatchesList = [];
+    let tvMatchesLoading = false;
     let favorites = new Set(JSON.parse(localStorage.getItem('bokk_tv_tv_favs') || '[]'));
     let hlsInstance = null;
     let mpegtsInstance = null;
@@ -211,6 +214,28 @@
         focusedZone = 'grid';
         focusedIndex = 0;
         focusCurrentElement();
+        if (catKey === 'matches') {
+            loadTvMatches();
+        }
+    }
+
+    async function loadTvMatches() {
+        tvMatchesLoading = true;
+        if (currentCat === 'matches') renderGrid();
+        try {
+            const r = await fetch('/api/matches', { cache: 'no-store' });
+            if (r.ok) {
+                const d = await r.json();
+                const list = Array.isArray(d) ? d : (d && Array.isArray(d.matches) ? d.matches : []);
+                if (list.length > 0) tvMatchesList = list;
+            }
+        } catch {}
+        tvMatchesLoading = false;
+        if (currentCat === 'matches') {
+            updateFilteredChannels();
+            renderGrid();
+            focusCurrentElement();
+        }
     }
 
     // ── Construction des Bouquets ──
@@ -289,13 +314,20 @@
         if (gridLabelEl) {
             if (q) {
                 gridLabelEl.textContent = `Recherche : "${searchQuery.trim()}"`;
+            } else if (currentCat === 'matches') {
+                const liveNb = tvMatchesList.filter(m => m.isLive).length;
+                gridLabelEl.textContent = `Matchs en Direct (${liveNb} LIVE)`;
             } else {
                 const catObj = CATEGORIES.find(c => c.key === currentCat);
                 gridLabelEl.textContent = catObj ? catObj.label : 'Chaînes';
             }
         }
         if (countTextEl) {
-            countTextEl.textContent = `${filteredChannels.length} chaîne${filteredChannels.length > 1 ? 's' : ''}`;
+            if (currentCat === 'matches' && !q) {
+                countTextEl.textContent = `${tvMatchesList.length} rencontre${tvMatchesList.length > 1 ? 's' : ''}`;
+            } else {
+                countTextEl.textContent = `${filteredChannels.length} chaîne${filteredChannels.length > 1 ? 's' : ''}`;
+            }
         }
     }
 
@@ -339,6 +371,62 @@
     function renderGrid() {
         gridEl.innerHTML = '';
         renderedTVCount = 0;
+
+        // Page dédiée Matchs en Direct sur Smart TV Web (/tv/)
+        if (currentCat === 'matches' && !searchQuery.trim()) {
+            if (tvMatchesLoading && tvMatchesList.length === 0) {
+                gridEl.innerHTML = `<div style="grid-column: 1 / -1; text-align: center; padding: 40px; color: #AAAAAA; font-size: 1.15rem;">Recherche des matchs en direct et des diffuseurs...</div>`;
+                return;
+            }
+            if (tvMatchesList.length === 0) {
+                gridEl.innerHTML = `<div style="grid-column: 1 / -1; text-align: center; padding: 40px; color: #AAAAAA; font-size: 1.15rem;">Aucun match disponible actuellement. Revenez plus tard ou consultez Sport Direct.</div>`;
+                return;
+            }
+            const visibleMap = new Map(channels.map(c => [String(c.id), c]));
+            tvMatchesList.forEach((m, idx) => {
+                const matchedList = (m.matchedChannels || m.channels || []).filter(c => c && visibleMap.has(String(c.id)));
+                const card = document.createElement('div');
+                card.className = 'tv-card tv-match-card' + (m.isLive ? ' active' : '');
+                card.dataset.index = idx;
+                card.tabIndex = -1;
+                const badgeText = m.isLive ? `LIVE ${m.liveMinute || ''}` : `${m.date} ${m.time}`;
+                const subText = matchedList.length > 0
+                    ? matchedList.slice(0, 2).map(c => c.name).join(' • ')
+                    : (Array.isArray(m.broadcasters) && m.broadcasters[0] ? `${m.broadcasters[0].channelName} (hors playlist)` : 'Diffuseur à confirmer');
+
+                card.innerHTML = `
+                    <span class="tv-card-badge" style="${m.isLive ? 'background:#E50914;border-color:#E50914;' : ''}">${badgeText}</span>
+                    <div class="tv-match-teams-logos">
+                        <img src="${m.teamA?.logo || '/favicon.png'}" alt="${m.teamA?.name || ''}" onerror="this.src='/favicon.png';">
+                        <span class="tv-match-score">${m.score || 'VS'}</span>
+                        <img src="${m.teamB?.logo || '/favicon.png'}" alt="${m.teamB?.name || ''}" onerror="this.src='/favicon.png';">
+                    </div>
+                    <div class="tv-card-name">${m.title || ''}</div>
+                    <div class="tv-card-sub">${subText}</div>
+                `;
+                card.onclick = () => {
+                    if (matchedList.length > 0) {
+                        const targetCh = visibleMap.get(String(matchedList[0].id));
+                        if (targetCh) {
+                            const rawIdx = channels.findIndex(c => String(c.id) === String(targetCh.id));
+                            if (rawIdx !== -1) currentChannelIndex = rawIdx;
+                            playChannel(targetCh);
+                            hideOverlay();
+                        }
+                    } else if (osdEl && osdNameEl && osdDescEl) {
+                        osdNameEl.textContent = m.title || 'Match';
+                        osdDescEl.textContent = 'Aucune chaîne de votre playlist confirmée pour ce match';
+                        osdEl.style.display = 'flex';
+                        osdEl.classList.add('visible');
+                        clearTimeout(osdTimer);
+                        osdTimer = setTimeout(() => osdEl.classList.remove('visible'), 3500);
+                    }
+                };
+                gridEl.appendChild(card);
+            });
+            return;
+        }
+
         if (filteredChannels.length === 0) {
             gridEl.innerHTML = `
                 <div style="grid-column: 1 / -1; text-align: center; padding: 40px; color: #94a3b8; font-size: 1.2rem;">
@@ -793,8 +881,8 @@
             const btns = bouquetRowEl.querySelectorAll('.tv-bouquet-btn');
             if (btns[focusedIndex]) btns[focusedIndex].click();
         } else if (focusedZone === 'grid') {
-            playChannelByFilteredIndex(focusedIndex);
-            hideOverlay();
+            const cards = gridEl.querySelectorAll('.tv-card');
+            if (cards[focusedIndex]) cards[focusedIndex].click();
         }
     }
 

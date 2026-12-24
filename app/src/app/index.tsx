@@ -40,6 +40,7 @@ import { AccountModal } from '../components/AccountModal';
 import { TvSidebar, NavTabId } from '../components/TvSidebar';
 import { MatchHeaderTicker } from '../components/MatchHeaderTicker';
 import { MatchChannelsModal } from '../components/MatchChannelsModal';
+import { TvMatchesPage } from '../components/TvMatchesPage';
 import { VodSection } from '../components/VodSection';
 import { HomeDashboard } from '../components/HomeDashboard';
 import { BokkPressable, BokkScreenHeader, BokkStateCard } from '../components/BokkUi';
@@ -541,15 +542,22 @@ export default function NativeBokkApp() {
           setM3uChannels(cachedM3u);
         }
 
-        const [favs, sub, storedAuth, lastWatchedIds, catalogSync, liveMatches, tickerPref] = await Promise.all([
-          StorageService.getFavorites(),
-          StorageService.getSubscriber(),
-          AuthService.getStoredSession(),
-          StorageService.getLastWatched(),
-          FirebaseService.getCatalogSync(),
-          MatchesService.getLiveAndUpcomingMatches(),
+        const [favs, sub, storedAuth, lastWatchedIds, catalogSync, tickerPref] = await Promise.all([
+          StorageService.getFavorites().catch(() => []),
+          StorageService.getSubscriber().catch(() => null),
+          AuthService.getStoredSession().catch(() => null),
+          StorageService.getLastWatched().catch(() => []),
+          FirebaseService.getCatalogSync().catch(() => null),
           AsyncStorage.getItem('bokk_show_match_ticker_v1').catch(() => null),
         ]);
+        // Charger les matchs de façon indépendante pour ne jamais être bloqué par Firebase/Storage
+        MatchesService.getLiveAndUpcomingMatches()
+          .then((liveMatches) => {
+            if (isMounted && liveMatches && liveMatches.length > 0) {
+              setMatches(liveMatches);
+            }
+          })
+          .catch(() => {});
         if (isMounted && tickerPref !== null) {
           setShowMatchTicker(tickerPref !== '0');
         }
@@ -598,7 +606,6 @@ export default function NativeBokkApp() {
           if (catalogSync) {
             setM3uChannels(catalogSync.m3uChannels);
           }
-          if (liveMatches && liveMatches.length > 0) setMatches(liveMatches);
           setIsInitLoaded(true);
         }
 
@@ -1406,6 +1413,17 @@ export default function NativeBokkApp() {
               onRegisterBackHandler={(fn) => {
                 subBackHandlerRef.current = fn;
               }}
+            />
+          ) : activeNavTab === 'matches' && !searchQuery ? (
+            <TvMatchesPage
+              matches={matches}
+              visibleChannels={visibleBaseChannels}
+              onSelectMatch={handleSelectMatch}
+              onRefreshMatches={async () => {
+                const fresh = await MatchesService.getLiveAndUpcomingMatches(true);
+                if (fresh && fresh.length > 0) setMatches(fresh);
+              }}
+              onNavigateTab={(tab) => handleNavTabPress(tab)}
             />
           ) : activeNavTab === 'home' && !searchQuery ? (
             <HomeDashboard

@@ -30,7 +30,7 @@ interface HomeDashboardProps {
   onSelectMatch: (m: MatchItem) => void;
   onPlayChannel: (ch: Channel) => void;
   onPlayVod: (vod: VodItem) => void;
-  onNavigateTab: (tab: 'home' | 'tv' | 'sport' | 'films' | 'favoris' | 'search' | 'account') => void;
+  onNavigateTab: (tab: 'home' | 'matches' | 'tv' | 'sport' | 'films' | 'favoris' | 'search' | 'account') => void;
   onOpenSenegal: () => void;
   isTvMode: boolean;
   isRegisteredUser: boolean;
@@ -84,6 +84,7 @@ export const HomeDashboard = memo(function HomeDashboard({
 
   const quickShortcuts = [
     { key: 'q_tv', title: 'Direct TV', sub: `${channels.length} chaînes`, icon: 'tv' as const, color: theme.accent, onPress: () => onNavigateTab('tv') },
+    { key: 'q_matches', title: 'Matchs Direct', sub: `${matches.filter(m => m.isLive).length} live • ${matches.length} chocs`, icon: 'radio' as const, color: NUVIO_TOKENS.brandRed, onPress: () => onNavigateTab(isTvMode ? 'matches' : 'sport') },
     { key: 'q_films', title: 'Films & Séries', sub: `${allVodItems.length} titres`, icon: 'film' as const, color: NUVIO_TOKENS.info, onPress: () => onNavigateTab('films') },
     { key: 'q_sport', title: 'Sports', sub: 'Matchs & direct', icon: 'football' as const, color: NUVIO_TOKENS.warning, onPress: () => onNavigateTab('sport') },
     { key: 'q_sn', title: 'Sénégal TV', sub: 'RTS, TFM, 2sTV', icon: 'flag' as const, color: NUVIO_TOKENS.success, onPress: onOpenSenegal },

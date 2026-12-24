@@ -156,8 +156,11 @@ export const MatchHeaderTicker = memo(function MatchHeaderTicker({
               <Text style={styles.channelText} numberOfLines={1}>
                 {(() => {
                   if (Array.isArray(item.channels) && item.channels.length > 0) {
-                    const names = item.channels.slice(0, 2).map((c) => c.name).join(' • ');
-                    return names;
+                    const cleanNames = item.channels
+                      .map((c) => c?.name || '')
+                      .filter((n) => n && !/#{3,}/.test(n) && !/^[#=\-*•_|]{2,}/.test(n.trim()))
+                      .slice(0, 2);
+                    if (cleanNames.length > 0) return cleanNames.join(' • ');
                   }
                   if (typeof item.channels === 'string' && item.channels.trim()) {
                     return item.channels;

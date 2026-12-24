@@ -17,7 +17,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { Subscriber } from '../services/firebase';
 import { NUVIO_TOKENS, useNuvioTheme } from '../constants/nuvioTheme';
 
-export type NavTabId = 'home' | 'tv' | 'sport' | 'films' | 'favoris' | 'search' | 'account';
+export type NavTabId = 'home' | 'matches' | 'tv' | 'sport' | 'films' | 'favoris' | 'search' | 'account';
 
 interface TvSidebarProps {
   activeTab: NavTabId;
@@ -155,6 +155,14 @@ export const TvSidebar = memo(function TvSidebar({
           label="Accueil"
           isActive={activeTab === 'home'}
           onPress={() => onSelectTab('home')}
+        />
+        <SidebarItem
+          icon="radio-outline"
+          iconActive="radio"
+          label="Matchs Direct"
+          statusColor={NUVIO_TOKENS.brandRed}
+          isActive={activeTab === 'matches'}
+          onPress={() => onSelectTab('matches')}
         />
         <SidebarItem
           icon="tv-outline"

@@ -65,6 +65,9 @@ export function parseBroadcasterSignatureClient(rawName: string): BroadcasterSig
   if (region === 'cz' && /\bcanal\s*\+?/.test(clean)) {
     return { family: 'canal_cz', num, isGeneric: num === null, region: 'cz', raw: clean };
   }
+  if (/\bcanal\s*\+\s*(cinema|ciné|kids|docs|moto\s*gp|f1|cocina|casa|series|famille|comédie|action|pop|club)\b/i.test(clean)) {
+    return { family: 'canal_thematic_non_football', num, isGeneric: false, region: region || 'fr', raw: clean };
+  }
   if (/\bcanal\s*\+\s*foot\b|\bcanal\s*plus\s*foot\b/.test(clean)) {
     return { family: 'canal_foot', num: null, isGeneric: false, region: region || 'fr', raw: clean };
   }
@@ -135,6 +138,9 @@ function scoreBroadcasterAgainstChannel(broadcasterName: string, channelName: st
   }
 
   if (b.family === c.family) {
+    if (b.family === 'canal_group' && c.family === 'canal_group') {
+      return /\bcanal\s*\+\s*(fr|uhd|4k|8k|hd|fhd)?\s*$/.test(c.raw) ? 0.78 : 0;
+    }
     if (b.num !== null && c.num !== null) return b.num === c.num ? 1.0 : 0;
     if (b.num !== null && c.num === null) return 0.45;
     if (b.num === null && c.num !== null) return b.isGeneric ? 0.68 : 0.78;
@@ -199,6 +205,7 @@ export function resolveMatchChannelsAgainstPlaylist(
     const srcCount = sources.length;
 
     for (const ch of visibleChannels) {
+      if (!ch?.name || /#{3,}/.test(ch.name) || /^[#=\-*•_|]{2,}/.test(ch.name.trim())) continue;
       const score = scoreBroadcasterAgainstChannel(bEntry.channelName, ch.name);
       if (score < 0.65) continue;
 
